@@ -85,7 +85,8 @@ export function buildRoomModel({ group, desks, colliders, interactables }: Offic
       if (def?.id === chief.def.id) return;
       if (!def) {
         const it = node.userData.interazione as Interactable | undefined;
-        if (it) register(node, it);
+        // The Blender whiteboard moved; its exported interaction still contains the old world position.
+        if (it) register(node, it.kind === 'whiteboard' ? { ...it, x: WHITEBOARD.x, z: WHITEBOARD.z + 1.7 } : it);
         return;
       }
       const at = deskSeat(def, 1.25);

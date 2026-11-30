@@ -1,11 +1,24 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { BALCONY, BALCONY_DOOR, ELEVATOR, ELEVATOR_FRONT, EXIT_DOOR, EXIT_STAIRS, FLOOR, MEETING_ROOM, MEETING_SEATS, PARACHUTE, ROAD, SEATS, STATIONS, WING, deskBuilt, wingMinZ, type DeskDef } from '../src/shared/layout.js';
+import { BALCONY, BALCONY_DOOR, ELEVATOR, ELEVATOR_FRONT, EXIT_DOOR, EXIT_STAIRS, FLOOR, MEETING_ROOM, MEETING_SEATS, PARACHUTE, ROAD, SEATS, STATIONS, WHITEBOARD, WING, deskBuilt, wingMinZ, type DeskDef } from '../src/shared/layout.js';
 import { route, walkable, wayToLift, wayIn, type Pt } from '../src/shared/nav.js';
 
 test('the former counter and appliance footprints are open on every office layout', () => {
   for (let wing = 0; wing <= WING.rows; wing++) {
     for (const x of [-16, -15, -14, -13, -11.3]) assert.ok(walkable(x, 12.2, wing), `blocked at ${x} on wing ${wing}`);
+  }
+});
+
+test('workers cross the former whiteboard area and avoid its new position beside the elevator', () => {
+  for (let wing = 0; wing <= WING.rows; wing++) {
+    clear([3, -5.4], [8, -5.4], 'former whiteboard', wing);
+    clear([5.4, -6.6], [5.4, -4.2], 'former whiteboard', wing);
+    assert.equal(walkable(WHITEBOARD.x, WHITEBOARD.z, wing), false, 'board remains solid');
+    assert.ok(walkable(WHITEBOARD.x, WHITEBOARD.z + 1.7, wing), 'board is reachable');
+    const destination: Pt = [WHITEBOARD.x, WHITEBOARD.z + 1.7];
+    const path = route([ELEVATOR.x, ELEVATOR_FRONT + 0.5], destination, wing);
+    assert.ok(Math.hypot(path.at(-1)![0] - destination[0], path.at(-1)![1] - destination[1]) < 0.6);
+    for (let i = 1; i < path.length; i++) clear(path[i - 1], path[i], 'elevator to board', wing);
   }
 });
 

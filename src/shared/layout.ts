@@ -306,11 +306,11 @@ export function plantsAt(level: number): readonly (readonly [x: number, z: numbe
 }
 
 /**
- * The whiteboard on wheels everyone draws on together, out on the open floor between the desks and
- * the lounge, facing into the room (+z). `width` and `height` are its writing surface, whose bottom
+ * The shared whiteboard beside the elevator, facing into the room (+z). Its position matches the
+ * Blender office model. `width` and `height` are its writing surface, whose bottom
  * edge is `bottom` above the floor.
  */
-export const WHITEBOARD = { x: 5.4, z: -5.4, width: 4, height: 2.2, bottom: 0.5 } as const;
+export const WHITEBOARD = { x: 13.174486, z: -11.886456, width: 4, height: 2.2, bottom: 0.5 } as const;
 
 /**
  * The bottom floor of the building is its second storey: the street, and the open garage under the

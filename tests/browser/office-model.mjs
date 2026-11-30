@@ -25,7 +25,8 @@ test('all office levels use the closed Blender room, live surfaces and persisten
       const { buildOffice } = await import('/src/client/world/office/build.ts');
       await preloadModels(OFFICE_MODELS);
       const office = buildOffice();
-      const { CHIEF_DESK } = await import('/src/shared/layout.ts');
+      const { CHIEF_DESK, WHITEBOARD } = await import('/src/shared/layout.ts');
+      const { blockerAt, stepTo } = await import('/src/client/player/collide.ts');
       const { Laptop } = await import('/src/client/features/workers/laptop.ts');
       const { Worker } = await import('/src/client/world/character/worker.ts');
       const chief = office.desks.get(CHIEF_DESK.id);
@@ -72,6 +73,21 @@ test('all office levels use the closed Blender room, live surfaces and persisten
           const available = office.interactables.filter(it => !it.off && it.kind === 'desk' && it.deskId.startsWith('desk-'));
           if (available.length !== desks.length || office.desks.get('desk-17').seatAnchor !== anchor) throw Error('Inconsistent desk anchors');
           actual.push(desks.length);
+          // Check the loaded GLB, not a duplicate of its old exported interaction coordinates.
+          office.group.updateMatrixWorld(true);
+          const board = office.group.getObjectByName('superficie_lavagna_condivisa').getWorldPosition(new Vector3());
+          if (Math.abs(board.x - WHITEBOARD.x) > 0.001 || Math.abs(board.z - (WHITEBOARD.z + 0.04)) > 0.001) throw Error('Whiteboard layout drifted from Blender');
+          const it = office.interactables.filter(it => it.kind === 'whiteboard');
+          if (it.length !== 1 || Math.abs(it[0].x - board.x) > 0.001 || Math.abs(it[0].z - (board.z + 1.66)) > 0.001) throw Error('Stale whiteboard interaction');
+          const body = { pos: new Vector3(5.4, 0, -6.6), colliders: office.colliders, grounded: true, stepOffset: 0 };
+          for (let n = 0; n <= 24; n++) stepTo(body, 5.4, -6.6 + n * 0.1);
+          if (Math.abs(body.pos.z + 4.2) > 0.001 || blockerAt(body, 3.2, -5.4, 0) || blockerAt(body, 7.6, -5.4, 0)) throw Error('Phantom whiteboard collider');
+          const solid = blockerAt(body, board.x, board.z, 0);
+          if (!solid || Math.abs((solid.minX + solid.maxX) / 2 - board.x) > 0.001 || Math.abs((solid.minZ + solid.maxZ) / 2 - WHITEBOARD.z) > 0.001 || Math.abs(solid.maxX - solid.minX - 4.4) > 0.001) throw Error('Whiteboard collider does not match the model');
+          body.pos.set(it[0].x, 0, it[0].z);
+          if (blockerAt(body, body.pos.x, body.pos.z, 0)) throw Error('Whiteboard interaction is inaccessible');
+          for (let n = 0; n < 25; n++) stepTo(body, body.pos.x, body.pos.z - 0.1);
+          if (Math.abs(body.pos.z - (solid.maxZ + 0.32)) > 0.001) throw Error('Avatar walks through the relocated whiteboard');
         }
       }
       const base = office.group.getObjectByName('Collegamenti_ufficio_unico');
