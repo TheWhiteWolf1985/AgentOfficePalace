@@ -5,7 +5,7 @@ import { disposeSprite, mesh, textSprite, toon, toonUnique } from '../toon';
 import type { WorkerRig } from './rig';
 import { ease, popIn } from './curves';
 import { ACT_MIN, DESPAIR_MIN, TWIRL_TIME, WAIT_CYCLE, WAIT_HOPS, blendStance, type Act, type Stance } from './worker-stance';
-import { STATUS_BULB, bubbleFor, type AgentBadge } from './worker-badges';
+import { STATUS_BULB, bubbleFor } from './worker-badges';
 import { globe, papers } from './worker-props';
 import { DANCE, groove, type Dancing, type Stage } from './worker-dance';
 import { packUp, waddle, type Leaving } from './worker-leave';
@@ -26,8 +26,6 @@ export class Worker {
   /** The bubble is a task card: it hangs from its tail instead of floating. */
   private bubbleIsCard = false;
   private task: WorkerTask | undefined;
-  private agentBadge: AgentBadge | undefined;
-  private name = '';
   /** Its pull request, open or merged: its bubble is outlined (and labelled, while it rests) to match. */
   private pr: WorkerPr | undefined;
   /** Its worktree was deleted outside the office (WorkerInfo.lost): its bubble says so until it's fixed. */
@@ -185,8 +183,6 @@ export class Worker {
   }
 
   setName(name: string) {
-    if (this.name === name && this.nameTag) return;
-    this.name = name;
     if (this.nameTag) {
       this.root.remove(this.nameTag);
       disposeSprite(this.nameTag);
@@ -238,13 +234,7 @@ export class Worker {
     this.settle();
   }
 
-  /** Compact model bubble for agents, independent of their task or meeting. */
-  setAgentBadge(badge: AgentBadge | undefined) {
-    this.agentBadge = badge;
-    this.drawBubble();
-  }
-
-  /** Task cards remain available for non-agent stations and shells. */
+  /** What it's working on, shown on a card over its head in place of the status bubble. */
   setTask(task: WorkerTask | undefined) {
     this.task = task;
     this.drawBubble();
@@ -301,7 +291,7 @@ export class Worker {
   private drawBubble() {
     if (this.leaving) return;
     const { status, bouncing: bounce, task, pr, lost } = this;
-    const { key, draw } = bubbleFor(status, bounce, task, pr, lost, this.agentBadge);
+    const { key, draw } = bubbleFor(status, bounce, task, pr, lost);
     if (key === this.bubbleKey) return;
     this.bubbleKey = key;
     if (this.bubble) {
@@ -309,7 +299,7 @@ export class Worker {
       disposeSprite(this.bubble);
       this.bubble = null;
     }
-    this.bubbleIsCard = !!(task || this.agentBadge);
+    this.bubbleIsCard = !!task;
     this.bubble = draw();
     if (this.bubble) this.root.add(this.bubble);
   }

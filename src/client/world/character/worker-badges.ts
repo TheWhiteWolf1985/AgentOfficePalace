@@ -16,8 +16,6 @@ export const STATUS_BULB: Record<string, string> = {
   offline: '#6c757d',
 };
 
-export interface AgentBadge { model: string }
-
 /** A worker that needs you: its bubble is the red of its light, in white capitals, and its card is outlined in it (unless a pull request's color is). */
 const NEEDS_YOU = { text: uiText('🙋 NEEDS YOU'), bg: STATUS_BULB.needs_input, color: '#ffffff', size: 46, card: '#ffc2d1' };
 
@@ -43,13 +41,7 @@ const PR_ICON: Record<WorkerPr['state'], string> = { open: '🔀', merged: '🎉
  * The bubble (or the task card) over a worker's head, and a key that changes whenever it would look
  * different: `draw` makes it, or null for none.
  */
-export function bubbleFor(status: WorkerStatus, bounce: boolean, task: WorkerTask | undefined, pr: WorkerPr | undefined, lost: boolean, agent?: AgentBadge): { key: string; draw(): THREE.Sprite | null } {
-  if (agent) {
-    return {
-      key: JSON.stringify(['agent', agent.model]),
-      draw: () => cardSprite({ title: agent.model, maxWidth: 280, bg: '#fffaf3' }),
-    };
-  }
+export function bubbleFor(status: WorkerStatus, bounce: boolean, task: WorkerTask | undefined, pr: WorkerPr | undefined, lost: boolean): { key: string; draw(): THREE.Sprite | null } {
   const hot = status === 'needs_input' || (status === 'done' && bounce);
   const asking = status === 'needs_input' && !lost;
   const bg = hot ? (status === 'done' ? '#caffbf' : NEEDS_YOU.card) : status === 'working' ? '#ffec99' : '#fffaf3';
