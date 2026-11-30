@@ -30,6 +30,7 @@ type ToastLevel = 'info' | 'warn' | 'error';
 
 /** What a floor needs from the building around it. */
 export interface FloorContext {
+  configurationDir: string;
   workerNames?(): Iterable<WorkerName>;
   agentCmd: string;
   agentArgs: string[];
@@ -159,7 +160,7 @@ export class Floor {
     this.docs = new Docs(def.dir);
     this.peerRequests = new PeerRequests(dataDir);
 
-    this.plan = new FloorPlanStore(dataDir);
+    this.plan = new FloorPlanStore(ctx.configurationDir,def.id);
 
     this.workers = new WorkerManager(
       def.dir,

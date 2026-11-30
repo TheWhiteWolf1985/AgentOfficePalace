@@ -70,6 +70,7 @@ export function floorHelpers(ctx: Ctx): FloorHelpers {
 export async function openFloors(ctx: Ctx, hookPort: number): Promise<FloorsOpen> {
   const { cfg, floors, clients } = ctx;
   const floorContext: FloorContext = {
+    configurationDir: cfg.dataDir,
     workerNames: () => buildingWorkerNames(ctx),
     agentCmd: cfg.agentCmd,
     agentArgs: cfg.agentArgs,

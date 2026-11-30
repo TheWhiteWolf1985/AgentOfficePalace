@@ -390,7 +390,7 @@ def prepare_configuration(target):
     supported = configuration_schema(target)
     helper = target / 'distribution/configuration-state.py'
     active = current()
-    if not helper.is_file() and active:
+    if active and (not helper.is_file() or configuration_schema(active) > supported):
         helper = active / 'distribution/configuration-state.py'
     data = HOME / 'office/.agent-office'
     if helper.is_file():

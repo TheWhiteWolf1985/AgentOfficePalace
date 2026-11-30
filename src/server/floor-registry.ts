@@ -1,9 +1,12 @@
 import Database from 'better-sqlite3';
 import { createHash } from 'node:crypto';
-import { chmodSync, closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, closeSync, existsSync, lstatSync, openSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { MAX_FLOORS, normalizeRepo } from '../shared/floors.js';
+import type { FloorPlan } from '../shared/floorplan.js';
+import { privateDirectory, recoveryCopy, retireVerified } from './configuration-files.js';
+import { DESKS_MIGRATION, DESKS_CHECKSUM, exportDetachedPlan, initializeOfficePlans, readOfficePlan, retireOfficePlans, writeOfficePlan } from './office-desks.js';
 
 /** The office registry. Workspace/remote bindings remain in this record until their own migration. */
 export interface FloorDef {
@@ -19,7 +22,7 @@ export interface FloorDef {
   addedAt: number;
 }
 
-export const CONFIGURATION_SCHEMA = 1;
+export const CONFIGURATION_SCHEMA = 2;
 export const CONFIGURATION_DATABASE = 'configuration.sqlite3';
 const migration = `CREATE TABLE offices (
   id TEXT PRIMARY KEY NOT NULL,
@@ -45,7 +48,7 @@ interface Row {
   id: string; name: string; workspace: string; repository: string | null; forgejo_id: number | null;
   palette: number; position: number; added_by: string; added_at: number; revision: number;
 }
-const rows = (db: Database.Database) => db.prepare('SELECT * FROM offices ORDER BY position').all() as Row[];
+const rows = (db: Database.Database) => db.prepare('SELECT id,name,workspace,repository,forgejo_id,palette,position,added_by,added_at,revision FROM offices ORDER BY position').all() as Row[];
 const definition = (r: Row): FloorDef => ({ id:r.id, name:r.name, dir:r.workspace, ...(r.repository !== null && {repo:r.repository}),
   ...(r.forgejo_id !== null && {forgejoId:r.forgejo_id}), palette:r.palette, addedBy:r.added_by, addedAt:r.added_at });
 
@@ -84,28 +87,16 @@ function legacy(file: string): FloorDef[] {
 function recoveryDirectory(dataDir: string, bytes: Buffer) {
   return path.join(dataDir, 'configuration-backups', 'offices-v0-' + createHash('sha256').update(bytes).digest('hex').slice(0,24));
 }
-function privateDirectory(dir: string) {
-  mkdirSync(dir, { recursive:true, mode:0o700 });
-  if (!lstatSync(dir).isDirectory() || lstatSync(dir).isSymbolicLink()) throw Error('Directory di configurazione non valida');
-}
-function recoveryCopy(file: string, bytes: Buffer) {
-  try { writeFileSync(file, bytes, { flag:'wx', mode:0o600 }); }
-  catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'EEXIST' || lstatSync(file).isSymbolicLink() || !readFileSync(file).equals(bytes)) throw error;
-  }
-}
 function retireLegacy(dataDir: string) {
   const file = path.join(dataDir, 'floors.json');
   if (!existsSync(file)) return;
   const bytes = readFileSync(file), copy = path.join(recoveryDirectory(dataDir,bytes), 'floors.json');
-  if (lstatSync(file).isSymbolicLink() || !existsSync(copy) || lstatSync(copy).isSymbolicLink() || !readFileSync(copy).equals(bytes))
-    throw Error('Registro JSON inatteso dopo la migrazione: originale conservato, verificare le copie di recupero');
   // The committed database is authoritative; only the byte-for-byte private recovery copy remains.
-  unlinkSync(file);
+  retireVerified(file,copy);
 }
 
 function insert(db: Database.Database, d: FloorDef, position: number, revision: number) {
-  db.prepare(`INSERT INTO offices VALUES (@id,@name,@workspace,@repository,@forgejo_id,@palette,@position,@added_by,@added_at,@revision)
+  db.prepare(`INSERT INTO offices(id,name,workspace,repository,forgejo_id,palette,position,added_by,added_at,revision) VALUES (@id,@name,@workspace,@repository,@forgejo_id,@palette,@position,@added_by,@added_at,@revision)
     ON CONFLICT(id) DO UPDATE SET name=excluded.name,workspace=excluded.workspace,repository=excluded.repository,
       forgejo_id=excluded.forgejo_id,palette=excluded.palette,position=excluded.position,added_by=excluded.added_by,
       added_at=excluded.added_at,revision=excluded.revision`).run({ id:d.id,name:d.name,workspace:d.dir,repository:d.repo ?? null,
@@ -153,7 +144,24 @@ function open(dataDir: string): Database.Database {
     }
     const applied = db.prepare('SELECT name,checksum FROM schema_migrations WHERE version=1').get() as {name:string;checksum:string} | undefined;
     if (applied?.name !== 'offices' || applied.checksum !== checksum) throw Error('Migrazione uffici non riconosciuta');
+    if ((db.pragma('user_version',{simple:true}) as number)===1) {
+      if (version===1 || rows(db).length) {
+        const bytes=db.serialize(), parent=path.join(dataDir,'configuration-backups');
+        privateDirectory(parent);
+        const backup=path.join(parent,'office-desks-v1-'+createHash('sha256').update(bytes).digest('hex').slice(0,24));
+        privateDirectory(backup);recoveryCopy(path.join(backup,'configuration-before.sqlite3'),bytes);
+      }
+      db.transaction(() => {
+        db.exec(DESKS_MIGRATION);
+        initializeOfficePlans(db,dataDir);
+        db.prepare('INSERT INTO schema_migrations(version,name,checksum) VALUES(2,?,?)').run('office_desks',DESKS_CHECKSUM);
+        db.pragma('user_version = 2');
+      }).immediate();
+    }
+    const desks=db.prepare('SELECT name,checksum FROM schema_migrations WHERE version=2').get() as {name:string;checksum:string}|undefined;
+    if (desks?.name!=='office_desks' || desks.checksum!==DESKS_CHECKSUM) throw Error('Migrazione postazioni non riconosciuta');
     retireLegacy(dataDir);
+    retireOfficePlans(db,dataDir);
     return db;
   } catch (error) { db.close(); throw error; }
 }
@@ -183,13 +191,44 @@ export class FloorRegistry {
         if (JSON.stringify(current) !== this.snapshot) throw Error('Il registro uffici e cambiato: aggiornare prima di salvare');
         // Free unique slots before reordering or replacing a workspace. No long external operation runs here.
         const ids = new Set(defs.map(d => d.id));
-        for (const r of current) if (!ids.has(r.id)) db.prepare('DELETE FROM offices WHERE id=?').run(r.id);
+        for (const r of current) if (!ids.has(r.id)) {
+          exportDetachedPlan(db,this.dataDir,r);
+          db.prepare('DELETE FROM office_desks WHERE office_id=?').run(r.id);
+          db.prepare('DELETE FROM offices WHERE id=?').run(r.id);
+        }
         db.prepare('UPDATE offices SET position=position+?').run(MAX_FLOORS*2);
         const previous = new Map(current.map(r => [r.id,r]));
         defs.forEach((d,i) => insert(db,d,i,(previous.get(d.id)?.revision ?? 0)+1));
+        initializeOfficePlans(db,this.dataDir);
         snapshot = JSON.stringify(rows(db));
       }).immediate();
       this.snapshot = snapshot;
+      // Commit already succeeded: report a cleanup problem without leaving Building's memory stale.
+      try { retireOfficePlans(db,this.dataDir); }
+      catch (error) { console.error('agent-office: ritiro planimetria JSON da completare:',(error as Error).message); }
+    } finally { db.close(); }
+  }
+}
+
+/** A floor's layout is addressed by its stable office ID, independently of its current workspace. */
+export class OfficePlanRegistry {
+  private snapshot: string | undefined;
+  constructor(private dataDir: string,private officeId: string) {}
+  read(): FloorPlan {
+    const db=open(this.dataDir);
+    try { const state=readOfficePlan(db,this.officeId);this.snapshot=state.snapshot;return state.plan; }
+    finally { db.close(); }
+  }
+  write(plan: FloorPlan) {
+    if (this.snapshot===undefined) throw Error('Leggere la planimetria prima di modificarla');
+    const db=open(this.dataDir);
+    try {
+      const snapshot=db.transaction(() => {
+        if (readOfficePlan(db,this.officeId).snapshot!==this.snapshot) throw Error('La planimetria e cambiata: aggiornare prima di salvare');
+        writeOfficePlan(db,this.officeId,plan);
+        return readOfficePlan(db,this.officeId).snapshot;
+      }).immediate();
+      this.snapshot=snapshot;
     } finally { db.close(); }
   }
 }

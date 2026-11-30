@@ -1,19 +1,18 @@
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
-import path from 'node:path';
-import { canLabel, cleanLabel, cleanPlan, rowDesks, signColor, type DeskLabel, type FloorPlan } from '../shared/floorplan.js';
+import { canLabel, cleanLabel, rowDesks, signColor, type DeskLabel, type FloorPlan } from '../shared/floorplan.js';
 import { DESK_BY_ID, WING } from '../shared/layout.js';
+import { OfficePlanRegistry } from './floor-registry.js';
 
 /**
  * A floor's own layout: the signs over its desks, and how far its back office is built out. Saved in
- * .agent-office/floorplan.json.
+ * the central configuration database, keyed by office ID.
  */
 export class FloorPlanStore {
   private plan: FloorPlan;
-  private file: string;
+  private registry: OfficePlanRegistry;
 
-  constructor(dataDir: string) {
-    this.file = path.join(dataDir, 'floorplan.json');
-    this.plan = this.load();
+  constructor(configurationDir: string,officeId: string) {
+    this.registry = new OfficePlanRegistry(configurationDir,officeId);
+    this.plan = this.registry.read();
   }
 
   state(): FloorPlan {
@@ -31,21 +30,19 @@ export class FloorPlanStore {
     const old = this.plan.labels[deskId];
     if (!clean) {
       if (!old) return {};
-      delete this.plan.labels[deskId];
-      this.save();
+      const labels={...this.plan.labels};delete labels[deskId];
+      const error=this.save({...this.plan,labels});if (error) return error;
       return { old };
     }
     const label: DeskLabel = { text: clean, color: signColor(color), by, at: Date.now() };
-    this.plan.labels[deskId] = label;
-    this.save();
+    const error=this.save({...this.plan,labels:{...this.plan.labels,[deskId]:label}});if (error) return error;
     return { label, old };
   }
 
   /** Knocks the back office out another row: the ids of the desks that came with it, or why not. */
   expand(): string[] | string {
     if (this.plan.wing >= WING.rows) return "The back office can't go back any further";
-    this.plan.wing++;
-    this.save();
+    const error=this.save({...this.plan,wing:this.plan.wing+1});if (error) return error;
     return rowDesks(this.plan.wing).map((d) => d.id);
   }
 
@@ -55,26 +52,12 @@ export class FloorPlanStore {
     const desks = rowDesks(this.plan.wing);
     const busy = desks.find((d) => taken(d.id));
     if (busy) return `Someone's at ${DESK_BY_ID.get(busy.id)?.label ?? 'a desk'} back there: send them home first`;
-    this.plan.wing--;
-    this.save();
+    const error=this.save({...this.plan,wing:this.plan.wing-1});if (error) return error;
     return desks.map((d) => d.id);
   }
 
-  private load(): FloorPlan {
-    if (!existsSync(this.file)) return cleanPlan(undefined);
-    try {
-      return cleanPlan(JSON.parse(readFileSync(this.file, 'utf8')));
-    } catch {
-      // a broken file just means the office as it comes
-      return cleanPlan(undefined);
-    }
-  }
-
-  private save() {
-    try {
-      writeFileSync(this.file, JSON.stringify(this.plan, null, 2), { mode: 0o600 });
-    } catch {
-      // disk issues shouldn't take the office down
-    }
+  private save(plan: FloorPlan): string | undefined {
+    try { this.registry.write(plan);this.plan=plan;return undefined; }
+    catch (error) { return (error as Error).message; }
   }
 }

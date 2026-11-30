@@ -1,24 +1,30 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { FloorPlanStore } from '../src/server/floorplan.js';
-import { MAX_LABEL, SIGN_COLORS, cleanLabel, cleanPlan } from '../src/shared/floorplan.js';
+import { FloorRegistry } from '../src/server/floor-registry.js';
+import { MAX_LABEL, SIGN_COLORS, cleanLabel } from '../src/shared/floorplan.js';
 import { BEANBAGS, DESKS, WING, WING_DESKS, beanbagsOut, builtDesks, nextFreeSeat } from '../src/shared/layout.js';
 
-function withDir(fn: (dir: string) => void) {
-  const dir = mkdtempSync(path.join(tmpdir(), 'agent-office-floorplan-'));
+function withDir(fn: (dir: string,open: () => FloorPlanStore) => void) {
+  const root = mkdtempSync(path.join(tmpdir(), 'agent-office-floorplan-'));
+  const workspace=path.join(root,'workspace'),dir=path.join(workspace,'.agent-office');mkdirSync(dir,{recursive:true});
   try {
-    fn(dir);
+    fn(dir,() => {
+      const r=new FloorRegistry(root);
+      if (!r.read().length) r.write([{id:'test',name:'Test',dir:workspace,palette:0,addedBy:'Test',addedAt:0}]);
+      return new FloorPlanStore(root,'test');
+    });
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true });
   }
 }
 
 test('signs go up over desks, get changed and come down, and stay across restarts', () => {
-  withDir((dir) => {
-    const plan = new FloorPlanStore(dir);
+  withDir((dir,open) => {
+    const plan = open();
     const hung = plan.label('desk-3', '  Code   cleanup ', SIGN_COLORS[4].color, 'Ada');
     assert.ok(typeof hung !== 'string' && hung.label && !hung.old);
     assert.deepEqual({ ...plan.state().labels['desk-3'], at: 0 }, { text: 'Code cleanup', color: SIGN_COLORS[4].color, by: 'Ada', at: 0 });
@@ -27,18 +33,18 @@ test('signs go up over desks, get changed and come down, and stay across restart
     assert.ok(typeof changed !== 'string' && changed.old?.text === 'Code cleanup');
     assert.equal(plan.state().labels['desk-3'].color, SIGN_COLORS[0].color);
     // Across a restart.
-    assert.equal(new FloorPlanStore(dir).state().labels['desk-3'].text, 'Operations');
+    assert.equal(open().state().labels['desk-3'].text, 'Operations');
     const down = plan.label('desk-3', '', undefined, 'Bo');
     assert.ok(typeof down !== 'string' && !down.label && down.old?.text === 'Operations');
-    assert.deepEqual(new FloorPlanStore(dir).state().labels, {});
+    assert.deepEqual(open().state().labels, {});
     // Taking down a sign that isn't there does nothing.
     assert.deepEqual(plan.label('desk-3', ' ', undefined, 'Bo'), {});
   });
 });
 
 test('only desks get signs: not bean bags, kiosks or the meeting table', () => {
-  withDir((dir) => {
-    const plan = new FloorPlanStore(dir);
+  withDir((dir,open) => {
+    const plan = open();
     for (const id of ['beanbag-1', 'station-queue', 'meeting-1', 'nope']) assert.equal(typeof plan.label(id, 'Ops', undefined, 'Ada'), 'string', id);
     // The back office's desks can have one before they're built, ready for when they are.
     assert.equal(typeof plan.label(WING_DESKS[0].id, 'Ops', undefined, 'Ada'), 'object');
@@ -52,8 +58,8 @@ test("a sign's text is one tidy line, no longer than a sign", () => {
 });
 
 test('the back office goes back a row at a time, as far as it can, and walls up only when nobody is there', () => {
-  withDir((dir) => {
-    const plan = new FloorPlanStore(dir);
+  withDir((dir,open) => {
+    const plan = open();
     assert.equal(plan.wing, 0);
     assert.equal(typeof plan.shrink(() => false), 'string', 'nothing to wall up yet');
     for (let row = 1; row <= WING.rows; row++) {
@@ -61,7 +67,7 @@ test('the back office goes back a row at a time, as far as it can, and walls up 
       assert.deepEqual(came, WING_DESKS.filter((d) => d.wing === row).map((d) => d.id));
     }
     assert.equal(typeof plan.expand(), 'string', "it can't go back any further");
-    assert.equal(new FloorPlanStore(dir).wing, WING.rows, 'it stays built across a restart');
+    assert.equal(open().wing, WING.rows, 'it stays built across a restart');
     const last = WING_DESKS.filter((d) => d.wing === WING.rows);
     assert.match(plan.shrink((id) => id === last[1].id) as string, new RegExp(last[1].label));
     assert.equal(plan.wing, WING.rows);
@@ -70,16 +76,17 @@ test('the back office goes back a row at a time, as far as it can, and walls up 
   });
 });
 
-test('a broken or tampered plan file comes back as what is valid of it', () => {
-  withDir((dir) => {
+test('legacy values are normalized once and unexpected JSON after migration is preserved with an error', () => {
+  withDir((dir,open) => {
     writeFileSync(path.join(dir, 'floorplan.json'), JSON.stringify({ wing: 99, labels: { 'desk-1': { text: 'Ops', color: 'red' }, 'beanbag-2': { text: 'x' }, 'desk-2': { text: '   ' } } }));
-    const plan = new FloorPlanStore(dir).state();
+    const plan = open().state();
     assert.equal(plan.wing, WING.rows);
     assert.deepEqual(Object.keys(plan.labels), ['desk-1']);
     assert.equal(plan.labels['desk-1'].color, SIGN_COLORS[0].color);
+    assert.equal(existsSync(path.join(dir,'floorplan.json')),false);
     writeFileSync(path.join(dir, 'floorplan.json'), '{nope');
-    assert.deepEqual(new FloorPlanStore(dir).state(), cleanPlan(undefined));
-    assert.ok(readFileSync(path.join(dir, 'floorplan.json'), 'utf8'));
+    assert.throws(open,/JSON inatteso/);
+    assert.equal(readFileSync(path.join(dir,'floorplan.json'),'utf8'),'{nope');
   });
 });
 

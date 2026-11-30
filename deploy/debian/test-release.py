@@ -241,6 +241,17 @@ class ReleaseTest(unittest.TestCase):
 
 
 class ConfigurationUpdateTest(unittest.TestCase):
+    def test_downgrade_uses_the_newer_active_helper_even_when_target_has_an_older_helper(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);active=root/'active';target=root/'target'
+            for folder,schema in [(active,2),(target,1)]:
+                (folder/'distribution').mkdir(parents=True)
+                (folder/'distribution/configuration-state.py').touch()
+                (folder/'package.json').write_text(json.dumps({'agentOfficeConfigurationSchema':schema}))
+            with patch.object(manager,'HOME',root/'home'),patch.object(manager,'current',return_value=active),patch.object(manager,'run') as run:
+                manager.prepare_configuration(target)
+            self.assertEqual(run.call_args_list[1].args[-3:],(active/'distribution/configuration-state.py',root/'home/office/.agent-office','1'))
+
     def test_shipping_package_schema_matches_the_backend(self):
         root=Path(__file__).resolve().parents[2]
         backend=(root/'src/server/floor-registry.ts').read_text()
