@@ -45,7 +45,8 @@ test('rendered overhead labels keep name, model and availability while ignoring 
   t.after(() => worker.dispose());
   const details = info({ model: 'gpt-6.1-terra' });
   worker.setAgentBadge(agentBadge(details));
-  const sprites = () => worker.root.children.filter(c => c instanceof THREE.Sprite) as THREE.Sprite[];
+  const sprites = () => worker.root.children.filter(c => c instanceof THREE.Sprite && c.visible) as THREE.Sprite[];
+  assert.equal(sprites().length, 1, 'the single overhead card includes the name without a tag inside the avatar head');
   const original = sprites().at(-1)!;
   written.length = 0;
   worker.setTask({ name: 'PRIVATE_PROMPT_TITLE', summary: 'PRIVATE_CONTEXT '.repeat(100) });
@@ -60,8 +61,9 @@ test('rendered overhead labels keep name, model and availability while ignoring 
   assert.ok(badge.scale.x < 2 && badge.scale.y < .9, 'identity remains compact regardless of prompt length');
   written.length = 0;
   worker.setName('Pixel');
-  worker.setAgentBadge(agentBadge({ ...details, model: 'gpt-6.2-sol', status: 'done' }));
-  assert.deepEqual(written, ['Pixel', 'Disponibile', 'gpt-6.2-sol']);
+  written.length = 0;
+  worker.setAgentBadge(agentBadge({ ...details, name: 'Pixel', model: 'gpt-6.2-sol', status: 'done' }));
+  assert.deepEqual(written, ['Disponibile', 'Pixel', 'gpt-6.2-sol']);
   written.length = 0;
   const station = bubbleFor('idle', false, { name: 'STATION_TITLE', summary: 'STATION_DESCRIPTION' }, undefined, false).draw()!;
   t.after(() => { station.material.map?.dispose(); station.material.dispose(); });

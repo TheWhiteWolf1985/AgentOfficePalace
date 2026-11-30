@@ -192,6 +192,7 @@ export class Worker {
       disposeSprite(this.nameTag);
     }
     this.nameTag = textSprite(name, { bg: '#2b2d42', color: '#fffaf3', size: 36, border: '#fffaf3' });
+    this.nameTag.visible = !this.agentBadge;
     this.nameTag.position.y = 1.55;
     this.root.add(this.nameTag);
   }
@@ -241,6 +242,7 @@ export class Worker {
   /** Compact identity for agents, including those without a task or attending a meeting. */
   setAgentBadge(badge: AgentBadge | undefined) {
     this.agentBadge = badge;
+    if (this.nameTag) this.nameTag.visible = !badge;
     this.drawBubble();
   }
 

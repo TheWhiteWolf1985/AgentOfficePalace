@@ -16,7 +16,7 @@ export const STATUS_BULB: Record<string, string> = {
   offline: '#6c757d',
 };
 
-export interface AgentBadge { model: string; available: boolean }
+export interface AgentBadge { name: string; model: string; available: boolean }
 
 /** A worker that needs you: its bubble is the red of its light, in white capitals, and its card is outlined in it (unless a pull request's color is). */
 const NEEDS_YOU = { text: uiText('🙋 NEEDS YOU'), bg: STATUS_BULB.needs_input, color: '#ffffff', size: 46, card: '#ffc2d1' };
@@ -47,8 +47,8 @@ export function bubbleFor(status: WorkerStatus, bounce: boolean, task: WorkerTas
   if (agent) {
     const text = uiText(agent.available ? 'Available' : 'Unavailable');
     return {
-      key: JSON.stringify(['agent', agent.model, agent.available]),
-      draw: () => cardSprite({ title: agent.model, maxWidth: 280, bg: '#fffaf3',
+      key: JSON.stringify(['agent', agent.name, agent.model, agent.available]),
+      draw: () => cardSprite({ title: agent.name, body: agent.model, maxWidth: 280, bg: '#fffaf3',
         chip: { text, bg: agent.available ? STATUS_BULB.done : STATUS_BULB.exited, color: agent.available ? '#2b2d42' : '#ffffff' } }),
     };
   }

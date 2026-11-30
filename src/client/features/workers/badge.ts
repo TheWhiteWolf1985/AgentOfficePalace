@@ -8,6 +8,7 @@ export function agentBadge(w: WorkerInfo): AgentBadge | undefined {
   if (w.kind !== 'agent') return undefined;
   const model = w.usage?.model ?? w.containerEngine?.model ?? w.model;
   return {
+    name: w.name,
     model: model ? modelName(w.provider, model) : t('Default'),
     available: (w.status === 'idle' || w.status === 'done') && !w.paused && !w.lost,
   };
