@@ -46,5 +46,6 @@ export const italianServerPanels: Readonly<Record<string,string>> = {
   "virtual cores": "core virtuali",
   "Updated": "Aggiornato",
   "Disk": "Disco",
-  "Available": "Disponibile"
+  "Available": "Disponibile",
+  "Unavailable": "Non disponibile"
 };

@@ -19,7 +19,6 @@ import { $ } from '../../ui/dom';
 import { openExpand } from '../../ui/floorplan';
 import { renderWorkers } from '../../ui/workers-panel';
 import { renderLimits } from '../../ui/limits';
-import { modelBadge, providerLabel } from '../../ui/provider';
 import { renderUsage } from '../../ui/usage';
 import { Worker } from '../../world/character';
 import { loadAgentVisual } from '../../world/character/agent-assets';
@@ -27,6 +26,7 @@ import { sanitizeAgentAppearance, agentAppearanceForId } from '../../../shared/a
 import type { DeskView } from '../../world/types';
 import { Laptop } from './laptop';
 import { Arrivals, Departures } from './leaving';
+import { agentBadge } from './badge';
 
 // The kinds of thing you can use that this defines (see InteractKinds in world/types.ts).
 declare module '../../world/types' {
@@ -123,6 +123,8 @@ export function installWorkerViews(ctx: Ctx, core: CoreState, parts: WorkerViews
         if (previous && !seatedAlready) arrivals.transfer(v.model, previous, desk, world.nav, store.floorPlan.wing);
         else arrivals.sit(v.model, desk);
       }
+      v.model.setName(w.name);
+      v.model.setAgentBadge(agentBadge(w));
       if (v.status !== w.status || v.acked !== w.acked) {
         // It just finished or started waiting on you (not already so when this page first saw it): ding (one that needs you has an alarm of its own, see features/needsyou), and notify if you're away.
         if (waitingOnSomeone(w) && v.status !== '' && w.status !== v.status) {
@@ -143,8 +145,7 @@ export function installWorkerViews(ctx: Ctx, core: CoreState, parts: WorkerViews
       v.model.setAction(w.action);
       v.model.setPr(workerPr(w, store.pulls.items, store.queue.tasks));
       v.model.setLost(!!w.lost);
-      const engineBadge = w.kind === 'agent' ? modelBadge(w.provider, w.model, w.effort, w.usage?.model) : undefined;
-      v.model.setTask(meetingCard(w) ?? (w.task && w.kind === 'agent' ? { ...w.task, name: `${providerLabel(w.provider, store.project)}${engineBadge ? ` · ${engineBadge}` : ''} · ${w.task.name}` } : w.task));
+      v.model.setTask(w.kind === 'agent' ? undefined : meetingCard(w) ?? w.task);
       const deskDef = plan().byId.get(w.deskId);
       // Keys clack while it types, not while it reads, watches its tests or browses.
       if (deskDef) sound.setTyping(w.id, deskDef.x, deskDef.z, w.status === 'working' && (!w.action || w.action === 'edit'));
