@@ -29,7 +29,7 @@ def exclusive(file, data):
 
 
 def prepare(data, supported):
-    if supported not in (0, 1):
+    if type(supported) is not int or not 0 <= supported <= 2147483647:
         raise ValueError('Versione configurazione non supportata')
     db_file = data / 'configuration.sqlite3'
     if not db_file.exists():
@@ -39,10 +39,10 @@ def prepare(data, supported):
     db = sqlite3.connect(db_file.as_uri() + '?mode=rw', uri=True, timeout=5)
     try:
         version = db.execute('PRAGMA user_version').fetchone()[0]
-        if version > 1:
-            raise ValueError('Database piu recente: nessuna conversione automatica disponibile')
         if version <= supported:
             return
+        if version > 1:
+            raise ValueError('Database piu recente: nessuna conversione automatica disponibile')
         if db.execute('PRAGMA integrity_check').fetchall() != [('ok',)]:
             raise ValueError('Database configurazione non integro')
         tables = {r[0] for r in db.execute("SELECT name FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%'")}

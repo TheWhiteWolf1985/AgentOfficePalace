@@ -381,7 +381,7 @@ def prepare_dashboard(target):
 def configuration_schema(target):
     metadata = target / 'package.json'
     value = json.loads(metadata.read_text()).get('agentOfficeConfigurationSchema', 0) if metadata.is_file() else 0
-    if type(value) is not int or value not in (0, 1):
+    if type(value) is not int or not 0 <= value <= 2147483647:
         raise ValueError('Schema configurazione release non supportato')
     return value
 

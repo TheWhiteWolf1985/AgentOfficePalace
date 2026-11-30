@@ -244,10 +244,10 @@ class ConfigurationUpdateTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             target=Path(tmp)
             self.assertEqual(manager.configuration_schema(target),0)
-            for value in [1,0]:
+            for value in [1,0,2]:
                 (target/'package.json').write_text(json.dumps({'agentOfficeConfigurationSchema':value}))
                 self.assertEqual(manager.configuration_schema(target),value)
-            for value in [True,'1',2,-1]:
+            for value in [True,'1',-1,2147483648]:
                 (target/'package.json').write_text(json.dumps({'agentOfficeConfigurationSchema':value}))
                 with self.assertRaises(ValueError):manager.configuration_schema(target)
 

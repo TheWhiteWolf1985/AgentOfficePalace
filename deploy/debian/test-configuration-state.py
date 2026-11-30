@@ -83,10 +83,20 @@ class ConfigurationStateTest(unittest.TestCase):
 
     def test_unknown_target_and_missing_database(self):
         with self.assertRaises(ValueError):
-            state.prepare(self.data, 2)
+            state.prepare(self.data, -1)
         with tempfile.TemporaryDirectory() as missing:
             state.prepare(Path(missing), 0)
             self.assertEqual(list(Path(missing).iterdir()), [])
+
+    def test_forward_updates_are_not_blocked_but_unknown_down_conversions_are(self):
+        state.prepare(self.data, 2)
+        self.assertEqual(self.sql('PRAGMA user_version'), [(1,)])
+        self.sql('PRAGMA user_version=2')
+        state.prepare(self.data, 2)
+        with self.assertRaisesRegex(ValueError, 'piu recente'):
+            state.prepare(self.data, 1)
+        self.assertEqual(self.sql('PRAGMA user_version'), [(2,)])
+        self.assertFalse((self.data / 'floors.json').exists())
 
 
 if __name__ == '__main__':
