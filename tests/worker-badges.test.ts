@@ -4,19 +4,10 @@ import * as THREE from 'three';
 import { agentBadge } from '../src/client/features/workers/badge.js';
 import { Worker } from '../src/client/world/character/worker.js';
 import { bubbleFor } from '../src/client/world/character/worker-badges.js';
-import type { WorkerInfo, WorkerStatus } from '../src/shared/protocol.js';
+import type { WorkerInfo } from '../src/shared/protocol.js';
 import { setLanguage } from '../src/shared/i18n.js';
 
 const info = (extra: Partial<WorkerInfo> = {}) => ({ kind: 'agent', name: 'Byte', provider: 'codex', model: 'configured-model', status: 'idle', ...extra }) as WorkerInfo;
-
-test('availability covers every worker state, paused containers and missing workspaces', () => {
-  for (const status of ['starting', 'idle', 'working', 'needs_input', 'done', 'exited', 'offline'] as WorkerStatus[]) {
-    assert.equal(agentBadge(info({ status }))!.available, status === 'idle' || status === 'done', status);
-  }
-  assert.equal(agentBadge(info({ paused: true }))!.available, false);
-  assert.equal(agentBadge(info({ lost: { branch: 'here' } }))!.available, false);
-  assert.equal(agentBadge(info({ kind: 'shell' })), undefined);
-});
 
 test('the badge uses the running model, then launch settings, then configured settings, without effort', () => {
   const worker = info({ effort: 'high', containerEngine: { model: 'launched-model' }, usage: { model: 'running-model' } as WorkerInfo['usage'] });
@@ -28,7 +19,7 @@ test('the badge uses the running model, then launch settings, then configured se
   assert.ok(agentBadge(info({ model: undefined }))!.model);
 });
 
-test('rendered overhead labels keep name, model and availability while ignoring prompts, meetings and PR text', t => {
+test('the name stays separate and the bubble renders only the model across status and task changes', t => {
   const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'document');
   const written: string[] = [];
   Object.defineProperty(globalThis, 'document', { configurable: true, value: { createElement: () => {
@@ -46,24 +37,27 @@ test('rendered overhead labels keep name, model and availability while ignoring 
   const details = info({ model: 'gpt-6.1-terra' });
   worker.setAgentBadge(agentBadge(details));
   const sprites = () => worker.root.children.filter(c => c instanceof THREE.Sprite && c.visible) as THREE.Sprite[];
-  assert.equal(sprites().length, 1, 'the single overhead card includes the name without a tag inside the avatar head');
+  assert.equal(sprites().length, 2, 'the name tag stays visible separately from the model bubble');
   const original = sprites().at(-1)!;
   written.length = 0;
   worker.setTask({ name: 'PRIVATE_PROMPT_TITLE', summary: 'PRIVATE_CONTEXT '.repeat(100) });
   worker.setPr({ state: 'open', number: 54321 });
   assert.deepEqual(written, []);
   assert.equal(sprites().at(-1), original, 'prompt and PR updates do not recreate an unchanged identity texture');
-  worker.setAgentBadge(agentBadge({ ...details, status: 'working' }));
-  assert.ok(written.includes('gpt-6.1-terra'));
-  assert.ok(written.includes('Non disponibile'));
-  assert.ok(written.every(s => !/PRIVATE_|54321|High|Alto/.test(s)));
+  for (const status of ['starting', 'idle', 'working', 'needs_input', 'done', 'exited', 'offline'] as const) {
+    worker.setStatus(status, false);
+    worker.setAgentBadge(agentBadge({ ...details, status }));
+  }
+  assert.deepEqual(written, [], 'neither status changes nor task details add any text to the model bubble');
   const badge = sprites().at(-1)!;
-  assert.ok(badge.scale.x < 2 && badge.scale.y < .9, 'identity remains compact regardless of prompt length');
+  assert.ok(badge.scale.x < 2 && badge.scale.y < .6, 'the model-only bubble remains compact regardless of prompt length');
   written.length = 0;
   worker.setName('Pixel');
   written.length = 0;
   worker.setAgentBadge(agentBadge({ ...details, name: 'Pixel', model: 'gpt-6.2-sol', status: 'done' }));
-  assert.deepEqual(written, ['Disponibile', 'Pixel', 'gpt-6.2-sol']);
+  assert.deepEqual(written, ['gpt-6.2-sol']);
+  assert.equal(sprites().length, 2);
+  assert.equal(agentBadge(info({ kind: 'shell' })), undefined);
   written.length = 0;
   const station = bubbleFor('idle', false, { name: 'STATION_TITLE', summary: 'STATION_DESCRIPTION' }, undefined, false).draw()!;
   t.after(() => { station.material.map?.dispose(); station.material.dispose(); });
