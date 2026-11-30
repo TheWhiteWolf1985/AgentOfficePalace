@@ -5,6 +5,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import re
 import tarfile
 import tempfile
 from types import SimpleNamespace
@@ -240,6 +241,12 @@ class ReleaseTest(unittest.TestCase):
 
 
 class ConfigurationUpdateTest(unittest.TestCase):
+    def test_shipping_package_schema_matches_the_backend(self):
+        root=Path(__file__).resolve().parents[2]
+        backend=(root/'src/server/floor-registry.ts').read_text()
+        schema=int(re.search(r'export const CONFIGURATION_SCHEMA = (\d+);',backend).group(1))
+        self.assertEqual(manager.configuration_schema(root),schema)
+
     def test_schema_metadata_is_explicit_and_old_releases_are_schema_zero(self):
         with tempfile.TemporaryDirectory() as tmp:
             target=Path(tmp)
