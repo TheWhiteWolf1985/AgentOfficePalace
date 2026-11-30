@@ -1,6 +1,7 @@
 #!/usr/bin/python3
 """Install and maintain the stable Agent Office Palace release on Debian 13 amd64."""
 import argparse
+from contextlib import closing
 import fcntl
 import hashlib
 import json
@@ -340,6 +341,8 @@ def stage(release):
         # Check native modules on the target OS before switching the running application.
         tmp.chmod(0o711)
         run('runuser', '-u', USER, '--', app / 'bin/node', '-e', "require('@lydell/node-pty')", cwd=app)
+        if configuration_schema(app):
+            run('runuser', '-u', USER, '--', app / 'bin/node', '-e', "const db=require('better-sqlite3')(':memory:');db.prepare('SELECT 1').get();db.close()", cwd=app)
         (app / 'distribution' / MANAGER).chmod(0o755)
         image = release.manifest['image']
         images = [image] + ([release.manifest['pluginTag']] if 'pluginTag' in release.manifest else [])
@@ -375,7 +378,33 @@ def prepare_dashboard(target):
         run(sys.executable, '-I', helper, 'install')
 
 
+def configuration_schema(target):
+    metadata = target / 'package.json'
+    value = json.loads(metadata.read_text()).get('agentOfficeConfigurationSchema', 0) if metadata.is_file() else 0
+    if type(value) is not int or value not in (0, 1):
+        raise ValueError('Schema configurazione release non supportato')
+    return value
+
+
+def prepare_configuration(target):
+    supported = configuration_schema(target)
+    helper = target / 'distribution/configuration-state.py'
+    active = current()
+    if not helper.is_file() and active:
+        helper = active / 'distribution/configuration-state.py'
+    data = HOME / 'office/.agent-office'
+    if helper.is_file():
+        # Quiesce only Office. Docker containers, credentials and workspaces keep their identities.
+        run('systemctl', 'stop', SERVICE)
+        run('runuser', '-u', USER, '--', sys.executable, '-I', helper, data, str(supported))
+    elif (data / 'configuration.sqlite3').exists():
+        with closing(sqlite3.connect((data / 'configuration.sqlite3').as_uri() + '?mode=ro', uri=True)) as db:
+            if db.execute('PRAGMA user_version').fetchone()[0] > supported:
+                raise ValueError('La release non puo leggere il database: conversione richiesta')
+
+
 def start(target):
+    prepare_configuration(target)
     link(ROOT / 'current', target)
     if subprocess.run(['systemctl', 'is-failed', '--quiet', SERVICE]).returncode == 0:
         run('systemctl', 'reset-failed', SERVICE)

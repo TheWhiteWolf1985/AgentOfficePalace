@@ -1,5 +1,6 @@
 """Regression tests for the release switch. The system service is exercised on a Debian guest."""
 import hashlib
+from contextlib import closing
 import importlib.util
 import json
 import os
@@ -236,6 +237,47 @@ class ReleaseTest(unittest.TestCase):
         path.write_text(json.dumps(manifest))
         with self.assertRaises(ValueError):
             manager.Release(self.root)
+
+
+class ConfigurationUpdateTest(unittest.TestCase):
+    def test_schema_metadata_is_explicit_and_old_releases_are_schema_zero(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target=Path(tmp)
+            self.assertEqual(manager.configuration_schema(target),0)
+            for value in [1,0]:
+                (target/'package.json').write_text(json.dumps({'agentOfficeConfigurationSchema':value}))
+                self.assertEqual(manager.configuration_schema(target),value)
+            for value in [True,'1',2,-1]:
+                (target/'package.json').write_text(json.dumps({'agentOfficeConfigurationSchema':value}))
+                with self.assertRaises(ValueError):manager.configuration_schema(target)
+
+    def test_new_release_prepares_configuration_before_activation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);target=root/'release';(target/'distribution').mkdir(parents=True)
+            (target/'distribution/configuration-state.py').touch()
+            (target/'package.json').write_text(json.dumps({'agentOfficeConfigurationSchema':1}))
+            with patch.object(manager,'HOME',root/'home'),patch.object(manager,'current',return_value=None),patch.object(manager,'run') as run:
+                manager.prepare_configuration(target)
+            self.assertEqual(run.call_args_list[0].args,('systemctl','stop',manager.SERVICE))
+            self.assertEqual(run.call_args_list[1].args,('runuser','-u',manager.USER,'--',manager.sys.executable,'-I',
+                target/'distribution/configuration-state.py',root/'home/office/.agent-office','1'))
+
+    def test_rollback_uses_active_release_helper_for_a_json_only_target(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);target=root/'old';target.mkdir();active=root/'new';(active/'distribution').mkdir(parents=True)
+            helper=active/'distribution/configuration-state.py';helper.touch()
+            with patch.object(manager,'HOME',root/'home'),patch.object(manager,'current',return_value=active),patch.object(manager,'run') as run:
+                manager.prepare_configuration(target)
+            self.assertEqual(run.call_args_list[1].args[-3:],(helper,root/'home/office/.agent-office','0'))
+
+    def test_unconverted_database_cannot_be_started_with_an_unaware_release(self):
+        import sqlite3
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);data=root/'home/office/.agent-office';data.mkdir(parents=True)
+            with closing(sqlite3.connect(data/'configuration.sqlite3')) as db:db.execute('PRAGMA user_version=1')
+            target=root/'old';target.mkdir()
+            with patch.object(manager,'HOME',root/'home'),patch.object(manager,'current',return_value=None):
+                with self.assertRaisesRegex(ValueError,'conversione richiesta'):manager.prepare_configuration(target)
 
 
 if __name__ == '__main__':

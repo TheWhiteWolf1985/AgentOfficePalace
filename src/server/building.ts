@@ -7,7 +7,7 @@ import type { CloneProgress, ProjectsDirState, RepoChoice } from '../shared/prot
 import { CloneRun, dropLog, whyCloneFailed, type CloneEnd, type CloneRunOptions } from './clone.js';
 import { gh } from './github.js';
 
-import { writeFloorRegistry, type FloorDef } from './floor-registry.js';
+import { FloorRegistry, type FloorDef } from './floor-registry.js';
 export type { FloorDef } from './floor-registry.js';
 
 /** A projects folder picked in ⚙️ Settings (or with --projects), as projects-folder.json keeps it. */
@@ -57,17 +57,17 @@ const REPOS_TTL_MS = 5 * 60_000;
 const MAX_REPOS = 1000;
 
 /**
- * The floors of the building, saved in <office>/.agent-office/floors.json: which projects there are,
+ * The floors of the building, saved in <office>/.agent-office/configuration.sqlite3: which projects there are,
  * where their checkouts live, and how each floor is painted. New floors are cloned with the office
  * machine's `gh` login into <projects>/<owner>/<repo>; the projects folder can be picked in ⚙️ Settings
  * (kept in projects-folder.json).
  */
 export class Building {
   private defs: FloorDef[] = [];
-  private file: string;
+  private registry: FloorRegistry;
   private pickedFile: string;
   private picked?: PickedDir;
-  /** Floors being cloned, by lower-cased repo. Not in floors.json until the clone is there, but in cloning.json. */
+  /** Floors being cloned, by lower-cased repo. Not in the registry until the clone is there, but in cloning.json. */
   private cloning = new Map<string, Pending>();
   private clonesFile: string;
   /** Where clones write their progress. */
@@ -90,12 +90,12 @@ export class Building {
     private defaultProjectsDir: string,
     private opts: BuildingOptions = {},
   ) {
-    this.file = path.join(dataDir, 'floors.json');
+    this.registry = new FloorRegistry(dataDir);
     this.clonesFile = path.join(dataDir, 'cloning.json');
     this.logsDir = path.join(dataDir, 'clones');
     this.pickedFile = path.join(dataDir, 'projects-folder.json');
     this.localFile = path.join(dataDir, 'local-floor.json');
-    this.load();
+    this.defs = this.registry.read();
     this.loadPicked();
     this.loadLocalOff();
   }
@@ -153,7 +153,7 @@ export class Building {
   }
 
   private saveDefinitions(defs: FloorDef[]) {
-    writeFloorRegistry(this.file, defs);
+    this.registry.write(defs);
     this.defs = defs;
   }
 
@@ -206,8 +206,8 @@ export class Building {
           done(`Cloning ${repo} stopped when the office restarted — add it again`);
           continue;
         }
-        this.defs.push(def);
-        this.save();
+        try { this.saveDefinitions([...this.defs, def]); }
+        catch (error) { done((error as Error).message); continue; }
         done(def);
         continue;
       }
@@ -218,8 +218,8 @@ export class Building {
         this.cloning.delete(repo.toLowerCase());
         this.saveClones();
         if (!err) {
-          this.defs.push(def);
-          this.save();
+          try { this.saveDefinitions([...this.defs, def]); }
+          catch (error) { done((error as Error).message); return; }
         }
         done(err ?? def);
       });
@@ -255,9 +255,8 @@ export class Building {
     if (this.localOff && path.resolve(this.localOff.dir) === abs) return undefined;
     // Named after its folder, as the office always called it.
     const def = this.newDef(path.basename(abs), this.local.repo, abs, by);
-    this.defs.unshift(def);
+    this.saveDefinitions([def, ...this.defs]);
     this.localId = def.id;
-    this.save();
     return def;
   }
 
@@ -300,10 +299,10 @@ export class Building {
     if (this.localOff && home && sameRepo(home.repo, wanted) && existsSync(home.dir)) {
       const def = this.newDef(path.basename(home.dir), home.repo, home.dir, by);
       started(def);
-      this.defs.push(def);
+      try { this.saveDefinitions([...this.defs, def]); }
+      catch (error) { return (error as Error).message; }
       this.localId = def.id;
       this.setLocalOff(undefined);
-      this.save();
       return def;
     }
     // Asking GitHub first says whether this login can see it at all, and gets the name's real case.
@@ -333,8 +332,8 @@ export class Building {
       this.cloning.delete(key);
       this.saveClones();
     }
-    this.defs.push(def);
-    this.save();
+    try { this.saveDefinitions([...this.defs, def]); }
+    catch (error) { return (error as Error).message; }
     return def;
   }
 
@@ -402,30 +401,6 @@ export class Building {
     return { id, name, repo, dir, palette, addedBy: by, addedAt: Date.now() };
   }
 
-  private load() {
-    if (!existsSync(this.file)) return;
-    try {
-      const saved = JSON.parse(readFileSync(this.file, 'utf8')) as Partial<FloorDef>[];
-      const ids = new Set<string>();
-      for (const s of Array.isArray(saved) ? saved : []) {
-        if (typeof s.id !== 'string' || !/^[a-z0-9-]{1,40}$/.test(s.id) || ids.has(s.id) || typeof s.dir !== 'string' || !path.isAbsolute(s.dir)) continue;
-        ids.add(s.id);
-        this.defs.push({
-          id: s.id,
-          name: typeof s.name === 'string' && s.name ? s.name.slice(0, 100) : path.basename(s.dir),
-          repo: normalizeRepo(s.repo),
-          ...(Number.isSafeInteger(s.forgejoId) ? { forgejoId: s.forgejoId } : {}),
-          dir: s.dir,
-          palette: Number.isInteger(s.palette) && (s.palette as number) >= 0 ? (s.palette as number) : 0,
-          addedBy: typeof s.addedBy === 'string' ? s.addedBy : '?',
-          addedAt: typeof s.addedAt === 'number' ? s.addedAt : Date.now(),
-        });
-      }
-    } catch (err) {
-      console.error(`agent-office: ${this.file} couldn't be read, so the building starts empty: ${(err as Error).message}`);
-    }
-  }
-
   private loadPicked() {
     try {
       const saved = JSON.parse(readFileSync(this.pickedFile, 'utf8')) as Partial<PickedDir>;
@@ -455,14 +430,6 @@ export class Building {
       else rmSync(this.localFile, { force: true });
     } catch (err) {
       console.error(`agent-office: couldn't save ${this.localFile}: ${(err as Error).message}`);
-    }
-  }
-
-  private save() {
-    try {
-      writeFloorRegistry(this.file, this.defs);
-    } catch (err) {
-      console.error(`agent-office: couldn't save the floors: ${(err as Error).message}`);
     }
   }
 

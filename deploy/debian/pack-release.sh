@@ -16,6 +16,7 @@ python3 deploy/debian/check-delivery.py "$work/package"
   cd "$work/package"
   npm ci --omit=dev --ignore-scripts --no-audit --no-fund
   node -e "require('@lydell/node-pty').spawn('/bin/true', [], {name:'xterm'})"
+  node -e "const db=require('better-sqlite3')(':memory:'); db.prepare('SELECT 1').get(); db.close()"
 )
 install -m755 "$(command -v node)" "$work/package/bin/node"
 node --version > "$work/package/node-version"
@@ -24,7 +25,7 @@ node -p 'process.release.sourceUrl' > "$work/package/node-source-url"
 curl --fail --silent --show-error --location --proto '=https' "https://raw.githubusercontent.com/nodejs/node/$(node --version)/LICENSE" -o "$work/package/NODE-LICENSE"
 mkdir -p "$work/package/distribution"
 cp deploy/debian/agent-office-release.py "$work/package/distribution/"
-install -m644 deploy/debian/{office-updates.py,git-scratch.py,office-tunnel.py} "$work/package/distribution/"
+install -m644 deploy/debian/{office-updates.py,git-scratch.py,office-tunnel.py,configuration-state.py} "$work/package/distribution/"
 install -m755 deploy/debian/agent-office-proxy.py "$work/package/distribution/agent-office-proxy.py"
 install -m644 deploy/debian/{office-forgejo.py,register-reader.mjs} "$work/package/distribution/"
 forgejo=forgejo-17.0.2-linux-amd64

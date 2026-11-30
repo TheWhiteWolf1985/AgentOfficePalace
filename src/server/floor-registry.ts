@@ -1,6 +1,11 @@
-import { renameSync, writeFileSync } from 'node:fs';
+import Database from 'better-sqlite3';
+import { createHash } from 'node:crypto';
+import { chmodSync, closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
+import { MAX_FLOORS, normalizeRepo } from '../shared/floors.js';
 
-/** A floor as floors.json keeps it. */
+/** The office registry. Workspace/remote bindings remain in this record until their own migration. */
 export interface FloorDef {
   id: string;
   name: string;
@@ -14,8 +19,177 @@ export interface FloorDef {
   addedAt: number;
 }
 
-export function writeFloorRegistry(file: string, defs: FloorDef[]) {
-  const temp = file + '.new';
-  writeFileSync(temp, JSON.stringify(defs, null, 2), { mode: 0o600 });
-  renameSync(temp, file);
+export const CONFIGURATION_SCHEMA = 1;
+export const CONFIGURATION_DATABASE = 'configuration.sqlite3';
+const migration = `CREATE TABLE offices (
+  id TEXT PRIMARY KEY NOT NULL,
+  name TEXT NOT NULL CHECK(length(name) BETWEEN 1 AND 100),
+  workspace TEXT NOT NULL UNIQUE,
+  repository TEXT,
+  forgejo_id INTEGER,
+  palette INTEGER NOT NULL CHECK(palette >= 0),
+  position INTEGER NOT NULL UNIQUE CHECK(position >= 0),
+  added_by TEXT NOT NULL,
+  added_at REAL NOT NULL CHECK(added_at >= 0),
+  revision INTEGER NOT NULL CHECK(revision > 0)
+) STRICT;`;
+const checksum = createHash('sha256').update(migration).digest('hex');
+const ledger = `CREATE TABLE IF NOT EXISTS schema_migrations (
+  version INTEGER PRIMARY KEY CHECK(version > 0),
+  name TEXT NOT NULL UNIQUE CHECK(length(trim(name)) BETWEEN 1 AND 120),
+  checksum TEXT NOT NULL CHECK(length(checksum) = 64 AND checksum NOT GLOB '*[^0-9a-f]*'),
+  applied_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+) STRICT;`;
+
+interface Row {
+  id: string; name: string; workspace: string; repository: string | null; forgejo_id: number | null;
+  palette: number; position: number; added_by: string; added_at: number; revision: number;
+}
+const rows = (db: Database.Database) => db.prepare('SELECT * FROM offices ORDER BY position').all() as Row[];
+const definition = (r: Row): FloorDef => ({ id:r.id, name:r.name, dir:r.workspace, ...(r.repository !== null && {repo:r.repository}),
+  ...(r.forgejo_id !== null && {forgejoId:r.forgejo_id}), palette:r.palette, addedBy:r.added_by, addedAt:r.added_at });
+
+function validate(defs: FloorDef[]) {
+  if (defs.length > MAX_FLOORS) throw Error('Il registro supera il numero massimo di uffici');
+  const ids = new Set<string>(), dirs = new Set<string>();
+  for (const d of defs) {
+    if (!d || typeof d.id !== 'string' || !/^[a-z0-9-]{1,40}$/.test(d.id) || ids.has(d.id)) throw Error('Identificativo ufficio non valido o duplicato');
+    if (typeof d.dir !== 'string' || !path.isAbsolute(d.dir) || dirs.has(path.resolve(d.dir))) throw Error('Workspace ufficio non valido o duplicato');
+    if (typeof d.name !== 'string' || !d.name.length || d.name.length > 100 || /[\x00-\x1f]/.test(d.name)) throw Error('Nome ufficio non valido');
+    if (!Number.isSafeInteger(d.palette) || d.palette < 0 || !Number.isFinite(d.addedAt) || d.addedAt < 0 || typeof d.addedBy !== 'string') throw Error('Metadati ufficio non validi');
+    if (d.forgejoId !== undefined && (!Number.isSafeInteger(d.forgejoId) || d.forgejoId < 0)) throw Error('Identita Forgejo non valida');
+    if (d.repo !== undefined && d.repo !== '' && normalizeRepo(d.repo) !== d.repo) throw Error('Repository ufficio non valido');
+    ids.add(d.id); dirs.add(path.resolve(d.dir));
+  }
+}
+
+/** Legacy defaults match the former reader, but invalid/duplicate records never disappear silently. */
+function legacy(file: string): FloorDef[] {
+  const value: unknown = JSON.parse(readFileSync(file, 'utf8'));
+  if (!Array.isArray(value)) throw Error('Il registro JSON degli uffici deve essere un elenco');
+  const now = Date.now();
+  const defs = value.map((s: Partial<FloorDef> | null): FloorDef => {
+    if (!s || typeof s.dir !== 'string') throw Error('Record ufficio JSON non valido');
+    const repo = normalizeRepo(s.repo);
+    if (s.repo && !repo) throw Error('Repository JSON non valido');
+    return { id:s.id!, dir:s.dir, name:typeof s.name === 'string' && s.name ? s.name.slice(0,100) : path.basename(s.dir),
+      ...(repo && {repo}), ...(s.forgejoId !== undefined && {forgejoId:s.forgejoId}),
+      palette:Number.isInteger(s.palette) && s.palette! >= 0 ? s.palette! : 0,
+      addedBy:typeof s.addedBy === 'string' ? s.addedBy : '?', addedAt:typeof s.addedAt === 'number' ? s.addedAt : now };
+  });
+  validate(defs);
+  return defs;
+}
+
+function recoveryDirectory(dataDir: string, bytes: Buffer) {
+  return path.join(dataDir, 'configuration-backups', 'offices-v0-' + createHash('sha256').update(bytes).digest('hex').slice(0,24));
+}
+function privateDirectory(dir: string) {
+  mkdirSync(dir, { recursive:true, mode:0o700 });
+  if (!lstatSync(dir).isDirectory() || lstatSync(dir).isSymbolicLink()) throw Error('Directory di configurazione non valida');
+}
+function recoveryCopy(file: string, bytes: Buffer) {
+  try { writeFileSync(file, bytes, { flag:'wx', mode:0o600 }); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EEXIST' || lstatSync(file).isSymbolicLink() || !readFileSync(file).equals(bytes)) throw error;
+  }
+}
+function retireLegacy(dataDir: string) {
+  const file = path.join(dataDir, 'floors.json');
+  if (!existsSync(file)) return;
+  const bytes = readFileSync(file), copy = path.join(recoveryDirectory(dataDir,bytes), 'floors.json');
+  if (lstatSync(file).isSymbolicLink() || !existsSync(copy) || lstatSync(copy).isSymbolicLink() || !readFileSync(copy).equals(bytes))
+    throw Error('Registro JSON inatteso dopo la migrazione: originale conservato, verificare le copie di recupero');
+  // The committed database is authoritative; only the byte-for-byte private recovery copy remains.
+  unlinkSync(file);
+}
+
+function insert(db: Database.Database, d: FloorDef, position: number, revision: number) {
+  db.prepare(`INSERT INTO offices VALUES (@id,@name,@workspace,@repository,@forgejo_id,@palette,@position,@added_by,@added_at,@revision)
+    ON CONFLICT(id) DO UPDATE SET name=excluded.name,workspace=excluded.workspace,repository=excluded.repository,
+      forgejo_id=excluded.forgejo_id,palette=excluded.palette,position=excluded.position,added_by=excluded.added_by,
+      added_at=excluded.added_at,revision=excluded.revision`).run({ id:d.id,name:d.name,workspace:d.dir,repository:d.repo ?? null,
+    forgejo_id:d.forgejoId ?? null,palette:d.palette,position,added_by:d.addedBy,added_at:d.addedAt,revision });
+}
+
+function open(dataDir: string): Database.Database {
+  privateDirectory(dataDir);
+  const file = path.join(dataDir,CONFIGURATION_DATABASE);
+  if (!existsSync(file)) { const fd = openSync(file,'wx',0o600); closeSync(fd); }
+  if (!lstatSync(file).isFile() || lstatSync(file).isSymbolicLink()) throw Error('File database configurazione non valido');
+  if (process.platform !== 'win32') chmodSync(file,0o600);
+  const db = new Database(file,{timeout:5000});
+  try {
+    const version = db.pragma('user_version',{simple:true}) as number;
+    if (version > CONFIGURATION_SCHEMA) throw Error('Database configurazione piu recente del programma: downgrade non consentito');
+    db.pragma('foreign_keys = ON'); db.pragma('journal_mode = WAL'); db.pragma('synchronous = FULL');
+    if (version === 0) {
+      const tables = db.prepare("SELECT name FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%'").all() as {name:string}[];
+      if (tables.some(t => t.name !== 'schema_migrations')) throw Error('Database non riconosciuto: migrazione interrotta');
+      const source = path.join(dataDir,'floors.json');
+      if (existsSync(source) && lstatSync(source).isSymbolicLink()) throw Error('Il registro JSON non puo essere un collegamento');
+      const bytes = existsSync(source) ? readFileSync(source) : undefined;
+      const defs = bytes ? legacy(source) : [];
+      if (bytes) {
+        const parent = path.join(dataDir,'configuration-backups'), backup = recoveryDirectory(dataDir,bytes);
+        privateDirectory(parent); privateDirectory(backup);
+        recoveryCopy(path.join(backup,'floors.json'),bytes);
+        const snapshot = path.join(backup,'configuration-before.sqlite3');
+        if (existsSync(snapshot) && (!lstatSync(snapshot).isFile() || lstatSync(snapshot).isSymbolicLink())) throw Error('Copia di recupero database non valida');
+        if (!existsSync(snapshot)) recoveryCopy(snapshot,db.serialize());
+      }
+      db.transaction(() => {
+        db.exec(ledger);
+        if ((db.prepare('SELECT COUNT(*) AS n FROM schema_migrations').get() as {n:number}).n !== 0)
+          throw Error('Registro migrazioni incoerente');
+        if (bytes && !readFileSync(source).equals(bytes)) throw Error('Registro JSON cambiato durante la migrazione');
+        db.exec(migration);
+        defs.forEach((d,i) => insert(db,d,i,1));
+        const imported = rows(db).map(definition);
+        if (!isDeepStrictEqual(imported,defs)) throw Error('Confronto uffici migrati non riuscito');
+        db.prepare('INSERT INTO schema_migrations(version,name,checksum) VALUES(1,?,?)').run('offices',checksum);
+        db.pragma('user_version = 1');
+      }).immediate();
+    }
+    const applied = db.prepare('SELECT name,checksum FROM schema_migrations WHERE version=1').get() as {name:string;checksum:string} | undefined;
+    if (applied?.name !== 'offices' || applied.checksum !== checksum) throw Error('Migrazione uffici non riconosciuta');
+    retireLegacy(dataDir);
+    return db;
+  } catch (error) { db.close(); throw error; }
+}
+
+/** Short-lived connections keep configuration work separate from agent sessions and test lifetimes. */
+export class FloorRegistry {
+  private snapshot: string | undefined;
+  constructor(private dataDir: string) {}
+
+  read(): FloorDef[] {
+    const db = open(this.dataDir);
+    try {
+      const saved = rows(db);
+      this.snapshot = JSON.stringify(saved);
+      const defs = saved.map(definition); validate(defs); return defs;
+    } finally { db.close(); }
+  }
+
+  write(defs: FloorDef[]) {
+    validate(defs);
+    if (this.snapshot === undefined) throw Error('Leggere il registro prima di modificarlo');
+    const db = open(this.dataDir);
+    try {
+      let snapshot = '';
+      db.transaction(() => {
+        const current = rows(db);
+        if (JSON.stringify(current) !== this.snapshot) throw Error('Il registro uffici e cambiato: aggiornare prima di salvare');
+        // Free unique slots before reordering or replacing a workspace. No long external operation runs here.
+        const ids = new Set(defs.map(d => d.id));
+        for (const r of current) if (!ids.has(r.id)) db.prepare('DELETE FROM offices WHERE id=?').run(r.id);
+        db.prepare('UPDATE offices SET position=position+?').run(MAX_FLOORS*2);
+        const previous = new Map(current.map(r => [r.id,r]));
+        defs.forEach((d,i) => insert(db,d,i,(previous.get(d.id)?.revision ?? 0)+1));
+        snapshot = JSON.stringify(rows(db));
+      }).immediate();
+      this.snapshot = snapshot;
+    } finally { db.close(); }
+  }
 }
