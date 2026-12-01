@@ -1,3 +1,4 @@
+import { CONTAINERS_MIGRATION, CONTAINERS_CHECKSUM } from './agent-containers.js';
 import Database from 'better-sqlite3';
 import { createHash } from 'node:crypto';
 import { chmodSync, closeSync, existsSync, lstatSync, openSync, readFileSync } from 'node:fs';
@@ -7,7 +8,7 @@ import { MAX_FLOORS, normalizeRepo } from '../shared/floors.js';
 import type { FloorPlan } from '../shared/floorplan.js';
 import { privateDirectory, recoveryCopy, retireVerified } from './configuration-files.js';
 import { DESKS_MIGRATION, DESKS_CHECKSUM, exportDetachedPlan, initializeOfficePlans, readOfficePlan, retireOfficePlans, writeOfficePlan } from './office-desks.js';
-import { AGENTS_MIGRATION, AGENTS_CHECKSUM, exportDetachedAgents, initializeAgents, initializeAgentSettings, recoverAgentWrites } from './agent-registry.js';
+import { AGENTS_MIGRATION, AGENTS_CHECKSUM, exportDetachedAgents, initializeAgents, initializeAgentSettings, initializeAgentContainers, recoverAgentWrites } from './agent-registry.js';
 import { SETTINGS_MIGRATION, SETTINGS_CHECKSUM } from './agent-settings.js';
 import { assertOfficeBindings, BINDINGS_CHECKSUM, migrateOfficeBindings, officeSource, writeOfficeBinding } from './office-bindings.js';
 
@@ -25,7 +26,7 @@ export interface FloorDef {
   addedAt: number;
 }
 
-export const CONFIGURATION_SCHEMA = 5;
+export const CONFIGURATION_SCHEMA = 6;
 export const CONFIGURATION_DATABASE = 'configuration.sqlite3';
 const migration = `CREATE TABLE offices (
   id TEXT PRIMARY KEY NOT NULL,
@@ -203,6 +204,20 @@ export function openConfiguration(dataDir: string): Database.Database {
     const binding=db.prepare('SELECT name,checksum FROM schema_migrations WHERE version=5').get() as {name:string;checksum:string}|undefined;
     if(binding?.name!=='office_bindings'||binding.checksum!==BINDINGS_CHECKSUM)throw Error('Migrazione collegamenti uffici non riconosciuta');
     assertOfficeBindings(db);
+    if((db.pragma('user_version',{simple:true}) as number)===5) {
+      if(version>=5||rows(db).length) {
+        const bytes=db.serialize(),parent=path.join(dataDir,'configuration-backups');privateDirectory(parent);
+        const backup=path.join(parent,'agent-containers-v5-'+createHash('sha256').update(bytes).digest('hex').slice(0,24));
+        privateDirectory(backup);recoveryCopy(path.join(backup,'configuration-before.sqlite3'),bytes);
+      }
+      db.transaction(()=>{
+        db.exec(CONTAINERS_MIGRATION);initializeAgentContainers(db,dataDir);
+        db.prepare('INSERT INTO schema_migrations(version,name,checksum) VALUES(6,?,?)').run('agent_containers',CONTAINERS_CHECKSUM);
+        db.pragma('user_version=6');
+      }).immediate();
+    }
+    const containers=db.prepare('SELECT name,checksum FROM schema_migrations WHERE version=6').get() as {name:string;checksum:string}|undefined;
+    if(containers?.name!=='agent_containers'||containers.checksum!==CONTAINERS_CHECKSUM)throw Error('Migrazione profili runtime non riconosciuta');
     retireLegacy(dataDir);
     retireOfficePlans(db,dataDir);
     return db;
@@ -252,6 +267,7 @@ export class FloorRegistry {
         initializeOfficePlans(db,this.dataDir);
         initializeAgents(db,this.dataDir);
         initializeAgentSettings(db,this.dataDir,new Set(defs.filter(d=>!previous.has(d.id)).map(d=>d.id)));
+        initializeAgentContainers(db,this.dataDir,new Set(defs.filter(d=>!previous.has(d.id)).map(d=>d.id)));
         snapshot = JSON.stringify(rows(db));
       }).immediate();
       this.snapshot = snapshot;

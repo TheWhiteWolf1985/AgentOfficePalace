@@ -1,7 +1,26 @@
+import { existsSync,readFileSync,writeFileSync } from 'node:fs';
+import path from 'node:path';
 import type Database from 'better-sqlite3';
+
+/** Restore a schema5 fixture without changing its remaining schema or files. */
+export function legacyContainerColumns(db:Database.Database) {
+ if((db.pragma('user_version',{simple:true}) as number)<6)return;
+ for(const office of db.prepare('SELECT office_id,workspace FROM office_bindings').all() as {office_id:string;workspace:string}[]) {
+  const file=path.join(office.workspace,'.agent-office/workers.json');if(!existsSync(file))continue;
+  const saved=JSON.parse(readFileSync(file,'utf8'));
+  for(const w of saved) {
+   const r=db.prepare('SELECT * FROM agent_containers WHERE agent_id=?').get(w.id) as {runtime:string;shared_login:number;paused:number};
+   delete w.runtime;delete w.sharedCodexLogin;delete w.paused;
+   if(r.runtime==='docker'){w.runtime='docker';w.paused=!!r.paused;if(r.shared_login)w.sharedCodexLogin=true;}
+  }
+  writeFileSync(file,JSON.stringify(saved));
+ }
+ db.exec('DROP TABLE agent_containers; DELETE FROM schema_migrations WHERE version=6; PRAGMA user_version=5');
+}
 
 /** Restore the old parent shape to keep the schema1/2/3/4 fixture matrices independent of schema5. */
 export function legacyOfficeColumns(db:Database.Database) {
+ legacyContainerColumns(db);
  if((db.pragma('user_version',{simple:true}) as number)<5)return;
  const foreignKeys=db.pragma('foreign_keys',{simple:true});db.pragma('foreign_keys=OFF');
  try{db.transaction(()=>{

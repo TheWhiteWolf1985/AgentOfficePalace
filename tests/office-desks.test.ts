@@ -35,7 +35,7 @@ test('schema1 migrates all floor layouts with labels, reserved seats and exact r
   const copy=path.join(f.root,'configuration-backups','office-desks','docs',createHash('sha256').update(bytes).digest('hex').slice(0,24),'floorplan.json');
   assert.deepEqual(readFileSync(copy),bytes);
   f.sql(db => {
-    assert.equal(db.pragma('user_version',{simple:true}),5);
+    assert.equal(db.pragma('user_version',{simple:true}),6);
     assert.equal((db.prepare('SELECT count(*) n FROM office_desks').get() as {n:number}).n,DESK_BY_ID.size*2);
     assert.deepEqual(db.prepare("SELECT built FROM office_desks WHERE office_id='docs' AND desk_id='chief-desk'").get(),{built:1});
     assert.deepEqual(db.prepare('SELECT built FROM office_desks WHERE office_id=? AND desk_id=?').get('docs',WING_DESKS.at(-1)!.id),{built:0});

@@ -36,7 +36,7 @@ test('agents migrate without moving settings, credentials or session data into S
  assert.deepEqual(loaded[0].assignment,{role:'operator',tenure:'temporary'});
  for(const key of ['name','deskId','createdAt','owner','prompt','model','effort','sessionId','sharedCodexLogin','hookToken'])assert.deepEqual(loaded[0][key],f.initial[0][0][key]);
  assert.deepEqual(readFileSync(f.file()),original,'migration does not rewrite the runtime snapshot');
- f.sql(db=>{assert.equal(db.pragma('user_version',{simple:true}),5);assert.equal((db.prepare('SELECT count(*) n FROM agents').get() as {n:number}).n,3);
+ f.sql(db=>{assert.equal(db.pragma('user_version',{simple:true}),6);assert.equal((db.prepare('SELECT count(*) n FROM agents').get() as {n:number}).n,3);
   const columns=(db.pragma('table_info(agents)') as {name:string}[]).map(r=>r.name);
   for(const name of ['model','effort','prompt','sessionId','password','token','hookToken'])assert.equal(columns.includes(name),false,name);
   assert.deepEqual(db.pragma('foreign_key_check'),[]);

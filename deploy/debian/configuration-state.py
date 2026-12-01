@@ -232,6 +232,66 @@ def restore_office_bindings(data,db):
     finally:db.execute('PRAGMA foreign_keys=ON')
 
 
+def export_container_files(data,db):
+    """Schema6 -> schema5: export the latest logical recipe, never inspect or restart Docker."""
+    columns=[r[1] for r in db.execute('PRAGMA table_info(agent_containers)')]
+    if columns!=['agent_id','runtime','template_ref','shared_login','paused','revision']:raise ValueError('Colonne runtime personalizzate: recupero interrotto')
+    if db.execute("SELECT name FROM sqlite_schema WHERE tbl_name='agent_containers' AND type IN ('trigger','index') AND sql IS NOT NULL").fetchone():raise ValueError('Elementi runtime personalizzati: recupero interrotto')
+    recover_agent_writes(db)
+    rows=db.execute('SELECT * FROM agent_containers ORDER BY agent_id').fetchall()
+    ids={r[0] for r in db.execute('SELECT id FROM agents')}
+    if ids!={r[0] for r in rows}:raise ValueError('Profili runtime incompleti')
+    configs={r[0]:dict(zip(columns,r)) for r in rows}
+    offices=db.execute('SELECT o.id,b.workspace,o.agents_revision FROM offices o JOIN office_bindings b ON b.office_id=o.id ORDER BY o.position').fetchall()
+    parent=data/'configuration-backups';private_dir(parent)
+    source_hash=hashlib.sha256('\n'.join(db.iterdump()).encode())
+    for office_id,workspace,revision in offices:
+        file=Path(workspace)/'.agent-office/workers.json'
+        source_hash.update(str(file).encode());source_hash.update(file.read_bytes() if file.exists() else b'')
+    recovery=parent/('agent-containers-rollback-'+source_hash.hexdigest()[:24]);private_dir(recovery)
+    backup_file=recovery/'configuration-before.sqlite3'
+    if backup_file.is_symlink():raise ValueError('Copia database non valida')
+    if not backup_file.exists():
+        with closing(sqlite3.connect(backup_file)) as backup:db.backup(backup)
+        os.chmod(backup_file,0o600)
+    exports=[]
+    for office_id,workspace,revision in offices:
+        file=Path(workspace)/'.agent-office/workers.json'
+        agents=[r[0] for r in db.execute('SELECT id FROM agents WHERE office_id=? ORDER BY position',(office_id,))]
+        if not agents and not file.exists():continue
+        if not Path(workspace).is_absolute() or not file.parent.is_dir() or file.parent.resolve()!=file.parent or file.is_symlink():raise ValueError('Workspace runtime non disponibile')
+        saved=json.loads(file.read_text()) if file.exists() else []
+        if not isinstance(saved,list) or any(not isinstance(w,dict) or not isinstance(w.get('id'),str) for w in saved):raise ValueError('Formato runtime non valido')
+        by_id={w['id']:w for w in saved}
+        if len(by_id)!=len(saved) or set(by_id)!=set(agents):raise ValueError('Stato runtime non coerente')
+        joined=[]
+        for id in agents:
+            w=dict(by_id[id]);c=configs[id]
+            for key in ['runtime','sharedCodexLogin','paused']:w.pop(key,None)
+            if c['runtime']=='docker':
+                if c['template_ref']!='codex':raise ValueError('Template runtime sconosciuto')
+                w.update(runtime='docker',paused=bool(c['paused']))
+                if c['shared_login']:w['sharedCodexLogin']=True
+            elif c['runtime']!='host' or c['template_ref'] is not None or c['shared_login'] or c['paused']:raise ValueError('Profilo runtime non valido')
+            joined.append(w)
+        encoded=(json.dumps(joined,ensure_ascii=False,indent=2)+'\n').encode()
+        original=file.read_bytes() if file.exists() else b'[]'
+        folder=recovery/office_id
+        if not office_id or any(c not in 'abcdefghijklmnopqrstuvwxyz0123456789-' for c in office_id):raise ValueError('Identita ufficio non valida')
+        private_dir(folder);exclusive(folder/'workers-before.json',original);exclusive(folder/'workers-export.json',encoded)
+        exports.append((file,original,encoded))
+    db.execute('BEGIN IMMEDIATE')
+    try:
+        if db.execute('SELECT * FROM agent_containers ORDER BY agent_id').fetchall()!=rows:raise ValueError('Profili runtime cambiati durante il recupero')
+        if db.execute('SELECT o.id,b.workspace,o.agents_revision FROM offices o JOIN office_bindings b ON b.office_id=o.id ORDER BY o.position').fetchall()!=offices:raise ValueError('Piani cambiati durante il recupero')
+        for file,original,encoded in exports:
+            if file.read_bytes()!=original:raise ValueError('Stato runtime modificato esternamente')
+            atomic_export(file,encoded)
+        db.execute('DROP TABLE agent_containers');db.execute('DELETE FROM schema_migrations WHERE version=6');db.execute('PRAGMA user_version=5');db.commit()
+    except Exception:
+        db.rollback();raise
+
+
 def prepare(data, supported):
     if type(supported) is not int or not 0 <= supported <= 2147483647:
         raise ValueError('Versione configurazione non supportata')
@@ -245,17 +305,21 @@ def prepare(data, supported):
         version = db.execute('PRAGMA user_version').fetchone()[0]
         if version <= supported:
             return
-        if version > 5:
+        if version > 6:
             raise ValueError('Database piu recente: nessuna conversione automatica disponibile')
         if db.execute('PRAGMA integrity_check').fetchall() != [('ok',)]:
             raise ValueError('Database configurazione non integro')
         tables = {r[0] for r in db.execute("SELECT name FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%'")}
-        expected = {'offices', 'schema_migrations'} | ({'office_desks'} if version >= 2 else set()) | ({'agents'} if version>=3 else set()) | ({'agent_settings'} if version>=4 else set()) | ({'office_bindings'} if version==5 else set())
+        expected = {'offices', 'schema_migrations'} | ({'office_desks'} if version >= 2 else set()) | ({'agents'} if version>=3 else set()) | ({'agent_settings'} if version>=4 else set()) | ({'office_bindings'} if version>=5 else set()) | ({'agent_containers'} if version==6 else set())
         if tables != expected:
             raise ValueError('Schema configurazione inatteso: originale conservato')
-        ledger = [(1, 'offices')] + ([(2, 'office_desks')] if version >= 2 else []) + ([(3,'agents')] if version>=3 else []) + ([(4,'agent_settings')] if version>=4 else []) + ([(5,'office_bindings')] if version==5 else [])
+        ledger = [(1, 'offices')] + ([(2, 'office_desks')] if version >= 2 else []) + ([(3,'agents')] if version>=3 else []) + ([(4,'agent_settings')] if version>=4 else []) + ([(5,'office_bindings')] if version>=5 else []) + ([(6,'agent_containers')] if version==6 else [])
         if db.execute('SELECT version,name FROM schema_migrations ORDER BY version').fetchall() != ledger:
             raise ValueError('Registro migrazioni inatteso')
+        if version==6:
+            export_container_files(data,db)
+            if supported==5:return
+            version=5
         if version==5:
             restore_office_bindings(data,db)
             if supported==4:return

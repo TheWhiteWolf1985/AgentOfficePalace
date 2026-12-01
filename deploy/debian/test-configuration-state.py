@@ -58,10 +58,10 @@ class ConfigurationStateTest(unittest.TestCase):
         self.assertEqual(self.node(), self.defs)
 
     def test_future_schema_is_preserved_and_downgrade_is_blocked(self):
-        self.sql('PRAGMA user_version=6')
+        self.sql('PRAGMA user_version=7')
         with self.assertRaisesRegex(ValueError, 'piu recente'):
             state.prepare(self.data, 0)
-        self.assertEqual(self.sql('PRAGMA user_version'), [(6,)])
+        self.assertEqual(self.sql('PRAGMA user_version'), [(7,)])
         self.assertFalse((self.data / 'floors.json').exists())
 
     def test_unexpected_json_is_never_overwritten(self):
@@ -93,11 +93,11 @@ class ConfigurationStateTest(unittest.TestCase):
     def test_forward_updates_are_not_blocked_but_unknown_down_conversions_are(self):
         state.prepare(self.data, 2)
         self.assertEqual(self.sql('PRAGMA user_version'), [(2,)])
-        self.sql('PRAGMA user_version=6')
-        state.prepare(self.data, 6)
+        self.sql('PRAGMA user_version=7')
+        state.prepare(self.data, 7)
         with self.assertRaisesRegex(ValueError, 'piu recente'):
             state.prepare(self.data, 1)
-        self.assertEqual(self.sql('PRAGMA user_version'), [(6,)])
+        self.assertEqual(self.sql('PRAGMA user_version'), [(7,)])
         self.assertFalse((self.data / 'floors.json').exists())
 
     def plan(self):
@@ -206,9 +206,9 @@ class AgentConfigurationStateTest(ConfigurationStateTest):
 
     def test_forward_updates_are_not_blocked_but_unknown_down_conversions_are(self):
         state.prepare(self.data,4);self.assertEqual(self.sql('PRAGMA user_version'),[(3,)])
-        self.sql('PRAGMA user_version=6')
+        self.sql('PRAGMA user_version=7')
         with self.assertRaisesRegex(ValueError,'piu recente'):state.prepare(self.data,3)
-        self.assertEqual(self.sql('PRAGMA user_version'),[(6,)])
+        self.assertEqual(self.sql('PRAGMA user_version'),[(7,)])
 
     def test_failed_plan_export_leaves_no_temporary_file_or_schema_changes(self):
         self.test_failed_export_keeps_database_and_removes_only_its_temporary_file()
@@ -257,7 +257,7 @@ class AgentSettingsStateTest(unittest.TestCase):
         self.data=Path(self.tmp.name)
         self.defs=[dict(id='docs',name='Docs',dir=str(self.data/'workspace'),palette=0,addedBy='Fixture',addedAt=1)]
         self.file=self.data/'workspace/.agent-office/workers.json';self.file.parent.mkdir(parents=True)
-        self.worker=dict(id='aabbccddeeff',name='Pixel',deskId='desk-1',kind='agent',provider='codex',model='old-model',effort='high',prompt='Old',color='#112233',sessionId='session-retained',hookToken='hook-retained',sharedCodexLogin=True,containerEngine=dict(model='active-model',effort='low'),appearance=dict(model='female',hairstyle='bun',colors=dict(bow='#abcdef')))
+        self.worker=dict(id='aabbccddeeff',name='Pixel',deskId='desk-1',kind='agent',provider='codex',runtime='docker',paused=True,model='old-model',effort='high',prompt='Old',color='#112233',sessionId='session-retained',hookToken='hook-retained',sharedCodexLogin=True,containerEngine=dict(model='active-model',effort='low'),appearance=dict(model='female',hairstyle='bun',colors=dict(bow='#abcdef')))
         self.file.write_text(json.dumps([self.worker]));(self.data/'floors.json').write_text(json.dumps(self.defs));self.node();state.prepare(self.data,4)
 
     def test_latest_settings_survive_every_supported_downgrade_and_upgrade(self):
@@ -299,9 +299,9 @@ class AgentSettingsStateTest(unittest.TestCase):
         self.assertEqual(self.sql('PRAGMA user_version'),[(4,)])
 
     def test_unknown_newer_schema_is_not_downgraded(self):
-        self.sql('PRAGMA user_version=6')
+        self.sql('PRAGMA user_version=7')
         with self.assertRaisesRegex(ValueError,'piu recente'):state.prepare(self.data,4)
-        self.assertEqual(self.sql('PRAGMA user_version'),[(6,)])
+        self.assertEqual(self.sql('PRAGMA user_version'),[(7,)])
 
 
 class OfficeBindingsStateTest(unittest.TestCase):
@@ -314,7 +314,7 @@ class OfficeBindingsStateTest(unittest.TestCase):
         self.defs=[dict(id='docs',name='Docs',dir=str(self.data/'workspace'),repo='uffici/Original',forgejoId=101,palette=0,addedBy='Fixture',addedAt=1)]
         self.file=self.data/'workspace/.agent-office/workers.json';self.file.parent.mkdir(parents=True)
         self.worker=dict(id='aabbccddeeff',name='Pixel',deskId='desk-1',kind='agent',provider='codex',model='original-model',color='#112233',sessionId='keep-session',createdBy='Fixture',createdAt=1)
-        self.file.write_text(json.dumps([self.worker]));(self.data/'floors.json').write_text(json.dumps(self.defs));self.node()
+        self.file.write_text(json.dumps([self.worker]));(self.data/'floors.json').write_text(json.dumps(self.defs));self.node();state.prepare(self.data,5)
 
     def test_latest_bindings_survive_every_downgrade_and_upgrade(self):
         for target in [4,3,2,1,0]:
@@ -375,6 +375,85 @@ class OfficeBindingsStateTest(unittest.TestCase):
 
     def test_pending_before_commit_recovers_through_the_binding(self):self.pending(False)
     def test_pending_after_commit_recovers_through_the_binding(self):self.pending(True)
+
+class AgentContainersStateTest(unittest.TestCase):
+    node=ConfigurationStateTest.node
+    sql=ConfigurationStateTest.sql
+
+    def setUp(self):
+        self.tmp=tempfile.TemporaryDirectory(prefix='aop-container-rollback-');self.addCleanup(self.tmp.cleanup)
+        self.data=Path(self.tmp.name)
+        self.defs=[dict(id='docs',name='Docs',dir=str(self.data/'workspace'),palette=0,addedBy='Fixture',addedAt=1)]
+        self.file=self.data/'workspace/.agent-office/workers.json';self.file.parent.mkdir(parents=True)
+        self.workers=[dict(id='aabbccddeeff',name='Pixel',deskId='desk-1',kind='agent',provider='codex',runtime='docker',paused=True,sharedCodexLogin=True,model='saved-model',sessionId='keep-session',hookToken='keep-hook',containerEngine=dict(model='active-model',effort='low'),createdBy='Fixture',createdAt=1),dict(id='bbccddeeff00',name='Console',deskId='desk-2',kind='shell',createdBy='Fixture',createdAt=2)]
+        self.file.write_text(json.dumps(self.workers));(self.data/'floors.json').write_text(json.dumps(self.defs));self.node()
+
+    def test_latest_choices_survive_every_downgrade_and_upgrade(self):
+        for target in [5,4,3,2,1,0]:
+            self.sql("UPDATE agent_containers SET paused=0,shared_login=0,revision=revision+1 WHERE runtime='docker'")
+            state.prepare(self.data,target);self.assertEqual(self.sql('PRAGMA user_version'),[(target,)])
+            rows=json.loads(self.file.read_text());self.assertEqual(rows[0]['runtime'],'docker');self.assertFalse(rows[0]['paused']);self.assertNotIn('sharedCodexLogin',rows[0]);self.assertEqual(rows[0]['sessionId'],'keep-session');self.assertEqual(rows[0]['containerEngine'],dict(model='active-model',effort='low'))
+            for key in ['runtime','paused','sharedCodexLogin']:self.assertNotIn(key,rows[1])
+            self.node();self.assertEqual(self.sql("SELECT runtime,shared_login,paused FROM agent_containers ORDER BY agent_id"),[('docker',0,0),('host',0,0)]);self.assertEqual(self.sql('PRAGMA foreign_key_check'),[])
+
+    def test_compatible_version_is_a_noop(self):
+        before=self.file.read_bytes();rows=self.sql('SELECT * FROM agent_containers');state.prepare(self.data,6)
+        self.assertEqual(self.file.read_bytes(),before);self.assertEqual(self.sql('SELECT * FROM agent_containers'),rows)
+
+    def test_missing_profile_blocks_conversion_without_deleting_sql(self):
+        self.sql("DELETE FROM agent_containers WHERE runtime='docker'")
+        with self.assertRaisesRegex(ValueError,'incompleti'):state.prepare(self.data,5)
+        self.assertEqual(self.sql('PRAGMA user_version'),[(6,)]);self.assertEqual(len(self.sql('SELECT * FROM agents')),2)
+
+    def test_missing_workspace_is_not_recreated(self):
+        self.file.parent.parent.rename(self.data/'unavailable')
+        with self.assertRaisesRegex(ValueError,'Workspace runtime non disponibile'):state.prepare(self.data,5)
+        self.assertEqual(self.sql('PRAGMA user_version'),[(6,)])
+
+    def test_missing_or_malformed_runtime_blocks_export(self):
+        for content in ['{}','invalid json','[]']:
+            self.file.write_text(content)
+            with self.assertRaises((ValueError,json.JSONDecodeError)):state.prepare(self.data,5)
+            self.assertEqual(self.sql('PRAGMA user_version'),[(6,)]);self.assertEqual(self.file.read_text(),content)
+
+    def test_unknown_columns_and_sql_objects_are_not_discarded(self):
+        self.sql("ALTER TABLE agent_containers ADD COLUMN retained TEXT DEFAULT 'keep'")
+        with self.assertRaisesRegex(ValueError,'personalizzate'):state.prepare(self.data,5)
+        self.assertEqual(self.sql('SELECT retained FROM agent_containers'),[('keep',),('keep',)])
+        self.sql('ALTER TABLE agent_containers DROP COLUMN retained')
+        self.sql('CREATE TRIGGER retained_runtime_trigger BEFORE UPDATE ON agent_containers BEGIN SELECT 1; END')
+        with self.assertRaisesRegex(ValueError,'personalizzati'):state.prepare(self.data,5)
+        self.assertEqual(self.sql('PRAGMA user_version'),[(6,)])
+
+    def test_failed_file_export_preserves_schema6_and_can_be_retried(self):
+        before=self.file.read_bytes()
+        with patch.object(state.os,'replace',side_effect=OSError('injected runtime export failure')):
+            with self.assertRaises(OSError):state.prepare(self.data,5)
+        self.assertEqual(self.file.read_bytes(),before);self.assertEqual(self.sql('PRAGMA user_version'),[(6,)])
+        self.assertEqual(list(self.data.rglob('.offices-rollback-*')),[])
+        state.prepare(self.data,5);self.assertEqual(self.sql('PRAGMA user_version'),[(5,)])
+
+    def test_failed_sql_commit_after_export_preserves_latest_profiles_and_retry(self):
+        self.sql("UPDATE agent_containers SET paused=0,shared_login=0 WHERE runtime='docker'")
+        self.sql("CREATE TRIGGER reject_runtime_rollback BEFORE DELETE ON schema_migrations WHEN OLD.version=6 BEGIN SELECT RAISE(ABORT,'runtime rollback failed'); END")
+        with self.assertRaisesRegex(sqlite3.IntegrityError,'runtime rollback failed'):state.prepare(self.data,5)
+        self.assertEqual(self.sql('PRAGMA user_version'),[(6,)]);self.assertEqual(self.sql("SELECT paused,shared_login FROM agent_containers WHERE runtime='docker'"),[(0,0)])
+        self.sql('DROP TRIGGER reject_runtime_rollback');state.prepare(self.data,5);self.node()
+        self.assertEqual(self.sql("SELECT paused,shared_login FROM agent_containers WHERE runtime='docker'"),[(0,0)])
+
+    def pending(self,committed):
+        import base64,hashlib
+        before=self.file.read_bytes();rows=[dict(w) for w in self.workers];rows[0]['sessionId']='new-session';after=json.dumps(rows).encode();self.file.write_bytes(after)
+        if committed:
+            self.sql('UPDATE offices SET agents_revision=agents_revision+1');self.sql("UPDATE agent_containers SET paused=0 WHERE runtime='docker'")
+        self.file.with_name('workers.pending.json').write_text(json.dumps(dict(base=1,next=2,before=base64.b64encode(before).decode(),after=hashlib.sha256(after).hexdigest())))
+        state.prepare(self.data,5);row=json.loads(self.file.read_text())[0]
+        self.assertEqual(row['sessionId'],'new-session' if committed else 'keep-session');self.assertEqual(row['paused'],not committed)
+        self.assertFalse(self.file.with_name('workers.pending.json').exists())
+
+    def test_pending_before_commit_recovers_before_export(self):self.pending(False)
+    def test_pending_after_commit_keeps_latest_choice(self):self.pending(True)
+
 
 if __name__ == '__main__':
     unittest.main()

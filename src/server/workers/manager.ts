@@ -31,7 +31,7 @@ import { midTurn } from './lifecycle.js';
 import { DockerWorkers } from './docker-lifecycle.js';
 import { dockerDrop, dockerHome, dockerRoot, serialWorker, stopContainer } from './docker.js';
 import { codexAtEmptyPrompt } from '../codex.js';
-import { registerWorker, restoreWorkers, saveWorkers } from './persist.js';
+import { registerWorker, restoreWorkers, saveWorkers, unpauseWorker } from './persist.js';
 import { WorkerPrs } from './pr.js';
 import { WIN, binScript, defaultShell, resolveCommand, shellRun, shq, writeOfficeCommands } from './process.js';
 import { CARRY_ON_PROMPT, WorkerTasks } from './tasks.js';
@@ -336,7 +336,7 @@ export class WorkerManager {
     const w = this.workers.get(id);
     if (!w) return 'No such worker';
     if (w.pty || w.dsh || this.containers.busy(id)) return 'Worker is already running';
-    if (w.info.runtime) { w.info.paused = false; if (!w.info.sessionId) prompt ??= w.info.prompt; }
+    if (w.info.runtime) { const error=unpauseWorker(this.ctx,w);if(error)return error;if (!w.info.sessionId) prompt ??= w.info.prompt; }
     if (this.worktrees.checkLost(w, true)) return lostMessage(w.info);
     clockWork(w.info, 'starting');
     w.info.status = 'starting';

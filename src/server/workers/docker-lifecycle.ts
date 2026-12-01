@@ -3,6 +3,7 @@ import { codexMcpArgs } from '../office-workers.js';
 import { codexModelArgs } from '../codex.js';
 import { prepareContainer, serialWorker, stopContainer, retireContainer } from './docker.js';
 import type { Worker, WorkerContext } from './types.js';
+import { setWorkerPaused } from './persist.js';
 
 type Prepared = Awaited<ReturnType<typeof prepareContainer>>;
 
@@ -15,13 +16,13 @@ export class DockerWorkers {
   launch(w: Worker, prompt: string | undefined, resume: string | undefined, attach: (p: Prepared) => void, failed: (message: string) => void) {
     const { info } = w;
     if (this.busy(info.id)) return;
-    this.provisioning.add(info.id);
     const engine = { model: info.model, effort: info.effort };
     const args = codexModelArgs([], engine.model, engine.effort);
     args.push(...codexMcpArgs('/office-bridge/office-workers.mjs', true), '--no-alt-screen');
     if (resume) args.push('resume', resume);
     if (prompt) args.push('--', prompt);
     this.ctx.persist();
+    this.provisioning.add(info.id);
     void serialWorker(info.id, async () => {
       const launch = await prepareContainer(info, this.ctx.cwd(info), w.hookToken, args);
       if (this.ctx.workers.get(info.id) !== w || this.stopping.has(info.id) || this.ctx.closing || info.paused) return;
@@ -61,12 +62,14 @@ export class DockerWorkers {
     if (w?.info.runtime !== 'docker') throw Error('Agente Docker non trovato');
     if (this.stopping.has(id)) throw Error('Operazione già in corso');
     this.stopping.add(id);
+    const previous=w.info.paused;let persisted=false,stopped=false;
     try {
-      w.info.paused = !reconfigure; this.ctx.persist();
+      setWorkerPaused(this.ctx,w,!reconfigure);persisted=true;
       await serialWorker(id, () => stopContainer(id));
+      stopped=true;
       w.pty?.kill(); w.pty = undefined;
       this.ctx.setStatus(w, 'offline'); this.ctx.persist();
-    } catch (error) { w.info.paused = false; this.ctx.persist(); throw error; }
+    } catch (error) { if(persisted&&!stopped)setWorkerPaused(this.ctx,w,previous);throw error; }
     finally { this.stopping.delete(id); }
   }
 

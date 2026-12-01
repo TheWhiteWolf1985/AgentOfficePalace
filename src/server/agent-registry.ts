@@ -9,6 +9,7 @@ import { CHIEF_DESK, DESK_BY_ID } from '../shared/layout.js';
 import { atomicConfigurationFile, privateDirectory, recoveryCopy, removeConfigurationFile } from './configuration-files.js';
 import { openConfiguration } from './floor-registry.js';
 import { AGENT_SETTING_FIELDS, agentSettings, hydrateAgentSettings, readAgentSettings, sameAgentSettings, writeAgentSettings, type AgentSettings } from './agent-settings.js';
+import { CONTAINER_FIELDS, agentContainer, hydrateAgentContainers, readAgentContainers, sameAgentContainer, writeAgentContainer, type AgentContainer } from './agent-containers.js';
 
 export const AGENTS_MIGRATION = `ALTER TABLE offices ADD COLUMN agents_revision INTEGER NOT NULL DEFAULT 0 CHECK(agents_revision >= 0);
 CREATE TABLE agents (
@@ -130,6 +131,15 @@ export function initializeAgentSettings(db:Database.Database,dataDir:string,only
  }
 }
 
+export function initializeAgentContainers(db:Database.Database,dataDir:string,onlyOffices?:ReadonlySet<string>) {
+ for(const office of db.prepare(`SELECT id,workspace,agents_revision FROM ${officeSource(db)} ORDER BY position`).all() as Office[]) {
+  if(onlyOffices&&!onlyOffices.has(office.id))continue;
+  const file=stateFile(office),saved=hydrateAgentSettings(readAgentSettings(db,office.id),hydrate(identities(db,office.id),snapshots(file)));
+  if(existsSync(file))preserved(dataDir,office,readFileSync(file));
+  for(const w of saved)writeAgentContainer(db,agentContainer(w));
+ }
+}
+
 interface Pending {base:number;next:number;before:string|null;after:string}
 /** Acquiring the SQLite write lock first prevents recovery from racing a live writer in another process. */
 export function recoverAgentWrites(db:Database.Database) {
@@ -155,9 +165,10 @@ export function recoverAgentWrites(db:Database.Database) {
 export function exportDetachedAgents(db:Database.Database,dataDir:string,office:Pick<Office,'id'|'workspace'>) {
  const rows=identities(db,office.id),file=stateFile(office);
  if(!rows.length&&!existsSync(file))return;
- const joined=hydrateAgentSettings(readAgentSettings(db,office.id),hydrate(rows,snapshots(file))),bytes=encoded(joined);
+ const joined=hydrateAgentContainers(readAgentContainers(db,office.id),hydrateAgentSettings(readAgentSettings(db,office.id),hydrate(rows,snapshots(file)))),bytes=encoded(joined);
  preserved(dataDir,office,bytes);
  if(existsSync(path.dirname(file)))atomicConfigurationFile(file,bytes);
+ db.prepare('DELETE FROM agent_containers WHERE agent_id IN (SELECT id FROM agents WHERE office_id=?)').run(office.id);
  db.prepare('DELETE FROM agent_settings WHERE agent_id IN (SELECT id FROM agents WHERE office_id=?)').run(office.id);
  db.prepare('DELETE FROM agents WHERE office_id=?').run(office.id);
 }
@@ -168,14 +179,15 @@ export class AgentRegistry {
  private office?:Office;
  private last:Identity[]=[];
  private settings:AgentSettings[]=[];
+ private containers:AgentContainer[]=[];
  constructor(private dataDir:string,private officeId:string) {}
  load():WorkerSnapshot[] {
   const db=openConfiguration(this.dataDir);
   try {
    const office=db.prepare(`SELECT id,workspace,agents_revision FROM ${officeSource(db)} WHERE id=?`).get(this.officeId) as Office|undefined;
    if(!office)throw Error('Ufficio non registrato');
-   const rows=identities(db,this.officeId),settings=readAgentSettings(db,this.officeId),result=hydrateAgentSettings(settings,hydrate(rows,snapshots(stateFile(office))));
-   this.office=office;this.revision=office.agents_revision;this.last=rows;this.settings=settings;return result;
+   const rows=identities(db,this.officeId),settings=readAgentSettings(db,this.officeId),containers=readAgentContainers(db,this.officeId),result=hydrateAgentContainers(containers,hydrateAgentSettings(settings,hydrate(rows,snapshots(stateFile(office)))));
+   this.office=office;this.revision=office.agents_revision;this.last=rows;this.settings=settings;this.containers=containers;return result;
   }finally{db.close();}
  }
  save(saved:WorkerSnapshot[]) {
@@ -194,9 +206,11 @@ export class AgentRegistry {
    for(const row of rows)row.revision=previous.get(row.id)?.revision??1;
    const sorted=[...rows].sort((a,b)=>a.id.localeCompare(b.id));
    const settings=saved.map(agentSettings),previousSettings=new Map(this.settings.map(r=>[r.agent_id,r]));
+   const containers=saved.map(agentContainer),previousContainers=new Map(this.containers.map(r=>[r.agent_id,r]));
    const changed=JSON.stringify(sorted)!==JSON.stringify([...this.last].sort((a,b)=>a.id.localeCompare(b.id)))
-    || settings.length!==this.settings.length || settings.some(r=>!sameAgentSettings(previousSettings.get(r.agent_id),r));
-   const payload=saved.map(w=>{const out={...w};for(const key of ['deskId','name','kind','owner','createdBy','createdAt','assignment',...AGENT_SETTING_FIELDS])delete out[key];return out;});
+    || settings.length!==this.settings.length || settings.some(r=>!sameAgentSettings(previousSettings.get(r.agent_id),r))
+    || containers.length!==this.containers.length || containers.some(r=>!sameAgentContainer(previousContainers.get(r.agent_id),r));
+   const payload=saved.map(w=>{const out={...w};for(const key of ['deskId','name','kind','owner','createdBy','createdAt','assignment',...AGENT_SETTING_FIELDS,...CONTAINER_FIELDS])delete out[key];return out;});
    const bytes=encoded(payload);
    if(!changed){atomicConfigurationFile(file,bytes);return;}
    const before=existsSync(file)?readFileSync(file):undefined, pending=pendingFile(current);
@@ -209,6 +223,7 @@ export class AgentRegistry {
      atomicConfigurationFile(pending,encoded(journal));
      const ids=new Set(rows.map(r=>r.id));
      for(const row of this.last)if(!ids.has(row.id)) {
+      db.prepare('DELETE FROM agent_containers WHERE agent_id=?').run(row.id);
       db.prepare('DELETE FROM agent_settings WHERE agent_id=?').run(row.id);
       db.prepare('DELETE FROM agents WHERE id=? AND office_id=?').run(row.id,this.officeId);
      }
@@ -222,10 +237,14 @@ export class AgentRegistry {
       const old=previousSettings.get(row.agent_id);
       if(!sameAgentSettings(old,row)){row.revision=(old?.revision??0)+1;writeAgentSettings(db,row);}
      }
+     for(const row of containers) {
+      const old=previousContainers.get(row.agent_id);
+      if(!sameAgentContainer(old,row)){row.revision=(old?.revision??0)+1;writeAgentContainer(db,row);}
+     }
      atomicConfigurationFile(file,bytes);
      db.prepare('UPDATE offices SET agents_revision=agents_revision+1 WHERE id=?').run(this.officeId);
     }).immediate();
-    committed=true;this.revision++;this.last=identities(db,this.officeId);this.settings=readAgentSettings(db,this.officeId);
+    committed=true;this.revision++;this.last=identities(db,this.officeId);this.settings=readAgentSettings(db,this.officeId);this.containers=readAgentContainers(db,this.officeId);
    } finally {
     if(!committed && existsSync(pending))recoverAgentWrites(db);
     if(committed && existsSync(pending)) {

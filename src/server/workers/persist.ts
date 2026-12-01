@@ -19,6 +19,16 @@ import { agentAssignment } from '../../shared/forgejo-agent.js';
 /** What a worker with a live terminal can be doing. */
 const RUNNING = new Set<unknown>(['starting', 'idle', 'working', 'done', 'needs_input'] satisfies WorkerStatus[]);
 
+/** Requested runtime changes must be durable before starting or stopping an external container. */
+export function setWorkerPaused(ctx:Pick<WorkerContext,'persist'>,w:Worker,value:boolean|undefined) {
+ const before=w.info.paused;w.info.paused=value;
+ try{ctx.persist();}catch(error){w.info.paused=before;throw error;}
+}
+export function unpauseWorker(ctx:Pick<WorkerContext,'persist'>,w:Worker):string|undefined {
+ if(w.info.paused===false)return;
+ try{setWorkerPaused(ctx,w,false);}catch(error){return (error as Error).message;}
+}
+
 /** Reserve the identity durably before any external agent process can be started. */
 export function registerWorker(ctx:WorkerContext,info:WorkerInfo,owner?:string):Worker|string {
   const w=newWorker(info,newTracker());w.owner=owner;ctx.workers.set(info.id,w);
