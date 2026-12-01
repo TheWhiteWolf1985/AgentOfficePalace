@@ -3,6 +3,7 @@ import { t } from '../../shared/i18n';
 import { officeRepoName, type FloorManagementView } from '../../shared/floor-management';
 import { connectionRequest as request, connectionButton as button, connectionField as field, connectionSelect as select } from './connections-client';
 import { h, openModal } from './dom';
+import { officePackagePanel } from './office-package';
 
 export const getFloorManagement = () => request<FloorManagementView>(undefined, {}, '?floor-management=1');
 
@@ -12,6 +13,7 @@ export function floorManagementPanel(initial = '') {
   const element = h('section.connections', {}, message, body);
   let selected = initial, busy = false, dirty = false, closed = false, loaded = false;
   let readVersion = 0;
+  let disposePackage: (() => void) | undefined;
   const canDismiss = () => !busy && (!dirty || window.confirm(t('Discard unapplied changes?')));
   async function load(notice = '') {
     if (closed) return;
@@ -24,6 +26,7 @@ export function floorManagementPanel(initial = '') {
     } catch (e) { if (current()) message.textContent = (e as Error).message; }
   }
   function render(state: FloorManagementView) {
+    disposePackage?.();
     dirty = false;
     const floor = state.floors.find(f => f.id === selected);
     selected = floor?.id ?? '';
@@ -50,6 +53,8 @@ export function floorManagementPanel(initial = '') {
       field(t('Remote repository'), repo), h('p.setting-note', {}, state.configured ? t('Forgejo organization') + ' · ' + state.organization : t('Private Forgejo is not configured')),
       field(t('Workspace on the VM'), workspace), h('p.setting-note', {}, t('Choose a new folder under the workspace root. Its previous copy is kept.')),
       h('p.setting-note', {}, state.root), save);
+    const portable = officePackagePanel(floor?.id, () => !dirty && !busy);
+    disposePackage = portable.dispose; body.append(portable.element);
     if (!floor) return;
     const keep = select(t('When removing this floor'), [{ id: 'keep', name: t('Keep remote repository') },
       ...(floor.canDeleteRepo ? [{ id: 'delete', name: t('Also delete remote repository') }] : [])]);
@@ -82,7 +87,7 @@ export function floorManagementPanel(initial = '') {
       finally { busy = false; body.inert = false; }
     }
   }
-  return { element, load: () => { if (!loaded || !dirty && !busy) void load(); }, canDismiss, dispose: () => { closed = true; } };
+  return { element, load: () => { if (!loaded || !dirty && !busy) void load(); }, canDismiss, dispose: () => { closed = true; disposePackage?.(); } };
 }
 export function openFloorManagement(id = '') {
   const panel = floorManagementPanel(id);

@@ -150,6 +150,9 @@ class ReleaseTest(unittest.TestCase):
         p = patch.object(manager, 'ROOT', self.root)
         p.start()
         self.addCleanup(p.stop)
+        home = patch.object(manager, 'HOME', self.root / 'home')
+        home.start()
+        self.addCleanup(home.stop)
         self.old, self.new = [self.root / 'releases' / v for v in ('v1.0.1', 'v1.0.2')]
         for d in (self.old, self.new):
             d.mkdir(parents=True)

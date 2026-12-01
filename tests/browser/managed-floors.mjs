@@ -46,6 +46,37 @@ async function open(t, existing = true, managed = true) {
   return { page, name, apply, api };
 }
 
+test('office ZIP download and package verification never provision an imported floor', async t => {
+  const { page, name, api } = await open(t);
+  let exports = 0, checks = 0, rejected = true;
+  await page.route('**/api/office-packages/**', async route => {
+    assert.equal(route.request().method(), 'POST');
+    if (route.request().url().includes('/export')) {
+      exports++;
+      await route.fulfill({ contentType: 'application/zip', body: Buffer.from('mock ZIP transport'), headers: { 'Content-Disposition': 'attachment; filename="office-test.zip"' } });
+    } else {
+      checks++; assert.equal(route.request().headers()['content-type'], 'application/zip');
+      await route.fulfill(rejected ? { status: 400, json: { code: 'HASH_MISMATCH', error: 'Fingerprint SHA-256 non corrispondente' } }
+        : { json: { valid: true, validationOnly: true, source: { version: '0.1.341' }, office: { name: 'Documenti', permanentAgents: 3 }, warnings: [] } });
+    }
+  });
+  const downloaded = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Export office ZIP', exact: true }).click();
+  assert.equal((await downloaded).suggestedFilename(), 'office-test.zip');
+  assert.equal(exports, 1);
+  await name.fill('Unsaved draft');
+  await page.getByRole('button', { name: 'Export office ZIP', exact: true }).click();
+  await page.getByText('Apply the office changes before exporting.', { exact: true }).waitFor();
+  assert.equal(exports, 1);
+  await page.getByLabel('Office package ZIP').setInputFiles({ name: 'office-test.zip', mimeType: 'application/zip', buffer: Buffer.from('mock ZIP transport') });
+  await page.getByRole('button', { name: 'Verify office ZIP', exact: true }).click();
+  await page.getByText('Fingerprint SHA-256 non corrispondente', { exact: true }).waitFor();
+  rejected = false;
+  await page.getByRole('button', { name: 'Verify office ZIP', exact: true }).click();
+  await page.getByText(/Valid package · Documenti · 3/).waitFor();
+  assert.equal(checks, 2); assert.deepEqual(api.posts, []);
+});
+
 test('editing is explicit, cancellation keeps the draft and a failed Apply can be retried', async t => {
   const { page, name, apply, api } = await open(t);
   assert.ok(await apply.isDisabled());

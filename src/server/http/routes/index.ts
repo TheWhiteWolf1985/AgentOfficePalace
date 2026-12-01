@@ -15,6 +15,7 @@ import { connectionsRoute } from './connections.js';
 import { preferencesRoute } from './preferences.js';
 import { updateActivity, updatesRoute } from './updates.js';
 import { pluginsRoute } from './plugins.js';
+import { officePackagesRoute } from './office-packages.js';
 
 export const routes: readonly Route[] = [
   // Anyone.
@@ -37,6 +38,7 @@ export const routes: readonly Route[] = [
   serverRoomRoute,
   preferencesRoute,
   connectionsRoute,
+  officePackagesRoute,
   pluginsRoute,
   updatesRoute,
   receptionSignRoute,
