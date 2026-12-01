@@ -7,7 +7,8 @@ import { MAX_FLOORS, normalizeRepo } from '../shared/floors.js';
 import type { FloorPlan } from '../shared/floorplan.js';
 import { privateDirectory, recoveryCopy, retireVerified } from './configuration-files.js';
 import { DESKS_MIGRATION, DESKS_CHECKSUM, exportDetachedPlan, initializeOfficePlans, readOfficePlan, retireOfficePlans, writeOfficePlan } from './office-desks.js';
-import { AGENTS_MIGRATION, AGENTS_CHECKSUM, exportDetachedAgents, initializeAgents, recoverAgentWrites } from './agent-registry.js';
+import { AGENTS_MIGRATION, AGENTS_CHECKSUM, exportDetachedAgents, initializeAgents, initializeAgentSettings, recoverAgentWrites } from './agent-registry.js';
+import { SETTINGS_MIGRATION, SETTINGS_CHECKSUM } from './agent-settings.js';
 
 /** The office registry. Workspace/remote bindings remain in this record until their own migration. */
 export interface FloorDef {
@@ -23,7 +24,7 @@ export interface FloorDef {
   addedAt: number;
 }
 
-export const CONFIGURATION_SCHEMA = 3;
+export const CONFIGURATION_SCHEMA = 4;
 export const CONFIGURATION_DATABASE = 'configuration.sqlite3';
 const migration = `CREATE TABLE offices (
   id TEXT PRIMARY KEY NOT NULL,
@@ -176,6 +177,20 @@ export function openConfiguration(dataDir: string): Database.Database {
     const agents=db.prepare('SELECT name,checksum FROM schema_migrations WHERE version=3').get() as {name:string;checksum:string}|undefined;
     if(agents?.name!=='agents'||agents.checksum!==AGENTS_CHECKSUM)throw Error('Migrazione agenti non riconosciuta');
     recoverAgentWrites(db);
+    if((db.pragma('user_version',{simple:true}) as number)===3) {
+      if(version>=3 || rows(db).length) {
+        const bytes=db.serialize(),parent=path.join(dataDir,'configuration-backups');privateDirectory(parent);
+        const backup=path.join(parent,'agent-settings-v3-'+createHash('sha256').update(bytes).digest('hex').slice(0,24));
+        privateDirectory(backup);recoveryCopy(path.join(backup,'configuration-before.sqlite3'),bytes);
+      }
+      db.transaction(()=>{
+        db.exec(SETTINGS_MIGRATION);initializeAgentSettings(db,dataDir);
+        db.prepare('INSERT INTO schema_migrations(version,name,checksum) VALUES(4,?,?)').run('agent_settings',SETTINGS_CHECKSUM);
+        db.pragma('user_version=4');
+      }).immediate();
+    }
+    const settings=db.prepare('SELECT name,checksum FROM schema_migrations WHERE version=4').get() as {name:string;checksum:string}|undefined;
+    if(settings?.name!=='agent_settings'||settings.checksum!==SETTINGS_CHECKSUM)throw Error('Migrazione impostazioni agenti non riconosciuta');
     retireLegacy(dataDir);
     retireOfficePlans(db,dataDir);
     return db;
@@ -218,6 +233,7 @@ export class FloorRegistry {
         defs.forEach((d,i) => insert(db,d,i,(previous.get(d.id)?.revision ?? 0)+1));
         initializeOfficePlans(db,this.dataDir);
         initializeAgents(db,this.dataDir);
+        initializeAgentSettings(db,this.dataDir,new Set(defs.filter(d=>!previous.has(d.id)).map(d=>d.id)));
         snapshot = JSON.stringify(rows(db));
       }).immediate();
       this.snapshot = snapshot;

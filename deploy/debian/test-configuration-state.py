@@ -58,10 +58,10 @@ class ConfigurationStateTest(unittest.TestCase):
         self.assertEqual(self.node(), self.defs)
 
     def test_future_schema_is_preserved_and_downgrade_is_blocked(self):
-        self.sql('PRAGMA user_version=4')
+        self.sql('PRAGMA user_version=5')
         with self.assertRaisesRegex(ValueError, 'piu recente'):
             state.prepare(self.data, 0)
-        self.assertEqual(self.sql('PRAGMA user_version'), [(4,)])
+        self.assertEqual(self.sql('PRAGMA user_version'), [(5,)])
         self.assertFalse((self.data / 'floors.json').exists())
 
     def test_unexpected_json_is_never_overwritten(self):
@@ -93,11 +93,11 @@ class ConfigurationStateTest(unittest.TestCase):
     def test_forward_updates_are_not_blocked_but_unknown_down_conversions_are(self):
         state.prepare(self.data, 2)
         self.assertEqual(self.sql('PRAGMA user_version'), [(2,)])
-        self.sql('PRAGMA user_version=4')
-        state.prepare(self.data, 4)
+        self.sql('PRAGMA user_version=5')
+        state.prepare(self.data, 5)
         with self.assertRaisesRegex(ValueError, 'piu recente'):
             state.prepare(self.data, 1)
-        self.assertEqual(self.sql('PRAGMA user_version'), [(4,)])
+        self.assertEqual(self.sql('PRAGMA user_version'), [(5,)])
         self.assertFalse((self.data / 'floors.json').exists())
 
     def plan(self):
@@ -161,6 +161,7 @@ class AgentConfigurationStateTest(ConfigurationStateTest):
         self.file=self.data/'workspace/.agent-office/workers.json'
         self.file.write_text(json.dumps([self.worker]))
         self.node()
+        state.prepare(self.data,3)
 
     def test_round_trip_preserves_new_changes_and_runtime_files(self):
         # Override the inherited test with the stronger agent/config roundtrip.
@@ -205,9 +206,9 @@ class AgentConfigurationStateTest(ConfigurationStateTest):
 
     def test_forward_updates_are_not_blocked_but_unknown_down_conversions_are(self):
         state.prepare(self.data,4);self.assertEqual(self.sql('PRAGMA user_version'),[(3,)])
-        self.sql('PRAGMA user_version=4')
+        self.sql('PRAGMA user_version=5')
         with self.assertRaisesRegex(ValueError,'piu recente'):state.prepare(self.data,3)
-        self.assertEqual(self.sql('PRAGMA user_version'),[(4,)])
+        self.assertEqual(self.sql('PRAGMA user_version'),[(5,)])
 
     def test_failed_plan_export_leaves_no_temporary_file_or_schema_changes(self):
         self.test_failed_export_keeps_database_and_removes_only_its_temporary_file()
@@ -245,6 +246,62 @@ class AgentConfigurationStateTest(ConfigurationStateTest):
             self.sql('UPDATE offices SET agents_revision=2')
         self.file.with_name('workers.pending.json').write_text(json.dumps(dict(base=1,next=2,before=base64.b64encode(before).decode(),after=hashlib.sha256(after).hexdigest())))
 
+
+
+class AgentSettingsStateTest(unittest.TestCase):
+    node=ConfigurationStateTest.node
+    sql=ConfigurationStateTest.sql
+
+    def setUp(self):
+        self.tmp=tempfile.TemporaryDirectory(prefix='aop-settings-rollback-');self.addCleanup(self.tmp.cleanup)
+        self.data=Path(self.tmp.name)
+        self.defs=[dict(id='docs',name='Docs',dir=str(self.data/'workspace'),palette=0,addedBy='Fixture',addedAt=1)]
+        self.file=self.data/'workspace/.agent-office/workers.json';self.file.parent.mkdir(parents=True)
+        self.worker=dict(id='aabbccddeeff',name='Pixel',deskId='desk-1',kind='agent',provider='codex',model='old-model',effort='high',prompt='Old',color='#112233',sessionId='session-retained',hookToken='hook-retained',sharedCodexLogin=True,containerEngine=dict(model='active-model',effort='low'),appearance=dict(model='female',hairstyle='bun',colors=dict(bow='#abcdef')))
+        self.file.write_text(json.dumps([self.worker]));(self.data/'floors.json').write_text(json.dumps(self.defs));self.node()
+
+    def test_latest_settings_survive_every_supported_downgrade_and_upgrade(self):
+        for target in [3,2,1,0]:
+            self.sql("UPDATE agent_settings SET model='new-model',effort='low',prompt='Latest',color='#abcdef',revision=revision+1")
+            state.prepare(self.data,target)
+            self.assertEqual(self.sql('PRAGMA user_version'),[(target,)])
+            w=json.loads(self.file.read_text())[0]
+            for k,v in dict(model='new-model',effort='low',prompt='Latest',color='#abcdef',sessionId='session-retained',hookToken='hook-retained',containerEngine=dict(model='active-model',effort='low')).items():self.assertEqual(w[k],v)
+            self.node();self.assertEqual(self.sql('SELECT model,effort,prompt,color FROM agent_settings'),[('new-model','low','Latest','#abcdef')])
+            self.assertEqual(self.sql('PRAGMA foreign_key_check'),[])
+
+    def test_compatible_version_does_not_change_runtime_or_configuration(self):
+        before=self.file.read_bytes();state.prepare(self.data,4);self.assertEqual(self.file.read_bytes(),before);self.assertEqual(self.sql('PRAGMA user_version'),[(4,)])
+
+    def test_cleared_settings_remove_legacy_cache_values(self):
+        self.sql('UPDATE agent_settings SET model=NULL,effort=NULL,prompt=NULL,color=NULL,appearance_json=NULL')
+        state.prepare(self.data,3);w=json.loads(self.file.read_text())[0]
+        for key in ['model','effort','prompt','color','appearance']:self.assertNotIn(key,w)
+        self.node();self.assertEqual(self.sql('SELECT model,effort,prompt,color,appearance_json FROM agent_settings'),[(None,None,None,None,None)])
+
+    def test_failed_export_preserves_schema4_and_sources(self):
+        before=self.file.read_bytes()
+        with patch.object(state.os,'replace',side_effect=OSError('settings export failure')):
+            with self.assertRaises(OSError):state.prepare(self.data,3)
+        self.assertEqual(self.sql('PRAGMA user_version'),[(4,)]);self.assertEqual(self.file.read_bytes(),before)
+        self.assertEqual(list(self.data.rglob('.offices-rollback-*')),[])
+        state.prepare(self.data,3);self.assertEqual(self.sql('PRAGMA user_version'),[(3,)])
+
+    def test_missing_settings_or_runtime_blocks_conversion_without_deleting_sql(self):
+        self.sql('DELETE FROM agent_settings')
+        with self.assertRaisesRegex(ValueError,'Impostazioni agenti non coerenti'):state.prepare(self.data,3)
+        self.assertEqual(self.sql('PRAGMA user_version'),[(4,)])
+        self.assertEqual(self.sql('SELECT id FROM agents'),[('aabbccddeeff',)])
+
+    def test_missing_workspace_is_not_recreated(self):
+        self.file.parent.parent.rename(self.data/'unavailable')
+        with self.assertRaisesRegex(ValueError,'Workspace agenti non disponibile'):state.prepare(self.data,3)
+        self.assertEqual(self.sql('PRAGMA user_version'),[(4,)])
+
+    def test_unknown_newer_schema_is_not_downgraded(self):
+        self.sql('PRAGMA user_version=5')
+        with self.assertRaisesRegex(ValueError,'piu recente'):state.prepare(self.data,4)
+        self.assertEqual(self.sql('PRAGMA user_version'),[(5,)])
 
 if __name__ == '__main__':
     unittest.main()

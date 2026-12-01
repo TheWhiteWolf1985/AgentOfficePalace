@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""Prepare the configuration format before starting a release. Never touches agent state."""
+"""Prepare the configuration format before starting a release. Preserves runtime, sessions and credentials."""
 import argparse
 from contextlib import closing
 import hashlib
@@ -129,10 +129,14 @@ def recover_agent_writes(db):
             db.rollback();raise
 
 
-def export_agent_files(data,db):
+def export_agent_files(data,db,settings_only=False):
     recover_agent_writes(db)
     offices=db.execute('SELECT id,workspace,agents_revision FROM offices ORDER BY id').fetchall()
     rows=db.execute('SELECT * FROM agents ORDER BY id').fetchall()
+    settings=db.execute('SELECT * FROM agent_settings ORDER BY agent_id').fetchall() if settings_only else []
+    setting_columns=[r[1] for r in db.execute('PRAGMA table_info(agent_settings)')] if settings_only else []
+    by_settings={r[0]:dict(zip(setting_columns,r)) for r in settings}
+    if settings_only and set(by_settings)!={r[0] for r in rows}:raise ValueError('Impostazioni agenti non coerenti con il registro SQL')
     exports=[];parent=data/'configuration-backups';private_dir(parent)
     # Field names are read from the immutable schema3 table; private Forgejo credentials are never read.
     columns=[r[1] for r in db.execute('PRAGMA table_info(agents)')]
@@ -152,6 +156,12 @@ def export_agent_files(data,db):
             w=dict(by_id[r['id']],id=r['id'],deskId=r['desk_id'],name=r['name'],kind=r['kind'],createdBy=r['created_by'],createdAt=r['created_at'],assignment=dict(role=r['role'],tenure=r['tenure']))
             if r['owner_id'] is not None:w['owner']=r['owner_id']
             else:w.pop('owner',None)
+            if settings_only:
+                config=by_settings[r['id']]
+                for key in ['provider','model','effort','prompt','color','appearance']:w.pop(key,None)
+                for key in ['provider','model','effort','prompt','color']:
+                    if config[key] is not None:w[key]=config[key]
+                if config['appearance_json'] is not None:w['appearance']=json.loads(config['appearance_json'])
             joined.append(w)
         encoded=(json.dumps(joined,ensure_ascii=False,indent=2)+'\n').encode()
         recovery=parent/'agents'/office_id/hashlib.sha256(encoded).hexdigest()[:24]
@@ -159,7 +169,7 @@ def export_agent_files(data,db):
         for folder in [parent/'agents',parent/'agents'/office_id,recovery]:private_dir(folder)
         exclusive(recovery/'workers.json',encoded)
         exports.append((file,encoded))
-    recovery=parent/('agents-rollback-'+hashlib.sha256(repr(rows).encode()).hexdigest()[:24]);private_dir(recovery)
+    recovery=parent/('agents-rollback-'+hashlib.sha256(repr((rows,settings)).encode()).hexdigest()[:24]);private_dir(recovery)
     backup_file=recovery/'configuration-before.sqlite3'
     if backup_file.is_symlink():raise ValueError('Copia database non valida')
     if not backup_file.exists():
@@ -169,9 +179,14 @@ def export_agent_files(data,db):
     try:
         if db.execute('SELECT * FROM agents ORDER BY id').fetchall()!=rows or db.execute('SELECT id,workspace,agents_revision FROM offices ORDER BY id').fetchall()!=offices:
             raise ValueError('Registro agenti cambiato durante il recupero')
+        if settings_only and db.execute('SELECT * FROM agent_settings ORDER BY agent_id').fetchall()!=settings:raise ValueError('Impostazioni agenti cambiate durante il recupero')
         for file,encoded in exports:atomic_export(file,encoded)
-        db.execute('DROP TABLE agents');db.execute('ALTER TABLE offices DROP COLUMN agents_revision')
-        db.execute('DELETE FROM schema_migrations WHERE version=3');db.execute('PRAGMA user_version=2');db.commit()
+        if settings_only:
+            db.execute('DROP TABLE agent_settings');db.execute('DELETE FROM schema_migrations WHERE version=4');db.execute('PRAGMA user_version=3')
+        else:
+            db.execute('DROP TABLE agents');db.execute('ALTER TABLE offices DROP COLUMN agents_revision')
+            db.execute('DELETE FROM schema_migrations WHERE version=3');db.execute('PRAGMA user_version=2')
+        db.commit()
     except Exception:
         db.rollback();raise
 
@@ -189,17 +204,21 @@ def prepare(data, supported):
         version = db.execute('PRAGMA user_version').fetchone()[0]
         if version <= supported:
             return
-        if version > 3:
+        if version > 4:
             raise ValueError('Database piu recente: nessuna conversione automatica disponibile')
         if db.execute('PRAGMA integrity_check').fetchall() != [('ok',)]:
             raise ValueError('Database configurazione non integro')
         tables = {r[0] for r in db.execute("SELECT name FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%'")}
-        expected = {'offices', 'schema_migrations'} | ({'office_desks'} if version >= 2 else set()) | ({'agents'} if version==3 else set())
+        expected = {'offices', 'schema_migrations'} | ({'office_desks'} if version >= 2 else set()) | ({'agents'} if version>=3 else set()) | ({'agent_settings'} if version==4 else set())
         if tables != expected:
             raise ValueError('Schema configurazione inatteso: originale conservato')
-        ledger = [(1, 'offices')] + ([(2, 'office_desks')] if version >= 2 else []) + ([(3,'agents')] if version==3 else [])
+        ledger = [(1, 'offices')] + ([(2, 'office_desks')] if version >= 2 else []) + ([(3,'agents')] if version>=3 else []) + ([(4,'agent_settings')] if version==4 else [])
         if db.execute('SELECT version,name FROM schema_migrations ORDER BY version').fetchall() != ledger:
             raise ValueError('Registro migrazioni inatteso')
+        if version==4:
+            export_agent_files(data,db,settings_only=True)
+            if supported==3:return
+            version=3
         if version==3:
             export_agent_files(data,db)
             if supported==2:return

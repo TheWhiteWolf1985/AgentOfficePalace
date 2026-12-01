@@ -30,11 +30,11 @@ test('legacy offices migrate with order, identities, bindings and an exact priva
   finally { before.close(); }
   if (process.platform !== 'win32') assert.equal(statSync(f.database).mode & 0o777,0o600);
   f.sql(db => {
-    assert.equal(db.pragma('user_version',{simple:true}),3);
+    assert.equal(db.pragma('user_version',{simple:true}),4);
     assert.equal(db.pragma('journal_mode',{simple:true}),'wal');
     assert.equal(db.pragma('integrity_check',{simple:true}),'ok');
     assert.deepEqual(db.prepare('SELECT id,position FROM offices ORDER BY position').all(),[{id:'documenti',position:0},{id:'marketing',position:1}]);
-    assert.deepEqual(db.prepare('SELECT version,name FROM schema_migrations ORDER BY version').all(),[{version:1,name:'offices'},{version:2,name:'office_desks'},{version:3,name:'agents'}]);
+    assert.deepEqual(db.prepare('SELECT version,name FROM schema_migrations ORDER BY version').all(),[{version:1,name:'offices'},{version:2,name:'office_desks'},{version:3,name:'agents'},{version:4,name:'agent_settings'}]);
   });
   assert.deepEqual(new FloorRegistry(f.data).read(),f.defs);
 });
@@ -44,7 +44,7 @@ test('a clean installation creates only the ledger and empty office registry', t
   assert.deepEqual(new FloorRegistry(f.data).read(),[]);
   assert.equal(existsSync(f.file),false);
   assert.equal(existsSync(path.join(f.data,'configuration-backups')),false);
-  f.sql(db => assert.deepEqual(db.prepare("SELECT name FROM sqlite_schema WHERE type='table' ORDER BY name").all(),[{name:'agents'},{name:'office_desks'},{name:'offices'},{name:'schema_migrations'}]));
+  f.sql(db => assert.deepEqual(db.prepare("SELECT name FROM sqlite_schema WHERE type='table' ORDER BY name").all(),[{name:'agent_settings'},{name:'agents'},{name:'office_desks'},{name:'offices'},{name:'schema_migrations'}]));
 });
 
 test('the already prepared schema-zero database is adopted without another business table', t => {
@@ -107,10 +107,10 @@ test('unexpected JSON after cutover cannot overwrite the database', t => {
 
 test('a future schema or changed migration checksum is rejected without falling back to JSON', t => {
   const f=fixture(t);new FloorRegistry(f.data).read();
-  f.sql(db => db.pragma('user_version = 4'));
+  f.sql(db => db.pragma('user_version = 5'));
   assert.throws(() => new FloorRegistry(f.data).read(),/piu recente/);
   assert.equal(existsSync(f.file),false);
-  f.sql(db => {db.pragma('user_version = 3');db.prepare('UPDATE schema_migrations SET checksum=?').run('0'.repeat(64));});
+  f.sql(db => {db.pragma('user_version = 4');db.prepare('UPDATE schema_migrations SET checksum=?').run('0'.repeat(64));});
   assert.throws(() => new FloorRegistry(f.data).read(),/non riconosciuta/);
 });
 

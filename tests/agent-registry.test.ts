@@ -18,7 +18,7 @@ function fixture(t:TestContext,defer=false) {
  const data=path.join(root,'configuration');mkdirSync(data);
  const defs=['docs','marketing'].map((id,i)=>({id,name:id,dir:path.join(root,id),palette:i,addedBy:'Fixture',addedAt:i}));
  const initial:WorkerSnapshot[][]=defs.map((d,i)=>(i?['Nova']:['Pixel','Byte']).map((name,n)=>({id:(i?'cc':'aa')+String(i?n+1:2-n).padStart(10,'0'),deskId:'desk-'+(n+1),name,kind:'agent',provider:'codex',runtime:'docker',sharedCodexLogin:true,createdBy:'Fixture',createdAt:n+1,
-  color:'#112233',model:'gpt-6.1-terra',effort:'high',prompt:'Preserve instructions',sessionId:'session-'+name,paused:true,appearance:{model:'human'},owner:'owner-'+i,hookToken:'fixture-hook-token'})));
+  color:'#112233',model:'gpt-6.1-terra',effort:'high',prompt:'Preserve instructions',sessionId:'session-'+name,paused:true,appearance:{model:'male',hairstyle:'short',colors:{skin:'#c29b79'}},owner:'owner-'+i,hookToken:'fixture-hook-token'})));
  const file=(i=0)=>path.join(defs[i].dir,'.agent-office','workers.json');
  for(const [i,d] of defs.entries()){mkdirSync(path.dirname(file(i)),{recursive:true});writeFileSync(file(i),JSON.stringify(initial[i]));}
  writeFileSync(path.join(data,'floors.json'),JSON.stringify(defs));
@@ -35,7 +35,7 @@ test('agents migrate without moving settings, credentials or session data into S
  assert.deepEqual(loaded[0].assignment,{role:'operator',tenure:'temporary'});
  for(const key of ['name','deskId','createdAt','owner','prompt','model','effort','sessionId','sharedCodexLogin','hookToken'])assert.deepEqual(loaded[0][key],f.initial[0][0][key]);
  assert.deepEqual(readFileSync(f.file()),original,'migration does not rewrite the runtime snapshot');
- f.sql(db=>{assert.equal(db.pragma('user_version',{simple:true}),3);assert.equal((db.prepare('SELECT count(*) n FROM agents').get() as {n:number}).n,3);
+ f.sql(db=>{assert.equal(db.pragma('user_version',{simple:true}),4);assert.equal((db.prepare('SELECT count(*) n FROM agents').get() as {n:number}).n,3);
   const columns=(db.pragma('table_info(agents)') as {name:string}[]).map(r=>r.name);
   for(const name of ['model','effort','prompt','sessionId','password','token','hookToken'])assert.equal(columns.includes(name),false,name);
   assert.deepEqual(db.pragma('foreign_key_check'),[]);
@@ -181,7 +181,7 @@ test('symlink worker sources are refused without reading them as configuration',
 
 test('an inaccessible source is not mistaken for an empty office',{skip:process.platform==='win32'||process.getuid?.()===0?'POSIX permissions are exercised as the Debian application user':false},t=>{
  const f=fixture(t),dir=path.dirname(f.file()),mode=statSync(dir).mode&0o777;
- f.sql(db=>db.exec('DROP TABLE agents; ALTER TABLE offices DROP COLUMN agents_revision; DELETE FROM schema_migrations WHERE version=3; PRAGMA user_version=2'));
+ f.sql(db=>db.exec('DROP TABLE agent_settings; DELETE FROM schema_migrations WHERE version=4; DROP TABLE agents; ALTER TABLE offices DROP COLUMN agents_revision; DELETE FROM schema_migrations WHERE version=3; PRAGMA user_version=2'));
  try{chmodSync(dir,0);assert.throws(()=>new FloorRegistry(f.data).read(),/EACCES/);}
  finally{chmodSync(dir,mode);}
  f.sql(db=>assert.equal(db.pragma('user_version',{simple:true}),2));
