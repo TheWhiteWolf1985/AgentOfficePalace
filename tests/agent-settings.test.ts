@@ -1,3 +1,4 @@
+import { legacyOfficeColumns } from './helpers/configuration-schema.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import Database from 'better-sqlite3';
@@ -17,7 +18,7 @@ function fixture(t:{after(fn:()=>void):void},schema3=false) {
  for(let i=0;i<2;i++){mkdirSync(path.dirname(file(i)),{recursive:true});writeFileSync(file(i),JSON.stringify([{...initial,id:i?'112233445566':initial.id,name:i?'Nova':'Pixel'}]));}
  writeFileSync(path.join(data,'floors.json'),JSON.stringify(defs));new FloorRegistry(data).read();
  const sql=<T>(fn:(db:Database.Database)=>T):T=>{const db=new Database(path.join(data,'configuration.sqlite3'));db.pragma('foreign_keys=ON');try{return fn(db);}finally{db.close();}};
- if(schema3)sql(db=>db.exec('DROP TABLE agent_settings; DELETE FROM schema_migrations WHERE version=4; PRAGMA user_version=3'));
+ if(schema3)sql(db=>{legacyOfficeColumns(db);db.exec('DROP TABLE agent_settings; DELETE FROM schema_migrations WHERE version=4; PRAGMA user_version=3');});
  const store=(i=0)=>new AgentRegistry(data,defs[i].id);
  return{root,data,defs,initial,file,sql,store};
 }
@@ -26,7 +27,7 @@ test('schema3 settings migrate once with exact recovery source and unchanged run
  const f=fixture(t,true),bytes=readFileSync(f.file()),before=f.sql(db=>db.prepare('SELECT * FROM agents ORDER BY id').all());
  const rows=f.store().load();for(const key of ['provider','model','effort','prompt','color','appearance','sessionId','hookToken','containerEngine'])assert.deepEqual(rows[0][key],f.initial[key]);
  assert.deepEqual(readFileSync(f.file()),bytes);assert.deepEqual(f.sql(db=>db.prepare('SELECT * FROM agents ORDER BY id').all()),before);
- f.sql(db=>{assert.equal(db.pragma('user_version',{simple:true}),4);assert.equal((db.prepare('SELECT count(*) n FROM agent_settings').get() as {n:number}).n,2);assert.deepEqual(db.pragma('foreign_key_check'),[]);});
+ f.sql(db=>{assert.equal(db.pragma('user_version',{simple:true}),5);assert.equal((db.prepare('SELECT count(*) n FROM agent_settings').get() as {n:number}).n,2);assert.deepEqual(db.pragma('foreign_key_check'),[]);});
  f.store().load();assert.equal(f.sql(db=>(db.prepare('SELECT count(*) n FROM schema_migrations WHERE version=4').get() as {n:number}).n),1);
  const copy=f.sql(db=>db.serialize());assert.equal(copy.includes(Buffer.from('fixture-hook-private')),false);assert.equal(copy.includes(Buffer.from('fixture-session-private')),false);
 });

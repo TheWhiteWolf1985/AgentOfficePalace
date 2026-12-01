@@ -1,3 +1,4 @@
+import { legacyOfficeColumns } from './helpers/configuration-schema.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import Database from 'better-sqlite3';
@@ -17,7 +18,7 @@ function fixture(t: {after(fn: () => void): void}) {
   const registry=new FloorRegistry(root);registry.read();registry.write(defs);
   const sql=<T>(fn: (db: Database.Database) => T): T => {const db=new Database(path.join(root,'configuration.sqlite3'));db.pragma('foreign_keys=ON');try{return fn(db);}finally{db.close();}};
   const file=(id=0) => path.join(defs[id].dir,'.agent-office','floorplan.json');
-  const schema1=() => sql(db => db.exec('DROP TABLE agent_settings; DELETE FROM schema_migrations WHERE version=4; DROP TABLE agents; ALTER TABLE offices DROP COLUMN agents_revision; DELETE FROM schema_migrations WHERE version=3; DROP TABLE office_desks; ALTER TABLE offices DROP COLUMN plan_revision; ALTER TABLE offices DROP COLUMN wing; DELETE FROM schema_migrations WHERE version=2; PRAGMA user_version=1;'));
+  const schema1=() => sql(db => {legacyOfficeColumns(db);db.exec('DROP TABLE agent_settings; DELETE FROM schema_migrations WHERE version=4; DROP TABLE agents; ALTER TABLE offices DROP COLUMN agents_revision; DELETE FROM schema_migrations WHERE version=3; DROP TABLE office_desks; ALTER TABLE offices DROP COLUMN plan_revision; ALTER TABLE offices DROP COLUMN wing; DELETE FROM schema_migrations WHERE version=2; PRAGMA user_version=1;');});
   const store=(id=0) => new FloorPlanStore(root,defs[id].id);
   return {root,defs,registry,sql,file,schema1,store};
 }
@@ -34,7 +35,7 @@ test('schema1 migrates all floor layouts with labels, reserved seats and exact r
   const copy=path.join(f.root,'configuration-backups','office-desks','docs',createHash('sha256').update(bytes).digest('hex').slice(0,24),'floorplan.json');
   assert.deepEqual(readFileSync(copy),bytes);
   f.sql(db => {
-    assert.equal(db.pragma('user_version',{simple:true}),4);
+    assert.equal(db.pragma('user_version',{simple:true}),5);
     assert.equal((db.prepare('SELECT count(*) n FROM office_desks').get() as {n:number}).n,DESK_BY_ID.size*2);
     assert.deepEqual(db.prepare("SELECT built FROM office_desks WHERE office_id='docs' AND desk_id='chief-desk'").get(),{built:1});
     assert.deepEqual(db.prepare('SELECT built FROM office_desks WHERE office_id=? AND desk_id=?').get('docs',WING_DESKS.at(-1)!.id),{built:0});

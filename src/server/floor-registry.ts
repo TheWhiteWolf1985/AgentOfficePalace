@@ -9,8 +9,9 @@ import { privateDirectory, recoveryCopy, retireVerified } from './configuration-
 import { DESKS_MIGRATION, DESKS_CHECKSUM, exportDetachedPlan, initializeOfficePlans, readOfficePlan, retireOfficePlans, writeOfficePlan } from './office-desks.js';
 import { AGENTS_MIGRATION, AGENTS_CHECKSUM, exportDetachedAgents, initializeAgents, initializeAgentSettings, recoverAgentWrites } from './agent-registry.js';
 import { SETTINGS_MIGRATION, SETTINGS_CHECKSUM } from './agent-settings.js';
+import { assertOfficeBindings, BINDINGS_CHECKSUM, migrateOfficeBindings, officeSource, writeOfficeBinding } from './office-bindings.js';
 
-/** The office registry. Workspace/remote bindings remain in this record until their own migration. */
+/** Public office definition; persisted identity and local bindings are joined by stable ID. */
 export interface FloorDef {
   id: string;
   name: string;
@@ -24,7 +25,7 @@ export interface FloorDef {
   addedAt: number;
 }
 
-export const CONFIGURATION_SCHEMA = 4;
+export const CONFIGURATION_SCHEMA = 5;
 export const CONFIGURATION_DATABASE = 'configuration.sqlite3';
 const migration = `CREATE TABLE offices (
   id TEXT PRIMARY KEY NOT NULL,
@@ -50,7 +51,7 @@ interface Row {
   id: string; name: string; workspace: string; repository: string | null; forgejo_id: number | null;
   palette: number; position: number; added_by: string; added_at: number; revision: number;
 }
-const rows = (db: Database.Database) => db.prepare('SELECT id,name,workspace,repository,forgejo_id,palette,position,added_by,added_at,revision FROM offices ORDER BY position').all() as Row[];
+const rows = (db: Database.Database) => db.prepare(`SELECT id,name,workspace,repository,forgejo_id,palette,position,added_by,added_at,revision${(db.pragma('user_version',{simple:true}) as number)>=5?',binding_revision':''} FROM ${officeSource(db)} ORDER BY position`).all() as Row[];
 const definition = (r: Row): FloorDef => ({ id:r.id, name:r.name, dir:r.workspace, ...(r.repository !== null && {repo:r.repository}),
   ...(r.forgejo_id !== null && {forgejoId:r.forgejo_id}), palette:r.palette, addedBy:r.added_by, addedAt:r.added_at });
 
@@ -97,7 +98,7 @@ function retireLegacy(dataDir: string) {
   retireVerified(file,copy);
 }
 
-function insert(db: Database.Database, d: FloorDef, position: number, revision: number) {
+function insertLegacy(db: Database.Database, d: FloorDef, position: number, revision: number) {
   db.prepare(`INSERT INTO offices(id,name,workspace,repository,forgejo_id,palette,position,added_by,added_at,revision) VALUES (@id,@name,@workspace,@repository,@forgejo_id,@palette,@position,@added_by,@added_at,@revision)
     ON CONFLICT(id) DO UPDATE SET name=excluded.name,workspace=excluded.workspace,repository=excluded.repository,
       forgejo_id=excluded.forgejo_id,palette=excluded.palette,position=excluded.position,added_by=excluded.added_by,
@@ -137,7 +138,7 @@ export function openConfiguration(dataDir: string): Database.Database {
           throw Error('Registro migrazioni incoerente');
         if (bytes && !readFileSync(source).equals(bytes)) throw Error('Registro JSON cambiato durante la migrazione');
         db.exec(migration);
-        defs.forEach((d,i) => insert(db,d,i,1));
+        defs.forEach((d,i) => insertLegacy(db,d,i,1));
         const imported = rows(db).map(definition);
         if (!isDeepStrictEqual(imported,defs)) throw Error('Confronto uffici migrati non riuscito');
         db.prepare('INSERT INTO schema_migrations(version,name,checksum) VALUES(1,?,?)').run('offices',checksum);
@@ -191,6 +192,17 @@ export function openConfiguration(dataDir: string): Database.Database {
     }
     const settings=db.prepare('SELECT name,checksum FROM schema_migrations WHERE version=4').get() as {name:string;checksum:string}|undefined;
     if(settings?.name!=='agent_settings'||settings.checksum!==SETTINGS_CHECKSUM)throw Error('Migrazione impostazioni agenti non riconosciuta');
+    if((db.pragma('user_version',{simple:true}) as number)===4) {
+      if(version>=4||rows(db).length) {
+        const bytes=db.serialize(),parent=path.join(dataDir,'configuration-backups');privateDirectory(parent);
+        const backup=path.join(parent,'office-bindings-v4-'+createHash('sha256').update(bytes).digest('hex').slice(0,24));
+        privateDirectory(backup);recoveryCopy(path.join(backup,'configuration-before.sqlite3'),bytes);
+      }
+      migrateOfficeBindings(db);
+    }
+    const binding=db.prepare('SELECT name,checksum FROM schema_migrations WHERE version=5').get() as {name:string;checksum:string}|undefined;
+    if(binding?.name!=='office_bindings'||binding.checksum!==BINDINGS_CHECKSUM)throw Error('Migrazione collegamenti uffici non riconosciuta');
+    assertOfficeBindings(db);
     retireLegacy(dataDir);
     retireOfficePlans(db,dataDir);
     return db;
@@ -226,11 +238,17 @@ export class FloorRegistry {
           exportDetachedAgents(db,this.dataDir,r);
           exportDetachedPlan(db,this.dataDir,r);
           db.prepare('DELETE FROM office_desks WHERE office_id=?').run(r.id);
+          db.prepare('DELETE FROM office_bindings WHERE office_id=?').run(r.id);
           db.prepare('DELETE FROM offices WHERE id=?').run(r.id);
         }
         db.prepare('UPDATE offices SET position=position+?').run(MAX_FLOORS*2);
         const previous = new Map(current.map(r => [r.id,r]));
-        defs.forEach((d,i) => insert(db,d,i,(previous.get(d.id)?.revision ?? 0)+1));
+        defs.forEach((d,i) => {
+          db.prepare(`INSERT INTO offices(id,name,palette,position,added_by,added_at,revision) VALUES(?,?,?,?,?,?,?)
+            ON CONFLICT(id) DO UPDATE SET name=excluded.name,palette=excluded.palette,position=excluded.position,added_by=excluded.added_by,added_at=excluded.added_at,revision=excluded.revision`)
+            .run(d.id,d.name,d.palette,i,d.addedBy,d.addedAt,(previous.get(d.id)?.revision??0)+1);
+          writeOfficeBinding(db,{office_id:d.id,workspace:d.dir,repository:d.repo??null,forgejo_id:d.forgejoId??null});
+        });
         initializeOfficePlans(db,this.dataDir);
         initializeAgents(db,this.dataDir);
         initializeAgentSettings(db,this.dataDir,new Set(defs.filter(d=>!previous.has(d.id)).map(d=>d.id)));

@@ -1,3 +1,4 @@
+import { officeSource } from './office-bindings.js';
 import type Database from 'better-sqlite3';
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, lstatSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
@@ -74,7 +75,7 @@ export function writeOfficePlan(db: Database.Database,id: string,plan: FloorPlan
   db.prepare('UPDATE offices SET wing=?,plan_revision=plan_revision+1 WHERE id=?').run(plan.wing,id);
 }
 export function initializeOfficePlans(db: Database.Database,dataDir: string) {
-  const offices=db.prepare('SELECT id,workspace FROM offices WHERE plan_revision=0').all() as Office[];
+  const offices=db.prepare(`SELECT id,workspace FROM ${officeSource(db)} WHERE plan_revision=0`).all() as Office[];
   const prepared=offices.map(office => ({office,...loadLegacy(office)}));
   for (const {office,bytes} of prepared) if (bytes) preserve(dataDir,office.id,bytes);
   for (const {office,plan,bytes} of prepared) {
@@ -84,7 +85,7 @@ export function initializeOfficePlans(db: Database.Database,dataDir: string) {
   }
 }
 export function retireOfficePlans(db: Database.Database,dataDir: string) {
-  for (const office of db.prepare('SELECT id,workspace FROM offices').all() as Office[]) {
+  for (const office of db.prepare(`SELECT id,workspace FROM ${officeSource(db)}`).all() as Office[]) {
     const file=fileOf(office);
     if (existsSync(file)) retireVerified(file,backupFile(dataDir,office.id,readFileSync(file)));
   }

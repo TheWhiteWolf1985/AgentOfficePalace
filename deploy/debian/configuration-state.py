@@ -106,7 +106,8 @@ def atomic_export(original, encoded):
 
 def recover_agent_writes(db):
     import base64
-    for office_id,workspace in db.execute('SELECT id,workspace FROM offices').fetchall():
+    source='(SELECT o.*,b.workspace FROM offices o JOIN office_bindings b ON b.office_id=o.id)' if db.execute('PRAGMA user_version').fetchone()[0]>=5 else 'offices'
+    for office_id,workspace in db.execute('SELECT id,workspace FROM '+source).fetchall():
         file=Path(workspace)/'.agent-office/workers.json'
         journal=file.with_name('workers.pending.json')
         if not journal.exists():continue
@@ -191,6 +192,46 @@ def export_agent_files(data,db,settings_only=False):
         db.rollback();raise
 
 
+def restore_office_bindings(data,db):
+    """Schema5 -> schema4: restore the latest bindings, without accessing repositories."""
+    expected={'offices':['id','name','palette','position','added_by','added_at','revision','wing','plan_revision','agents_revision'],'office_bindings':['office_id','workspace','repository','forgejo_id','revision']}
+    for table,columns in expected.items():
+        if [r[1] for r in db.execute('PRAGMA table_info('+table+')')]!=columns:raise ValueError('Colonne personalizzate: recupero interrotto')
+    recover_agent_writes(db)
+    if db.execute("SELECT name FROM sqlite_schema WHERE tbl_name='offices' AND type IN ('trigger','index') AND sql IS NOT NULL").fetchone():raise ValueError('Elementi SQL personalizzati: recupero interrotto')
+    query='SELECT o.id,o.name,b.workspace,b.repository,b.forgejo_id,o.palette,o.position,o.added_by,o.added_at,o.revision,o.wing,o.plan_revision,o.agents_revision FROM offices o JOIN office_bindings b ON b.office_id=o.id ORDER BY o.position'
+    rows=db.execute(query).fetchall()
+    if len(rows)!=db.execute('SELECT count(*) FROM offices').fetchone()[0] or len(rows)!=db.execute('SELECT count(*) FROM office_bindings').fetchone()[0]:raise ValueError('Collegamenti uffici incompleti')
+    parent=data/'configuration-backups';private_dir(parent)
+    recovery=parent/('office-bindings-rollback-'+hashlib.sha256(repr(rows).encode()).hexdigest()[:24]);private_dir(recovery)
+    backup_file=recovery/'configuration-before.sqlite3'
+    if backup_file.is_symlink():raise ValueError('Copia database non valida')
+    if not backup_file.exists():
+        with closing(sqlite3.connect(backup_file)) as backup:db.backup(backup)
+        os.chmod(backup_file,0o600)
+    db.execute('PRAGMA foreign_keys=OFF')
+    try:
+        db.execute('BEGIN IMMEDIATE')
+        if db.execute(query).fetchall()!=rows:raise ValueError('Collegamenti cambiati durante il recupero')
+        db.execute("""CREATE TABLE offices_restore (
+          id TEXT PRIMARY KEY NOT NULL, name TEXT NOT NULL CHECK(length(name) BETWEEN 1 AND 100),
+          workspace TEXT NOT NULL UNIQUE, repository TEXT, forgejo_id INTEGER,
+          palette INTEGER NOT NULL CHECK(palette>=0), position INTEGER NOT NULL UNIQUE CHECK(position>=0),
+          added_by TEXT NOT NULL, added_at REAL NOT NULL CHECK(added_at>=0), revision INTEGER NOT NULL CHECK(revision>0),
+          wing INTEGER NOT NULL DEFAULT 0 CHECK(wing BETWEEN 0 AND 2),
+          plan_revision INTEGER NOT NULL DEFAULT 0 CHECK(plan_revision>=0),
+          agents_revision INTEGER NOT NULL DEFAULT 0 CHECK(agents_revision>=0)
+        ) STRICT""")
+        db.execute('INSERT INTO offices_restore '+query)
+        db.execute('DROP TABLE office_bindings');db.execute('DROP TABLE offices')
+        db.execute('ALTER TABLE offices_restore RENAME TO offices')
+        if db.execute('SELECT * FROM offices ORDER BY position').fetchall()!=rows or db.execute('PRAGMA foreign_key_check').fetchall():raise ValueError('Confronto collegamenti recuperati non riuscito')
+        db.execute('DELETE FROM schema_migrations WHERE version=5');db.execute('PRAGMA user_version=4');db.commit()
+    except Exception:
+        db.rollback();raise
+    finally:db.execute('PRAGMA foreign_keys=ON')
+
+
 def prepare(data, supported):
     if type(supported) is not int or not 0 <= supported <= 2147483647:
         raise ValueError('Versione configurazione non supportata')
@@ -204,17 +245,21 @@ def prepare(data, supported):
         version = db.execute('PRAGMA user_version').fetchone()[0]
         if version <= supported:
             return
-        if version > 4:
+        if version > 5:
             raise ValueError('Database piu recente: nessuna conversione automatica disponibile')
         if db.execute('PRAGMA integrity_check').fetchall() != [('ok',)]:
             raise ValueError('Database configurazione non integro')
         tables = {r[0] for r in db.execute("SELECT name FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%'")}
-        expected = {'offices', 'schema_migrations'} | ({'office_desks'} if version >= 2 else set()) | ({'agents'} if version>=3 else set()) | ({'agent_settings'} if version==4 else set())
+        expected = {'offices', 'schema_migrations'} | ({'office_desks'} if version >= 2 else set()) | ({'agents'} if version>=3 else set()) | ({'agent_settings'} if version>=4 else set()) | ({'office_bindings'} if version==5 else set())
         if tables != expected:
             raise ValueError('Schema configurazione inatteso: originale conservato')
-        ledger = [(1, 'offices')] + ([(2, 'office_desks')] if version >= 2 else []) + ([(3,'agents')] if version>=3 else []) + ([(4,'agent_settings')] if version==4 else [])
+        ledger = [(1, 'offices')] + ([(2, 'office_desks')] if version >= 2 else []) + ([(3,'agents')] if version>=3 else []) + ([(4,'agent_settings')] if version>=4 else []) + ([(5,'office_bindings')] if version==5 else [])
         if db.execute('SELECT version,name FROM schema_migrations ORDER BY version').fetchall() != ledger:
             raise ValueError('Registro migrazioni inatteso')
+        if version==5:
+            restore_office_bindings(data,db)
+            if supported==4:return
+            version=4
         if version==4:
             export_agent_files(data,db,settings_only=True)
             if supported==3:return

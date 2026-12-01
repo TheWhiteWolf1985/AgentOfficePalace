@@ -1,3 +1,4 @@
+import { officeSource } from './office-bindings.js';
 import type Database from 'better-sqlite3';
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, lstatSync, readFileSync, unlinkSync } from 'node:fs';
@@ -97,7 +98,7 @@ function hydrate(rows:Identity[],saved:WorkerSnapshot[]):WorkerSnapshot[] {
 }
 /** Existing duplicate names follow the same deterministic suffix rule as the former startup reconciliation. */
 export function initializeAgents(db:Database.Database,dataDir:string) {
- const offices=db.prepare('SELECT id,workspace,agents_revision FROM offices WHERE agents_revision=0 ORDER BY position').all() as Office[];
+ const offices=db.prepare(`SELECT id,workspace,agents_revision FROM ${officeSource(db)} WHERE agents_revision=0 ORDER BY position`).all() as Office[];
  const prepared:Identity[]=[];
  for(const office of offices) {
   if(!/^[a-z0-9-]{1,40}$/.test(office.id) || !path.isAbsolute(office.workspace))throw Error('Identita ufficio non valida');
@@ -120,7 +121,7 @@ export function initializeAgents(db:Database.Database,dataDir:string) {
 }
 
 export function initializeAgentSettings(db:Database.Database,dataDir:string,onlyOffices?:ReadonlySet<string>) {
- for(const office of db.prepare('SELECT id,workspace,agents_revision FROM offices ORDER BY position').all() as Office[]) {
+ for(const office of db.prepare(`SELECT id,workspace,agents_revision FROM ${officeSource(db)} ORDER BY position`).all() as Office[]) {
   if(onlyOffices&&!onlyOffices.has(office.id))continue;
   const rows=identities(db,office.id),saved=snapshots(stateFile(office));
   const joined=hydrate(rows,saved);
@@ -132,7 +133,7 @@ export function initializeAgentSettings(db:Database.Database,dataDir:string,only
 interface Pending {base:number;next:number;before:string|null;after:string}
 /** Acquiring the SQLite write lock first prevents recovery from racing a live writer in another process. */
 export function recoverAgentWrites(db:Database.Database) {
- for(const office of db.prepare('SELECT id,workspace,agents_revision FROM offices').all() as Office[]) {
+ for(const office of db.prepare(`SELECT id,workspace,agents_revision FROM ${officeSource(db)}`).all() as Office[]) {
   const pending=pendingFile(office);if(!existsSync(pending))continue;
   db.transaction(()=>{
    if(lstatSync(pending).isSymbolicLink())throw Error('Registro recupero agenti non valido');
@@ -171,7 +172,7 @@ export class AgentRegistry {
  load():WorkerSnapshot[] {
   const db=openConfiguration(this.dataDir);
   try {
-   const office=db.prepare('SELECT id,workspace,agents_revision FROM offices WHERE id=?').get(this.officeId) as Office|undefined;
+   const office=db.prepare(`SELECT id,workspace,agents_revision FROM ${officeSource(db)} WHERE id=?`).get(this.officeId) as Office|undefined;
    if(!office)throw Error('Ufficio non registrato');
    const rows=identities(db,this.officeId),settings=readAgentSettings(db,this.officeId),result=hydrateAgentSettings(settings,hydrate(rows,snapshots(stateFile(office))));
    this.office=office;this.revision=office.agents_revision;this.last=rows;this.settings=settings;return result;
@@ -181,7 +182,7 @@ export class AgentRegistry {
   if(!this.office || this.revision===undefined)throw Error('Leggere gli agenti prima di salvarli');
   const db=openConfiguration(this.dataDir),file=stateFile(this.office);
   try {
-   const current=db.prepare('SELECT id,workspace,agents_revision FROM offices WHERE id=?').get(this.officeId) as Office|undefined;
+   const current=db.prepare(`SELECT id,workspace,agents_revision FROM ${officeSource(db)} WHERE id=?`).get(this.officeId) as Office|undefined;
    if(!current || current.workspace!==this.office.workspace) {
     // A closing manager may finish writing session state after its checkout was detached or moved.
     const ids=new Set(saved.map(w=>w.id));
