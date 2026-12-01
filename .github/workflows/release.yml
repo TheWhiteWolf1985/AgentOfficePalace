@@ -82,6 +82,17 @@ jobs:
           cat "$RUNNER_TEMP/office.log"
           [ "$code" = 200 ] || { echo "the packed application did not start"; exit 1; }
           curl --fail --silent http://127.0.0.1:4700/login.html > /dev/null
+          node --input-type=module - "$RUNNER_TEMP/smoke-office/.agent-office/configuration.sqlite3" <<'JS'
+          import assert from 'node:assert/strict';
+          import Database from 'better-sqlite3';
+          const db=new Database(process.argv[2],{readonly:true,fileMustExist:true});
+          assert.equal(db.pragma('user_version',{simple:true}),7);
+          for(const table of ['offices','office_desks','agents','agent_settings','office_bindings','agent_containers','agent_forgejo_bindings'])
+            assert.equal(db.prepare('SELECT count(*) n FROM '+table).get().n,0,table);
+          assert.equal(db.pragma('integrity_check',{simple:true}),'ok');
+          assert.deepEqual(db.pragma('foreign_key_check'),[]);db.close();
+          console.log('Fresh SQLite schema7: seven empty application tables, integrity and FK verified');
+          JS
 
       - name: Build the Debian distribution
         env:
@@ -92,6 +103,7 @@ jobs:
           bash deploy/debian/pack-release.sh delivery "${{ steps.pack.outputs.version }}" "$GITHUB_SHA"
           sudo python3 deploy/debian/test-git-scratch.py "aop-codex:release-$GITHUB_SHA"
           python3 deploy/debian/test-release.py
+          python3 deploy/debian/test-configuration-state.py
           sudo python3 deploy/debian/test-office-tunnel.py
           python3 deploy/proxmox/test-provision.py
           bash -n delivery/proxmox.sh
