@@ -292,7 +292,88 @@ def export_container_files(data,db):
         db.rollback();raise
 
 
-def prepare(data, supported):
+FORGE_COLUMNS=['agent_id','issuer','login','user_id','team_id','token_id','repository','repository_id','role','tenure','status','error','credential_ref','revision']
+FORGE_FIELDS=['issuer','login','userId','teamId','tokenId','repository','repositoryId','role','tenure','status','error']
+
+
+def forge_directory(runtime):
+    if runtime is None:raise ValueError('Runtime Forgejo richiesto per il recupero')
+    directory=Path(runtime)/'forgejo-identities'
+    if not directory.is_absolute() or not directory.is_dir() or directory.resolve()!=directory:raise ValueError('Archivio credenziali Forgejo non disponibile')
+    return directory
+
+
+def recover_forge_writes(db,runtime):
+    if runtime is None:
+        if db.execute('SELECT count(*) FROM agent_forgejo_bindings').fetchone()[0]:raise ValueError('Runtime Forgejo richiesto per il recupero')
+        return
+    if not (Path(runtime)/'forgejo-identities').exists() and not db.execute('SELECT count(*) FROM agent_forgejo_bindings').fetchone()[0]:return
+    directory=forge_directory(runtime)
+    import base64,re
+    for pending in sorted(directory.glob('*.pending.json')):
+        if not re.fullmatch('[a-f0-9]{12}[.]pending[.]json',pending.name):raise ValueError('Journal Forgejo non valido')
+        if pending.is_symlink():raise ValueError('Journal Forgejo non valido')
+        id=pending.name[:12];file=directory/(id+'.json')
+        db.execute('BEGIN IMMEDIATE')
+        try:
+            record=json.loads(pending.read_text());base=record.get('base');next=record.get('next');before=record.get('before');after=record.get('after')
+            if record.get('database')!=str(Path(db.execute('PRAGMA database_list').fetchone()[2]).resolve()):raise ValueError('Journal Forgejo associato a un altra installazione')
+            if type(base) is not int or base<0 or next!=base+1 or (before is not None and not isinstance(before,str)) or not isinstance(after,str) or not re.fullmatch('[a-f0-9]{64}',after):raise ValueError('Journal Forgejo non valido')
+            row=db.execute('SELECT revision FROM agent_forgejo_bindings WHERE agent_id=?',(id,)).fetchone();revision=row[0] if row else 0
+            if file.is_symlink():raise ValueError('Credenziale Forgejo non valida')
+            current=file.read_bytes() if file.exists() else None;original=base64.b64decode(before) if before is not None else None
+            if revision==base:
+                if current is not None and hashlib.sha256(current).hexdigest()!=after and current!=original:raise ValueError('Credenziale Forgejo modificata esternamente')
+                if original is not None:atomic_export(file,original)
+                elif current is not None:file.unlink()
+            elif revision!=next or current is None or hashlib.sha256(current).hexdigest()!=after:raise ValueError('Recupero Forgejo non coerente')
+            pending.unlink();db.commit()
+        except Exception:db.rollback();raise
+
+
+def export_forge_files(data,db,runtime):
+    if [r[1] for r in db.execute('PRAGMA table_info(agent_forgejo_bindings)')]!=FORGE_COLUMNS:raise ValueError('Colonne Forgejo personalizzate: recupero interrotto')
+    if db.execute("SELECT name FROM sqlite_schema WHERE tbl_name='agent_forgejo_bindings' AND type IN ('trigger','index') AND sql IS NOT NULL").fetchone():raise ValueError('Elementi Forgejo personalizzati: recupero interrotto')
+    recover_forge_writes(db,runtime)
+    rows=db.execute('SELECT * FROM agent_forgejo_bindings ORDER BY agent_id').fetchall()
+    parents=dict(db.execute('SELECT id,office_id FROM agents'))
+    if any(r[0] not in parents for r in rows):raise ValueError('Collegamenti Forgejo orfani')
+    directory=forge_directory(runtime) if rows else None
+    sources=[];snapshot_hash=hashlib.sha256('\n'.join(db.iterdump()).encode())
+    import re
+    for record in rows:
+        row=dict(zip(FORGE_COLUMNS,record));id=row['agent_id']
+        if not re.fullmatch('[a-f0-9]{12}',id) or row['credential_ref']!=id+'.json':raise ValueError('Riferimento Forgejo non valido')
+        file=directory/row['credential_ref']
+        if file.is_symlink() or not file.is_file():raise ValueError('Credenziale Forgejo non disponibile')
+        original=file.read_bytes();secret=json.loads(original)
+        if not isinstance(secret,dict) or secret.get('id')!=id or not isinstance(secret.get('password'),str) or ('secret' in secret and not isinstance(secret['secret'],str)):raise ValueError('Credenziale Forgejo non valida')
+        for field in FORGE_FIELDS:secret.pop(field,None)
+        secret.pop('revision',None);secret.update(id=id,floor=parents[id])
+        for column,field in zip(FORGE_COLUMNS[1:12],FORGE_FIELDS):
+            if row[column] is not None:secret[field]=row[column]
+        if row['status']=='ready' and (not secret.get('password') or not secret.get('secret')):raise ValueError('Collegamento Forgejo incompleto')
+        encoded=(json.dumps(secret,ensure_ascii=False,indent=2)+'\n').encode();sources.append((file,original,encoded))
+        snapshot_hash.update(str(file).encode());snapshot_hash.update(original)
+    parent=data/'configuration-backups';private_dir(parent);recovery=parent/('agent-forgejo-bindings-rollback-'+snapshot_hash.hexdigest()[:24]);private_dir(recovery)
+    backup_file=recovery/'configuration-before.sqlite3'
+    if backup_file.is_symlink():raise ValueError('Copia database non valida')
+    if not backup_file.exists():
+        with closing(sqlite3.connect(backup_file)) as backup:db.backup(backup)
+        os.chmod(backup_file,0o600)
+    for file,original,encoded in sources:
+        folder=recovery/file.stem;private_dir(folder);exclusive(folder/'identity-before.json',original);exclusive(folder/'identity-export.json',encoded)
+    db.execute('BEGIN IMMEDIATE')
+    try:
+        if db.execute('SELECT * FROM agent_forgejo_bindings ORDER BY agent_id').fetchall()!=rows or dict(db.execute('SELECT id,office_id FROM agents'))!=parents:raise ValueError('Collegamenti Forgejo cambiati durante il recupero')
+        for file,original,encoded in sources:
+            if file.read_bytes()!=original:raise ValueError('Credenziale Forgejo modificata esternamente')
+            atomic_export(file,encoded)
+        db.execute('DROP TABLE agent_forgejo_bindings');db.execute('DELETE FROM schema_migrations WHERE version=7');db.execute('PRAGMA user_version=6');db.commit()
+    except Exception:db.rollback();raise
+
+
+def prepare(data, supported, runtime=None):
     if type(supported) is not int or not 0 <= supported <= 2147483647:
         raise ValueError('Versione configurazione non supportata')
     db_file = data / 'configuration.sqlite3'
@@ -305,17 +386,21 @@ def prepare(data, supported):
         version = db.execute('PRAGMA user_version').fetchone()[0]
         if version <= supported:
             return
-        if version > 6:
+        if version > 7:
             raise ValueError('Database piu recente: nessuna conversione automatica disponibile')
         if db.execute('PRAGMA integrity_check').fetchall() != [('ok',)]:
             raise ValueError('Database configurazione non integro')
         tables = {r[0] for r in db.execute("SELECT name FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%'")}
-        expected = {'offices', 'schema_migrations'} | ({'office_desks'} if version >= 2 else set()) | ({'agents'} if version>=3 else set()) | ({'agent_settings'} if version>=4 else set()) | ({'office_bindings'} if version>=5 else set()) | ({'agent_containers'} if version==6 else set())
+        expected = {'offices', 'schema_migrations'} | ({'office_desks'} if version >= 2 else set()) | ({'agents'} if version>=3 else set()) | ({'agent_settings'} if version>=4 else set()) | ({'office_bindings'} if version>=5 else set()) | ({'agent_containers'} if version>=6 else set()) | ({'agent_forgejo_bindings'} if version==7 else set())
         if tables != expected:
             raise ValueError('Schema configurazione inatteso: originale conservato')
-        ledger = [(1, 'offices')] + ([(2, 'office_desks')] if version >= 2 else []) + ([(3,'agents')] if version>=3 else []) + ([(4,'agent_settings')] if version>=4 else []) + ([(5,'office_bindings')] if version>=5 else []) + ([(6,'agent_containers')] if version==6 else [])
+        ledger = [(1, 'offices')] + ([(2, 'office_desks')] if version >= 2 else []) + ([(3,'agents')] if version>=3 else []) + ([(4,'agent_settings')] if version>=4 else []) + ([(5,'office_bindings')] if version>=5 else []) + ([(6,'agent_containers')] if version>=6 else []) + ([(7,'agent_forgejo_bindings')] if version==7 else [])
         if db.execute('SELECT version,name FROM schema_migrations ORDER BY version').fetchall() != ledger:
             raise ValueError('Registro migrazioni inatteso')
+        if version==7:
+            export_forge_files(data,db,runtime)
+            if supported==6:return
+            version=6
         if version==6:
             export_container_files(data,db)
             if supported==5:return
@@ -398,5 +483,6 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('data', type=Path)
     parser.add_argument('supported', type=int)
+    parser.add_argument('--runtime',type=Path,default=Path(os.environ['AGENT_OFFICE_CODEX_RUNTIME']) if os.environ.get('AGENT_OFFICE_CODEX_RUNTIME') else None)
     args = parser.parse_args()
-    prepare(args.data.resolve(), args.supported)
+    prepare(args.data.resolve(), args.supported,args.runtime)

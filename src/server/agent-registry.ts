@@ -1,3 +1,4 @@
+import { exportForgeBindings } from './agent-forgejo-bindings.js';
 import { officeSource } from './office-bindings.js';
 import type Database from 'better-sqlite3';
 import { createHash, randomUUID } from 'node:crypto';
@@ -168,6 +169,7 @@ export function exportDetachedAgents(db:Database.Database,dataDir:string,office:
  const joined=hydrateAgentContainers(readAgentContainers(db,office.id),hydrateAgentSettings(readAgentSettings(db,office.id),hydrate(rows,snapshots(file)))),bytes=encoded(joined);
  preserved(dataDir,office,bytes);
  if(existsSync(path.dirname(file)))atomicConfigurationFile(file,bytes);
+ exportForgeBindings(db,dataDir,office.id);
  db.prepare('DELETE FROM agent_containers WHERE agent_id IN (SELECT id FROM agents WHERE office_id=?)').run(office.id);
  db.prepare('DELETE FROM agent_settings WHERE agent_id IN (SELECT id FROM agents WHERE office_id=?)').run(office.id);
  db.prepare('DELETE FROM agents WHERE office_id=?').run(office.id);
@@ -181,6 +183,7 @@ export class AgentRegistry {
  private settings:AgentSettings[]=[];
  private containers:AgentContainer[]=[];
  constructor(private dataDir:string,private officeId:string) {}
+ get configurationDir(){return this.dataDir;}
  load():WorkerSnapshot[] {
   const db=openConfiguration(this.dataDir);
   try {
@@ -223,6 +226,7 @@ export class AgentRegistry {
      atomicConfigurationFile(pending,encoded(journal));
      const ids=new Set(rows.map(r=>r.id));
      for(const row of this.last)if(!ids.has(row.id)) {
+      exportForgeBindings(db,this.dataDir,this.officeId,row.id);
       db.prepare('DELETE FROM agent_containers WHERE agent_id=?').run(row.id);
       db.prepare('DELETE FROM agent_settings WHERE agent_id=?').run(row.id);
       db.prepare('DELETE FROM agents WHERE id=? AND office_id=?').run(row.id,this.officeId);

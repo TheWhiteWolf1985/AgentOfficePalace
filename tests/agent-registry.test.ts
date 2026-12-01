@@ -36,7 +36,7 @@ test('agents migrate without moving settings, credentials or session data into S
  assert.deepEqual(loaded[0].assignment,{role:'operator',tenure:'temporary'});
  for(const key of ['name','deskId','createdAt','owner','prompt','model','effort','sessionId','sharedCodexLogin','hookToken'])assert.deepEqual(loaded[0][key],f.initial[0][0][key]);
  assert.deepEqual(readFileSync(f.file()),original,'migration does not rewrite the runtime snapshot');
- f.sql(db=>{assert.equal(db.pragma('user_version',{simple:true}),6);assert.equal((db.prepare('SELECT count(*) n FROM agents').get() as {n:number}).n,3);
+ f.sql(db=>{assert.equal(db.pragma('user_version',{simple:true}),7);assert.equal((db.prepare('SELECT count(*) n FROM agents').get() as {n:number}).n,3);
   const columns=(db.pragma('table_info(agents)') as {name:string}[]).map(r=>r.name);
   for(const name of ['model','effort','prompt','sessionId','password','token','hookToken'])assert.equal(columns.includes(name),false,name);
   assert.deepEqual(db.pragma('foreign_key_check'),[]);
@@ -58,7 +58,7 @@ test('legacy Forgejo assignments are imported without copying secrets or changin
  mkdirSync(path.join(runtime,'forgejo-identities'),{recursive:true});
  const id=f.initial[0][0].id,file=path.join(runtime,'forgejo-identities',id+'.json');
  f.initial[0][0].deskId='chief-desk';writeFileSync(f.file(),JSON.stringify(f.initial[0]));
- const bytes=Buffer.from(JSON.stringify({id,floor:'docs',role:'chief',tenure:'permanent',status:'ready',password:'fixture-secret-never-in-sql',secret:'fixture-token-never-in-sql'}));
+ const bytes=Buffer.from(JSON.stringify({id,floor:'docs',role:'chief',tenure:'permanent',status:'ready',login:'aop-'+id,issuer:'http://127.0.0.1:1234',userId:1,teamId:1,tokenId:1,repository:'uffici/Docs',repositoryId:1,password:'fixture-secret-never-in-sql',secret:'fixture-token-never-in-sql'}));
  writeFileSync(file,bytes);f.registry.read();
  assert.deepEqual(f.store().load()[0].assignment,{role:'chief',tenure:'permanent'});
  assert.deepEqual(readFileSync(file),bytes);

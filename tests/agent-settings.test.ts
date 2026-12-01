@@ -27,7 +27,7 @@ test('schema3 settings migrate once with exact recovery source and unchanged run
  const f=fixture(t,true),bytes=readFileSync(f.file()),before=f.sql(db=>db.prepare('SELECT * FROM agents ORDER BY id').all());
  const rows=f.store().load();for(const key of ['provider','model','effort','prompt','color','appearance','sessionId','hookToken','containerEngine'])assert.deepEqual(rows[0][key],f.initial[key]);
  assert.deepEqual(readFileSync(f.file()),bytes);assert.deepEqual(f.sql(db=>db.prepare('SELECT * FROM agents ORDER BY id').all()),before);
- f.sql(db=>{assert.equal(db.pragma('user_version',{simple:true}),6);assert.equal((db.prepare('SELECT count(*) n FROM agent_settings').get() as {n:number}).n,2);assert.deepEqual(db.pragma('foreign_key_check'),[]);});
+ f.sql(db=>{assert.equal(db.pragma('user_version',{simple:true}),7);assert.equal((db.prepare('SELECT count(*) n FROM agent_settings').get() as {n:number}).n,2);assert.deepEqual(db.pragma('foreign_key_check'),[]);});
  f.store().load();assert.equal(f.sql(db=>(db.prepare('SELECT count(*) n FROM schema_migrations WHERE version=4').get() as {n:number}).n),1);
  const copy=f.sql(db=>db.serialize());assert.equal(copy.includes(Buffer.from('fixture-hook-private')),false);assert.equal(copy.includes(Buffer.from('fixture-session-private')),false);
 });

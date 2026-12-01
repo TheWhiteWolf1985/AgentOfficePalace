@@ -64,7 +64,7 @@ export async function officeWorkers(ctx: Ctx, req: http.IncomingMessage, res: ht
   }
   if (action === '/git' || action === '/repository') {
     if (!socket || !restricted) return send(res,403,{error:'Identità container richiesta'});
-    return workerRepository(req,res,url,me.id,floor.def);
+    return workerRepository(req,res,url,me.id,floor.def,ctx.cfg.dataDir);
   }
   const peers = () => floor.workers.list().filter(w => !restricted || (w.runtime === 'docker' && w.kind === 'agent' && floor.workers.ownerOf(w.id) === floor.workers.ownerOf(me.id)));
   const who = me.name;

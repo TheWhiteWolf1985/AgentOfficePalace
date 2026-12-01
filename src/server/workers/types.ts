@@ -160,6 +160,7 @@ export interface WorkerHandle<S = unknown> {
 export type WorkerName = Pick<WorkerInfo, 'id' | 'name' | 'createdAt'>;
 
 export interface WorkerContext {
+  readonly configurationDir?:string;
   /** Workers throughout this installation, including the saved records of closed floors. */
   namePool?(): Iterable<WorkerName>;
   /** The floor's project checkout. */

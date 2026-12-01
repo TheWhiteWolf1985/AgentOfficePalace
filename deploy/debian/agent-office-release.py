@@ -389,14 +389,16 @@ def configuration_schema(target):
 def prepare_configuration(target):
     supported = configuration_schema(target)
     helper = target / 'distribution/configuration-state.py'
+    helper_schema=supported
     active = current()
     if active and (not helper.is_file() or configuration_schema(active) > supported):
         helper = active / 'distribution/configuration-state.py'
+        helper_schema=configuration_schema(active)
     data = HOME / 'office/.agent-office'
     if helper.is_file():
         # Quiesce only Office. Docker containers, credentials and workspaces keep their identities.
         run('systemctl', 'stop', SERVICE)
-        run('runuser', '-u', USER, '--', sys.executable, '-I', helper, data, str(supported))
+        run('runuser', '-u', USER, '--', sys.executable, '-I', helper, data, str(supported), *(['--runtime',HOME/'codex-runtime'] if helper_schema>=7 else []))
     elif (data / 'configuration.sqlite3').exists():
         with closing(sqlite3.connect((data / 'configuration.sqlite3').as_uri() + '?mode=ro', uri=True)) as db:
             if db.execute('PRAGMA user_version').fetchone()[0] > supported:

@@ -1,9 +1,18 @@
 import { existsSync,readFileSync,writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type Database from 'better-sqlite3';
+import { exportForgeBindings } from '../../src/server/agent-forgejo-bindings.js';
+
+/** Restore schema6; tests retain the latest private metadata before dropping only this table. */
+export function legacyForgeBindings(db:Database.Database) {
+ if((db.pragma('user_version',{simple:true}) as number)<7)return;
+ for(const office of db.prepare('SELECT id FROM offices').all() as {id:string}[])exportForgeBindings(db,path.dirname(db.name),office.id);
+ db.exec('DROP TABLE agent_forgejo_bindings; DELETE FROM schema_migrations WHERE version=7; PRAGMA user_version=6');
+}
 
 /** Restore a schema5 fixture without changing its remaining schema or files. */
 export function legacyContainerColumns(db:Database.Database) {
+ legacyForgeBindings(db);
  if((db.pragma('user_version',{simple:true}) as number)<6)return;
  for(const office of db.prepare('SELECT office_id,workspace FROM office_bindings').all() as {office_id:string;workspace:string}[]) {
   const file=path.join(office.workspace,'.agent-office/workers.json');if(!existsSync(file))continue;

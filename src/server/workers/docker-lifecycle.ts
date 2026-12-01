@@ -76,7 +76,7 @@ export class DockerWorkers {
   async retire(id: string) {
     if (this.stopping.has(id)) throw Error('Operazione già in corso');
     this.stopping.add(id);
-    try { return await serializeForge(async () => { await retireForge(id); return serialWorker(id, () => retireContainer(id)); }); }
+    try { return await serializeForge(async () => { await retireForge(id,false,this.ctx.configurationDir); return serialWorker(id, () => retireContainer(id)); }); }
     finally { this.stopping.delete(id); }
   }
 }

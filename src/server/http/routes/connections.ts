@@ -41,7 +41,7 @@ export const connectionsRoute: Route = {
         const accounts = url.searchParams.has('agents') && dockerRoot()
           ? await codexAccounts(floors.flatMap(f => f.workers.filter(w => w.runtime === 'docker').map(w => w.id))) : undefined;
         const forgeAccounts = accounts && Object.fromEntries(floors.flatMap(f => f.workers.filter(w => w.runtime === 'docker').map(w => {
-          const access=forgeView(w.id);
+          const access=forgeView(w.id,ctx.cfg.dataDir);
           return [w.id,w.assignment?{...(access??{status:'none' as const}),...w.assignment}:access];
         })));
         const shared = accounts ? await sharedAccount().catch(() => 'unknown' as const) : undefined;

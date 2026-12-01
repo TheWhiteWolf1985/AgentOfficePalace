@@ -29,7 +29,7 @@ test('schema4 bindings separate without changing public definitions, children or
  const f=fixture(t,true),before=f.children(),old=f.sql(db=>db.prepare('SELECT * FROM offices ORDER BY position').all());
  assert.deepEqual(new FloorRegistry(f.data).read(),f.defs);assert.deepEqual(f.children(),before);
  f.sql(db=>{
-  assert.equal(db.pragma('user_version',{simple:true}),6);assert.equal(db.pragma('foreign_keys',{simple:true}),1);
+  assert.equal(db.pragma('user_version',{simple:true}),7);assert.equal(db.pragma('foreign_keys',{simple:true}),1);
   const cols=(db.pragma('table_info(offices)') as {name:string}[]).map(r=>r.name);for(const field of ['workspace','repository','forgejo_id'])assert.equal(cols.includes(field),false);
   assert.deepEqual(db.prepare('SELECT o.*,b.workspace,b.repository,b.forgejo_id FROM offices o JOIN office_bindings b ON b.office_id=o.id ORDER BY position').all(),old);
   assert.deepEqual(db.pragma('foreign_key_check'),[]);assert.equal(db.pragma('integrity_check',{simple:true}),'ok');

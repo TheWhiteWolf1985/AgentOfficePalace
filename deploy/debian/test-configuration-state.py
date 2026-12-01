@@ -58,10 +58,10 @@ class ConfigurationStateTest(unittest.TestCase):
         self.assertEqual(self.node(), self.defs)
 
     def test_future_schema_is_preserved_and_downgrade_is_blocked(self):
-        self.sql('PRAGMA user_version=7')
+        self.sql('PRAGMA user_version=8')
         with self.assertRaisesRegex(ValueError, 'piu recente'):
             state.prepare(self.data, 0)
-        self.assertEqual(self.sql('PRAGMA user_version'), [(7,)])
+        self.assertEqual(self.sql('PRAGMA user_version'), [(8,)])
         self.assertFalse((self.data / 'floors.json').exists())
 
     def test_unexpected_json_is_never_overwritten(self):
@@ -93,11 +93,11 @@ class ConfigurationStateTest(unittest.TestCase):
     def test_forward_updates_are_not_blocked_but_unknown_down_conversions_are(self):
         state.prepare(self.data, 2)
         self.assertEqual(self.sql('PRAGMA user_version'), [(2,)])
-        self.sql('PRAGMA user_version=7')
-        state.prepare(self.data, 7)
+        self.sql('PRAGMA user_version=8')
+        state.prepare(self.data, 8)
         with self.assertRaisesRegex(ValueError, 'piu recente'):
             state.prepare(self.data, 1)
-        self.assertEqual(self.sql('PRAGMA user_version'), [(7,)])
+        self.assertEqual(self.sql('PRAGMA user_version'), [(8,)])
         self.assertFalse((self.data / 'floors.json').exists())
 
     def plan(self):
@@ -206,9 +206,9 @@ class AgentConfigurationStateTest(ConfigurationStateTest):
 
     def test_forward_updates_are_not_blocked_but_unknown_down_conversions_are(self):
         state.prepare(self.data,4);self.assertEqual(self.sql('PRAGMA user_version'),[(3,)])
-        self.sql('PRAGMA user_version=7')
+        self.sql('PRAGMA user_version=8')
         with self.assertRaisesRegex(ValueError,'piu recente'):state.prepare(self.data,3)
-        self.assertEqual(self.sql('PRAGMA user_version'),[(7,)])
+        self.assertEqual(self.sql('PRAGMA user_version'),[(8,)])
 
     def test_failed_plan_export_leaves_no_temporary_file_or_schema_changes(self):
         self.test_failed_export_keeps_database_and_removes_only_its_temporary_file()
@@ -299,9 +299,9 @@ class AgentSettingsStateTest(unittest.TestCase):
         self.assertEqual(self.sql('PRAGMA user_version'),[(4,)])
 
     def test_unknown_newer_schema_is_not_downgraded(self):
-        self.sql('PRAGMA user_version=7')
+        self.sql('PRAGMA user_version=8')
         with self.assertRaisesRegex(ValueError,'piu recente'):state.prepare(self.data,4)
-        self.assertEqual(self.sql('PRAGMA user_version'),[(7,)])
+        self.assertEqual(self.sql('PRAGMA user_version'),[(8,)])
 
 
 class OfficeBindingsStateTest(unittest.TestCase):
@@ -386,7 +386,7 @@ class AgentContainersStateTest(unittest.TestCase):
         self.defs=[dict(id='docs',name='Docs',dir=str(self.data/'workspace'),palette=0,addedBy='Fixture',addedAt=1)]
         self.file=self.data/'workspace/.agent-office/workers.json';self.file.parent.mkdir(parents=True)
         self.workers=[dict(id='aabbccddeeff',name='Pixel',deskId='desk-1',kind='agent',provider='codex',runtime='docker',paused=True,sharedCodexLogin=True,model='saved-model',sessionId='keep-session',hookToken='keep-hook',containerEngine=dict(model='active-model',effort='low'),createdBy='Fixture',createdAt=1),dict(id='bbccddeeff00',name='Console',deskId='desk-2',kind='shell',createdBy='Fixture',createdAt=2)]
-        self.file.write_text(json.dumps(self.workers));(self.data/'floors.json').write_text(json.dumps(self.defs));self.node()
+        self.file.write_text(json.dumps(self.workers));(self.data/'floors.json').write_text(json.dumps(self.defs));self.node();state.prepare(self.data,6)
 
     def test_latest_choices_survive_every_downgrade_and_upgrade(self):
         for target in [5,4,3,2,1,0]:
@@ -453,6 +453,99 @@ class AgentContainersStateTest(unittest.TestCase):
 
     def test_pending_before_commit_recovers_before_export(self):self.pending(False)
     def test_pending_after_commit_keeps_latest_choice(self):self.pending(True)
+
+
+class AgentForgeBindingsStateTest(unittest.TestCase):
+    node=ConfigurationStateTest.node
+    sql=ConfigurationStateTest.sql
+
+    def setUp(self):
+        self.tmp=tempfile.TemporaryDirectory(prefix='aop-forge-rollback-');self.addCleanup(self.tmp.cleanup);self.data=Path(self.tmp.name)
+        self.runtime=self.data/'runtime';self.private=self.runtime/'forgejo-identities';self.private.mkdir(parents=True)
+        env=patch.dict(os.environ,AGENT_OFFICE_CODEX_RUNTIME=str(self.runtime));env.start();self.addCleanup(env.stop)
+        self.defs=[dict(id='docs',name='Docs',dir=str(self.data/'workspace'),repo='offices/docs',forgejoId=101,palette=0,addedBy='Fixture',addedAt=1)]
+        self.file=self.data/'workspace/.agent-office/workers.json';self.file.parent.mkdir(parents=True)
+        self.ids=['aabbccddeeff','bbccddeeff00'];workers=[]
+        for i,id in enumerate(self.ids):
+            workers.append(dict(id=id,name='Agent'+str(i),deskId='desk-'+str(i+1),kind='agent',provider='codex',runtime='docker',paused=True,assignment=dict(role='operator',tenure='permanent'),createdBy='Fixture',createdAt=1))
+            (self.private/(id+'.json')).write_text(json.dumps(dict(id=id,floor='docs',issuer='http://127.0.0.1:1234',login='aop-'+id,userId=11+i,teamId=21+i,tokenId=31+i,repository='offices/docs',repositoryId=101,role='operator',tenure='permanent',status='ready',password='private-password-'+str(i),secret='private-token-'+str(i))))
+        self.file.write_text(json.dumps(workers));(self.data/'floors.json').write_text(json.dumps(self.defs));self.node()
+
+    def prepare(self,target):state.prepare(self.data,target,self.runtime)
+    def credential(self):return self.private/(self.ids[0]+'.json')
+
+    def test_latest_bindings_and_secrets_survive_every_downgrade_and_upgrade(self):
+        for target in [6,5,4,3,2,1,0]:
+            self.sql("UPDATE agent_forgejo_bindings SET role='supervisor',token_id=99,error='Latest',revision=revision+1 WHERE agent_id=?",(self.ids[0],))
+            # A normal schema7 writer leaves only these private values in the secret store.
+            self.credential().write_text(json.dumps(dict(id=self.ids[0],password='private-password-0',secret='rotated-private-token')))
+            self.prepare(target);self.assertEqual(self.sql('PRAGMA user_version'),[(target,)])
+            row=json.loads(self.credential().read_text());self.assertEqual(row['role'],'supervisor');self.assertEqual(row['tokenId'],99);self.assertEqual(row['error'],'Latest');self.assertEqual(row['secret'],'rotated-private-token');self.assertEqual(row['floor'],'docs')
+            self.node();self.assertEqual(self.sql('SELECT role,token_id,error FROM agent_forgejo_bindings WHERE agent_id=?',(self.ids[0],)),[('supervisor',99,'Latest')]);self.assertEqual(self.sql('PRAGMA foreign_key_check'),[])
+
+    def test_compatible_version_does_not_export_or_require_runtime(self):
+        before=self.credential().read_bytes();rows=self.sql('SELECT * FROM agent_forgejo_bindings');state.prepare(self.data,7)
+        self.assertEqual(self.credential().read_bytes(),before);self.assertEqual(self.sql('SELECT * FROM agent_forgejo_bindings'),rows)
+
+    def test_missing_runtime_or_credential_blocks_conversion(self):
+        with self.assertRaisesRegex(ValueError,'Runtime Forgejo richiesto'):state.prepare(self.data,6)
+        self.credential().unlink()
+        with self.assertRaisesRegex(ValueError,'non disponibile'):self.prepare(6)
+        self.assertEqual(self.sql('PRAGMA user_version'),[(7,)])
+
+    def test_invalid_credential_is_preserved(self):
+        for text in ['{}','invalid json',json.dumps(dict(id='other',password='private'))]:
+            self.credential().write_text(text)
+            with self.assertRaises(ValueError):self.prepare(6)
+            self.assertEqual(self.credential().read_text(),text);self.assertEqual(self.sql('PRAGMA user_version'),[(7,)])
+
+    def test_unknown_columns_and_sql_objects_are_never_discarded(self):
+        self.sql("ALTER TABLE agent_forgejo_bindings ADD COLUMN retained TEXT DEFAULT 'keep'")
+        with self.assertRaisesRegex(ValueError,'personalizzate'):self.prepare(6)
+        self.assertEqual(self.sql('SELECT retained FROM agent_forgejo_bindings'),[('keep',),('keep',)])
+        self.sql('ALTER TABLE agent_forgejo_bindings DROP COLUMN retained');self.sql('CREATE TRIGGER retained_forge_trigger BEFORE UPDATE ON agent_forgejo_bindings BEGIN SELECT 1; END')
+        with self.assertRaisesRegex(ValueError,'personalizzati'):self.prepare(6)
+        self.assertEqual(self.sql('PRAGMA user_version'),[(7,)])
+
+    def test_failed_export_keeps_schema7_sources_and_can_be_retried(self):
+        before=self.credential().read_bytes()
+        with patch.object(state.os,'replace',side_effect=OSError('injected forge export failure')):
+            with self.assertRaises(OSError):self.prepare(6)
+        self.assertEqual(self.sql('PRAGMA user_version'),[(7,)]);self.assertEqual(self.credential().read_bytes(),before)
+        self.assertEqual(list(self.private.glob('.offices-rollback-*')),[]);self.prepare(6)
+
+    def test_failed_commit_after_export_preserves_latest_binding_and_retry(self):
+        self.sql("UPDATE agent_forgejo_bindings SET error='Latest',revision=revision+1")
+        self.sql("CREATE TRIGGER reject_forge_rollback BEFORE DELETE ON schema_migrations WHEN OLD.version=7 BEGIN SELECT RAISE(ABORT,'forge rollback failed'); END")
+        with self.assertRaisesRegex(sqlite3.IntegrityError,'forge rollback failed'):self.prepare(6)
+        self.assertEqual(self.sql('PRAGMA user_version'),[(7,)]);self.assertEqual(self.sql('SELECT error FROM agent_forgejo_bindings'),[('Latest',),('Latest',)])
+        self.sql('DROP TRIGGER reject_forge_rollback');self.prepare(6);self.node();self.assertEqual(self.sql('SELECT error FROM agent_forgejo_bindings'),[('Latest',),('Latest',)])
+
+    def pending(self,committed,foreign=False):
+        import base64,hashlib
+        file=self.credential();before=file.read_bytes();after=json.dumps(dict(id=self.ids[0],password='private-password-0',secret='after-private')).encode();file.write_bytes(after)
+        if committed:self.sql("UPDATE agent_forgejo_bindings SET revision=2,error='Committed' WHERE agent_id=?",(self.ids[0],))
+        pending=file.with_name(file.stem+'.pending.json');pending.write_text(json.dumps(dict(database=str(self.data/('other.sqlite3' if foreign else 'configuration.sqlite3')),base=1,next=2,before=base64.b64encode(before).decode(),after=hashlib.sha256(after).hexdigest())))
+        return pending
+
+    def test_pending_before_commit_recovers_original_secret(self):
+        pending=self.pending(False);self.prepare(6);self.assertEqual(json.loads(self.credential().read_text())['secret'],'private-token-0');self.assertFalse(pending.exists())
+
+    def test_pending_after_commit_keeps_new_secret_and_metadata(self):
+        pending=self.pending(True);self.prepare(6);row=json.loads(self.credential().read_text());self.assertEqual(row['secret'],'after-private');self.assertEqual(row['error'],'Committed');self.assertFalse(pending.exists())
+
+    def test_foreign_journal_and_external_secret_change_are_not_overwritten(self):
+        pending=self.pending(False,True);original=self.credential().read_bytes()
+        with self.assertRaisesRegex(ValueError,'altra installazione'):self.prepare(6)
+        self.assertEqual(self.credential().read_bytes(),original);pending.unlink();self.pending(False);self.credential().write_text('external change')
+        with self.assertRaisesRegex(ValueError,'modificata esternamente'):self.prepare(6)
+        self.assertEqual(self.credential().read_text(),'external change');self.assertEqual(self.sql('PRAGMA user_version'),[(7,)])
+
+    def test_initial_uncommitted_binding_cleans_only_its_new_secret(self):
+        import hashlib
+        id='112233445566';file=self.private/(id+'.json');after=json.dumps(dict(id=id,password='new-private')).encode();file.write_bytes(after)
+        pending=self.private/(id+'.pending.json');pending.write_text(json.dumps(dict(database=str(self.data/'configuration.sqlite3'),base=0,next=1,before=None,after=hashlib.sha256(after).hexdigest())))
+        self.prepare(6);self.assertFalse(file.exists());self.assertFalse(pending.exists());self.assertTrue(self.credential().is_file())
 
 
 if __name__ == '__main__':

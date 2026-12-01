@@ -1,5 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
-import path from 'node:path';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import type { AgentAssignment, AgentForgeView, ForgeRole } from '../shared/forgejo-agent.js';
 import type { FloorDef } from './building.js';
@@ -7,31 +6,9 @@ import { repositoryName, serverUrl } from './connections/store.js';
 
 type Target = Pick<FloorDef, 'id' | 'repo' | 'forgejoId'>;
 interface Config { url: string; organization: string; token: string }
-interface Identity extends AgentForgeView {
-  id: string; floor: string; password: string; login: string; userId?: number; teamId?: number;
-  tokenId?: number; secret?: string; repositoryId?: number; issuer?: string;
-}
-const privateDir = () => {
-  const root = process.env.AGENT_OFFICE_CODEX_RUNTIME;
-  if (!root || !path.isAbsolute(root)) throw Error('Runtime degli agenti non configurato');
-  return path.join(root, 'forgejo-identities');
-};
-function filename(id: string) {
-  if (!/^[0-9a-f]{12}$/.test(id)) throw Error('Identificativo agente non valido');
-  return path.join(privateDir(), id + '.json');
-}
-function read(id: string): Identity | undefined {
-  const file = filename(id);
-  return existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : undefined;
-}
-function write(row: Identity) {
-  mkdirSync(privateDir(), { recursive: true, mode: 0o700 });
-  const file = filename(row.id);
-  writeFileSync(file + '.new', JSON.stringify(row), { mode: 0o600 });
-  renameSync(file + '.new', file);
-}
-export function forgeView(id: string): AgentForgeView | undefined {
-  const row = read(id);
+import { readForgeIdentity as read, writeForgeIdentity as write, forgeIdentityDirectory as privateDir, forgeBindingIds, detachedForgeIds, type ForgeIdentity as Identity } from './agent-forgejo-bindings.js';
+export function forgeView(id: string, dataDir?:string): AgentForgeView | undefined {
+  const row = read(id,dataDir);
   if (row) return { role: row.role, tenure: row.tenure, status: row.status, username: row.userId ? row.login : undefined, repository: row.repository, error: row.error };
 }
 let queue: Promise<unknown> = Promise.resolve();
@@ -67,7 +44,7 @@ async function api(cfg: Config, endpoint: string, method = 'GET', body?: object,
   return data ? JSON.parse(data) : undefined;
 }
 const basic = (login: string, password: string) => 'Basic ' + Buffer.from(login + ':' + password).toString('base64');
-async function account(cfg: Config, row: Identity) {
+async function account(cfg: Config, row: Identity, dataDir?:string) {
   const admin = adminAuth(), route = '/admin/users/' + row.login;
   let user = await api(cfg, '/users/' + row.login, 'GET', undefined, admin, true);
   if (!user) {
@@ -80,7 +57,7 @@ async function account(cfg: Config, row: Identity) {
   // Recover an interrupted POST only after proving ownership with the locally generated secret.
   if (!row.userId && (await api(cfg, '/user', 'GET', undefined, basic(row.login, row.password))).id !== user.id)
     throw Error('Identità Forgejo non verificata');
-  row.userId = user.id; write(row);
+  row.userId = user.id; write(row,dataDir);
   await api(cfg, route, 'PATCH', { login_name: row.login, source_id: 0, restricted: true, prohibit_login: false,
     max_repo_creation: 0, allow_create_organization: false, allow_git_hook: false, allow_import_local: false }, admin);
 }
@@ -119,7 +96,7 @@ async function protect(cfg: Config, full: string, id: number, branch: string) {
     !rule.dismiss_stale_approvals || !rule.ignore_stale_approvals || rule.required_approvals < 1 || !rule.block_on_rejected_reviews)
     throw Error('La protezione esistente di ' + branch + ' richiede verifica amministrativa');
 }
-async function revoke(cfg: Config, row: Identity) {
+async function revoke(cfg: Config, row: Identity, dataDir?:string) {
   if (row.issuer && row.issuer !== cfg.url) throw Error('Il server Forgejo associato è cambiato');
   if (!row.userId) return;
   const admin = adminAuth();
@@ -130,32 +107,32 @@ async function revoke(cfg: Config, row: Identity) {
   if (row.teamId) await api(cfg, '/teams/' + row.teamId + '/members/' + row.login, 'DELETE', undefined, undefined, true);
   delete row.secret; delete row.tokenId; delete row.teamId; delete row.repositoryId; delete row.repository;
   await api(cfg, '/admin/users/' + row.login, 'PATCH', { login_name: row.login, source_id: 0, prohibit_login: true }, admin);
-  write(row);
+  write(row,dataDir);
 }
-export async function assignForge(id: string, floor: Target, desired: AgentAssignment): Promise<AgentForgeView> {
-  const existing = read(id);
+export async function assignForge(id: string, floor: Target, desired: AgentAssignment, dataDir?:string): Promise<AgentForgeView> {
+  const existing = read(id,dataDir);
   if (existing && existing.floor !== floor.id) throw Error('Agente associato a un altro piano');
   if (existing && existing.role === desired.role && existing.tenure === desired.tenure &&
       ((desired.tenure === 'temporary' && existing.status === 'none') ||
        (existing.status === 'ready' && existing.repositoryId === floor.forgejoId && existing.repository === floor.repo && existing.issuer === config().url)))
-    return forgeView(id)!;
+    return forgeView(id,dataDir)!;
   const row: Identity = existing ?? { id, floor: floor.id, login: 'aop-' + id + '-' + randomBytes(3).toString('hex'),
     password: desired.tenure === 'permanent' ? randomBytes(32).toString('base64url') : '', ...desired, status: 'none' };
   if (desired.tenure === 'permanent' && !row.password) row.password = randomBytes(32).toString('base64url');
-  row.role = desired.role; row.tenure = desired.tenure; row.status = 'pending'; delete row.error; write(row);
+  row.role = desired.role; row.tenure = desired.tenure; row.status = 'pending'; delete row.error; write(row,dataDir);
   try {
-    if (row.userId) await revoke(config(), row);
+    if (row.userId) await revoke(config(), row,dataDir);
     if (desired.tenure === 'permanent') {
       if (!floor.repo || !floor.forgejoId) throw Error('Collegare il repository privato del piano');
       const cfg = config(), full = repositoryName(floor.repo);
       if (full.split('/')[0] !== cfg.organization) throw Error('Collegare il repository privato del piano');
       const repo = await api(cfg, '/repos/' + full);
       if (!repo.private || repo.id !== floor.forgejoId || repo.full_name !== full) throw Error('Identità repository cambiata');
-      row.issuer = cfg.url; write(row);
+      row.issuer = cfg.url; write(row,dataDir);
       await protect(cfg, full, repo.id, repo.default_branch);
-      await account(cfg, row);
+      await account(cfg, row,dataDir);
       row.teamId = await team(cfg, full, repo.id, desired.role);
-      row.repository = full; row.repositoryId = repo.id; write(row);
+      row.repository = full; row.repositoryId = repo.id; write(row,dataDir);
       await api(cfg, '/teams/' + row.teamId + '/members/' + row.login, 'PUT');
       const token = await api(cfg, '/admin/users/' + row.login + '/tokens', 'POST', { name: 'office-worker', scopes: ['write:repository', 'write:issue'],
         repositories: [{ owner: cfg.organization, name: full.split('/')[1] }] }, adminAuth());
@@ -164,26 +141,28 @@ export async function assignForge(id: string, floor: Target, desired: AgentAssig
     } else row.status = 'none';
   } catch (e) {
     row.error = (e as Error).message;
-    if (row.userId) try { await revoke(config(), row); } catch { /* retained identifiers allow a later retry */ }
+    if (row.userId) try { await revoke(config(), row,dataDir); } catch { /* retained identifiers allow a later retry */ }
   }
-  write(row); return forgeView(id)!;
+  write(row,dataDir); return forgeView(id,dataDir)!;
 }
-export async function retireForge(id: string, preserveAssignment = false) {
+export async function retireForge(id: string, preserveAssignment = false, dataDir?:string) {
   if (!process.env.AGENT_OFFICE_CODEX_RUNTIME) return;
-  const row = read(id);
+  if(dataDir&&detachedForgeIds(dataDir).includes(id))dataDir=undefined;
+  const row = read(id,dataDir);
   if (!row) return;
-  row.status = 'pending'; write(row);
-  if (row.userId) await revoke(config(), row);
+  row.status = 'pending'; write(row,dataDir);
+  if (row.userId) await revoke(config(), row,dataDir);
   if (!preserveAssignment) { row.status = 'none'; row.tenure = 'temporary'; }
-  delete row.error; write(row);
+  delete row.error; write(row,dataDir);
 }
-export function floorIdentities(id: string) {
-  if (!process.env.AGENT_OFFICE_CODEX_RUNTIME || !existsSync(privateDir())) return [];
-  return readdirSync(privateDir()).filter(f => /^[0-9a-f]{12}\.json$/.test(f)).map(f => read(f.slice(0,-5))!)
-    .filter(r => r.floor === id && (r.tenure === 'permanent' || r.teamId || r.secret)).map(r => ({id:r.id, role:r.role, tenure:r.tenure}));
+export function floorIdentities(id: string, dataDir?:string) {
+  const ids=dataDir?forgeBindingIds(dataDir,id):process.env.AGENT_OFFICE_CODEX_RUNTIME&&existsSync(privateDir())?readdirSync(privateDir()).filter(f => /^[0-9a-f]{12}\.json$/.test(f)).map(f=>f.slice(0,-5)):[];
+  const detached=new Set(dataDir?detachedForgeIds(dataDir):[]);
+  return [...ids,...detached].map(agentId => read(agentId,detached.has(agentId)?undefined:dataDir)!)
+    .filter(r => r.floor === id && (r.tenure === 'permanent' || r.teamId || r.secret)).map(r => ({id:r.id, role:r.role, tenure:r.tenure,...(detached.has(r.id)&&{detached:true})}));
 }
-export function workerForge(id: string, floor: Target) {
-  const row = read(id), cfg = config();
+export function workerForge(id: string, floor: Target, dataDir?:string) {
+  const row = read(id,dataDir), cfg = config();
   if (!row || row.status !== 'ready' || row.tenure !== 'permanent' || row.floor !== floor.id || !row.secret ||
     row.issuer !== cfg.url || !floor.forgejoId || row.repositoryId !== floor.forgejoId || row.repository !== floor.repo)
     throw Error('Accesso personale al repository non disponibile');

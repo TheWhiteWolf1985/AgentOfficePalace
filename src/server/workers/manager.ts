@@ -114,7 +114,7 @@ export class WorkerManager {
     this.officeBin = writeOfficeCommands(dataDir);
     this.agentPath = resolveCommand(agentCmd);
     const self = this;
-    this.ctx = {
+    this.ctx = { configurationDir:registry?.configurationDir,
       dir,
       trees: this.trees,
       workers: this.workers,

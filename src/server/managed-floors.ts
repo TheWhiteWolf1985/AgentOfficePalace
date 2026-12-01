@@ -169,7 +169,7 @@ async function update(ctx: Ctx, body: Input) {
     await verifyGit(store, cfg.readerAccountId, target.full_name);
   }
   const next = { ...old, name, dir, ...(target && { repo: target.full_name, forgejoId: target.id }) };
-  const identities = target ? floorIdentities(old.id) : [];
+  const identities = target ? floorIdentities(old.id,ctx.cfg.dataDir) : [];
   let visitors: [string, Client][] = [];
   const returnVisitors = (opened: Floor) => {
     for (const [id, c] of visitors) if (ctx.clients.get(id) === c && c.peer.floor === LOBBY) ctx.goToFloor(c, opened);
@@ -187,7 +187,7 @@ async function update(ctx: Ctx, body: Input) {
     current(ctx, body); canMove();
     available(floor, ctx);
     if (move) destination(ctx, dir);
-    for (const agent of identities) await retireForge(agent.id, true);
+    for (const agent of identities) await retireForge(agent.id, true,ctx.cfg.dataDir);
     visitors = [...ctx.clients].filter(([, c]) => c.peer.floor === old.id);
     for (const [, c] of visitors) ctx.toLobby(c);
     floor.shutdown(!move); ctx.floors.delete(old.id); stopped = true;
@@ -220,7 +220,7 @@ async function update(ctx: Ctx, body: Input) {
     if (move && previous) store.unbind(old.dir);
     ctx.floorsChanged();
     returnVisitors(opened);
-    for (const agent of identities) await assignForge(agent.id, next, agent);
+    for (const agent of identities) if(!agent.detached) await assignForge(agent.id, next, agent,ctx.cfg.dataDir);
     return { floorId: old.id, ...(move && { retained: old.dir }) };
   } catch (error) {
     if (stopped) {
@@ -236,7 +236,7 @@ async function update(ctx: Ctx, body: Input) {
       const opened = ctx.openFloor(old); ctx.floorsChanged();
       if (opened) returnVisitors(opened);
     }
-    for (const agent of identities) await assignForge(agent.id, old, agent);
+    for (const agent of identities) if(!agent.detached) await assignForge(agent.id, old, agent,ctx.cfg.dataDir);
     if (installedCopy) throw Error((error as Error).message + '.' + retainFailedWorkspace(dir));
     throw error;
   } finally { if (stage) rmSync(stage, { recursive: true, force: true }); }
@@ -251,10 +251,10 @@ async function remove(ctx: Ctx, body: Input, who: string) {
     if (ctx.building.list().some(f => f.id !== def.id && same(f.repo, def.repo))) throw Error('Repository utilizzato da un altro piano');
     const repo: Repository | undefined = await forge(cfg, '/repos/' + repoPath(cfg, def.repo));
     if (repo && (repo.id !== def.forgejoId || !repo.private || !same(repo.full_name, def.repo))) throw Error('Identità del repository cambiata');
-    for (const agent of floorIdentities(def.id)) await retireForge(agent.id);
+    for (const agent of floorIdentities(def.id,ctx.cfg.dataDir)) await retireForge(agent.id,false,ctx.cfg.dataDir);
     if (repo) await forge(cfg, '/repos/' + def.repo, 'DELETE');
   }
-  if (!body.deleteRemote) for (const agent of floorIdentities(def.id)) await retireForge(agent.id);
+  if (!body.deleteRemote) for (const agent of floorIdentities(def.id,ctx.cfg.dataDir)) await retireForge(agent.id,false,ctx.cfg.dataDir);
   const removed = ctx.building.remove(def.id, who);
   if (typeof removed === 'string') throw Error(removed);
   const floor = ctx.floors.get(def.id);

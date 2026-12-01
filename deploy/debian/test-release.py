@@ -241,6 +241,20 @@ class ReleaseTest(unittest.TestCase):
 
 
 class ConfigurationUpdateTest(unittest.TestCase):
+    def test_schema7_helper_receives_private_runtime_path_for_upgrade_and_rollback(self):
+        for active_schema,target_schema in [(7,6),(6,7),(7,0)]:
+            with tempfile.TemporaryDirectory() as tmp:
+                root=Path(tmp);active=root/'active';target=root/'target'
+                for folder,schema in [(active,active_schema),(target,target_schema)]:
+                    (folder/'distribution').mkdir(parents=True)
+                    (folder/'distribution/configuration-state.py').touch()
+                    (folder/'package.json').write_text(json.dumps({'agentOfficeConfigurationSchema':schema}))
+                with patch.object(manager,'HOME',root/'home'),patch.object(manager,'current',return_value=active),patch.object(manager,'run') as run:
+                    manager.prepare_configuration(target)
+                self.assertEqual(run.call_args_list[1].args[-2:],('--runtime',root/'home/codex-runtime'))
+                expected=active if active_schema>target_schema else target
+                self.assertEqual(run.call_args_list[1].args[6],expected/'distribution/configuration-state.py')
+
     def test_downgrade_uses_the_newer_active_helper_even_when_target_has_an_older_helper(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp);active=root/'active';target=root/'target'

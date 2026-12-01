@@ -2,7 +2,7 @@
 
 The ordered office registry is stored in `configuration.sqlite3` inside the global `.agent-office` data directory. SQLite is owned by the Office backend; agent containers do not mount or open this database. The application requires Node.js22 or later and uses the locked `better-sqlite3` driver, including its platform binaries in the Debian distribution.
 
-## Scope of schema6
+## Scope of schema7
 
 The former `floors.json` registry and per-office `floorplan.json` layouts have moved. The `offices` table retains IDs, names, order, palettes and creation metadata. Schema5 separates the per-installation workspace, repository name and Forgejo repository identity into `office_bindings`, keyed one-to-one by office ID. The existing public office definition is assembled by a join; global Git service/account resolution keeps its current configuration. No new server or account association is invented during migration. Schema2 adds the wing level and a separate plan revision to each office, plus `office_desks`: one row per known seat, with its built flag and optional sign text, color, author and time. Coordinates and geometry still come from the shared layout. Labels on future wing desks remain available when that wing is built again.
 
@@ -12,7 +12,9 @@ Schema4 adds `agent_settings`, keyed one-to-one by agent ID: optional provider, 
 
 Schema6 adds `agent_containers`, one logical execution profile per worker, including native host workers. It stores host/docker runtime, the existing Codex recipe alias, shared-login choice and requested pause, plus a revision. The alias does not introduce a new image or configurable template: global Docker image, resources and mount resolution keep their current owner. Physical container IDs, observed engine/status, account credentials and session state stay outside this table. Missing profiles fail closed instead of silently turning a Docker agent into a host process. Configuration changes use the existing office agent revision and journal; observed runtime updates do not advance profile revisions.
 
-`schema_migrations` records immutable migration names/checksums. `PRAGMA user_version=6` identifies this configuration format. Separate registry, layout and agent revisions detect stale writers without making unrelated configuration changes conflict. Positions explicitly preserve floor and agent order. Connections use WAL, a five-second lock timeout, foreign keys enabled and FULL synchronization. Connections are short-lived and no remote API or agent task runs inside a database transaction.
+Schema7 adds `agent_forgejo_bindings` only for workers with an existing or newly provisioned personal Forgejo identity. It stores issuer, login, remote user/team/token IDs, repository/name/ID, effective role/tenure, provisioning status/error and a revision. `credential_ref` is an opaque basename resolved under this installation's private runtime. Passwords and personal tokens remain in their private file. The desired office assignment stays in `agents`; a local record alone never grants remote permissions. Registered application paths explicitly pass the configuration directory; the standalone provider/test adapter retains the former private-file behavior. Historical identities of removed workers remain private recovery/revocation records outside the FK table. Explicit floor operations can retire their old grants; they are excluded from re-provisioning and cannot authorize a registered worker.
+
+`schema_migrations` records immutable migration names/checksums. `PRAGMA user_version=7` identifies this configuration format. Separate registry, layout and agent revisions detect stale writers without making unrelated configuration changes conflict. Positions explicitly preserve floor and agent order. Connections use WAL, a five-second lock timeout, foreign keys enabled and FULL synchronization. Connections are short-lived and no remote API or agent task runs inside a database transaction.
 
 ## Upgrade and fresh installation
 
@@ -37,6 +39,10 @@ Schema5 retains a coherent schema4 snapshot under `configuration-backups/office-
 Schema6 retains a coherent schema5 snapshot under `configuration-backups/agent-containers-v5-<hash>/` and exact source JSON copies. It validates existing runtime choices without contacting Docker. Normal registered writers retire the three migrated fields from JSON. Detach exports the latest recipe; rollback6-to-5 exports current SQL choices before dropping this table, preserving remaining JSON fields and recovering any pending journal first. A failed export keeps SQL authoritative and can be retried.
 
 ## Recovery and updates
+
+Schema7 retains a coherent schema6 snapshot and exact private identity sources. Migration does not call Forgejo, create/revoke accounts, rotate secrets or alter repository grants. Ordinary identity writes retire migrated metadata from the credential file, keeping only private values. SQL metadata overrides legacy cache values. A per-identity private journal couples a binding revision with the credential replacement; recovery under the database lock restores the previous secret before commit or keeps the new one after commit. The journal includes the database identity to reject recovery against another installation. Detach/removal retains the latest recoverable metadata before deleting the FK child. Missing metadata, unavailable credentials or a foreign journal fail closed.
+
+Schema7-to-6 requires the private runtime directory to export the current metadata with the existing secrets. The capable managed updater supplies `--runtime <installation-home>/codex-runtime` only to helpers supporting schema7. For source deployments, stop Office and invoke the schema7 helper with `--runtime` (or its explicit `AGENT_OFFICE_CODEX_RUNTIME` environment value) before switching to schema6 or older code. It refuses to guess this path or substitute old backups. Versions0 through6 and combined downgrade paths remain supported.
 
 The managed updater checks the native driver before activation and stops the Office backend before configuration preparation. It leaves agent containers, their homes, credentials and workspaces intact.
 

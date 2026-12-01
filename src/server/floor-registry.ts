@@ -1,3 +1,4 @@
+import { FORGE_BINDINGS_MIGRATION, FORGE_BINDINGS_CHECKSUM, initializeForgeBindings, recoverForgeWrites } from './agent-forgejo-bindings.js';
 import { CONTAINERS_MIGRATION, CONTAINERS_CHECKSUM } from './agent-containers.js';
 import Database from 'better-sqlite3';
 import { createHash } from 'node:crypto';
@@ -26,7 +27,7 @@ export interface FloorDef {
   addedAt: number;
 }
 
-export const CONFIGURATION_SCHEMA = 6;
+export const CONFIGURATION_SCHEMA = 7;
 export const CONFIGURATION_DATABASE = 'configuration.sqlite3';
 const migration = `CREATE TABLE offices (
   id TEXT PRIMARY KEY NOT NULL,
@@ -218,6 +219,21 @@ export function openConfiguration(dataDir: string): Database.Database {
     }
     const containers=db.prepare('SELECT name,checksum FROM schema_migrations WHERE version=6').get() as {name:string;checksum:string}|undefined;
     if(containers?.name!=='agent_containers'||containers.checksum!==CONTAINERS_CHECKSUM)throw Error('Migrazione profili runtime non riconosciuta');
+    if((db.pragma('user_version',{simple:true}) as number)===6) {
+      if(version>=6||rows(db).length) {
+        const bytes=db.serialize(),parent=path.join(dataDir,'configuration-backups');privateDirectory(parent);
+        const backup=path.join(parent,'agent-forgejo-bindings-v6-'+createHash('sha256').update(bytes).digest('hex').slice(0,24));
+        privateDirectory(backup);recoveryCopy(path.join(backup,'configuration-before.sqlite3'),bytes);
+      }
+      db.transaction(()=>{
+        db.exec(FORGE_BINDINGS_MIGRATION);initializeForgeBindings(db,dataDir);
+        db.prepare('INSERT INTO schema_migrations(version,name,checksum) VALUES(7,?,?)').run('agent_forgejo_bindings',FORGE_BINDINGS_CHECKSUM);
+        db.pragma('user_version=7');
+      }).immediate();
+    }
+    const forge=db.prepare('SELECT name,checksum FROM schema_migrations WHERE version=7').get() as {name:string;checksum:string}|undefined;
+    if(forge?.name!=='agent_forgejo_bindings'||forge.checksum!==FORGE_BINDINGS_CHECKSUM)throw Error('Migrazione collegamenti Forgejo non riconosciuta');
+    recoverForgeWrites(db);
     retireLegacy(dataDir);
     retireOfficePlans(db,dataDir);
     return db;
@@ -268,6 +284,7 @@ export class FloorRegistry {
         initializeAgents(db,this.dataDir);
         initializeAgentSettings(db,this.dataDir,new Set(defs.filter(d=>!previous.has(d.id)).map(d=>d.id)));
         initializeAgentContainers(db,this.dataDir,new Set(defs.filter(d=>!previous.has(d.id)).map(d=>d.id)));
+        initializeForgeBindings(db,this.dataDir,new Set(defs.filter(d=>!previous.has(d.id)).map(d=>d.id)));
         snapshot = JSON.stringify(rows(db));
       }).immediate();
       this.snapshot = snapshot;

@@ -13,8 +13,8 @@ async function approvedHead(remote: ReturnType<typeof workerForge>, number: numb
     if (!reviews.length) return false;
   }
 }
-export async function repositoryOperation(id: string, floor: FloorDef, input: Record<string,unknown>) {
-  const remote = workerForge(id, floor);
+export async function repositoryOperation(id: string, floor: FloorDef, input: Record<string,unknown>, dataDir?:string) {
+  const remote = workerForge(id, floor,dataDir);
   const { operation } = input;
   if (operation === 'info') return { login: remote.login, repository: remote.full, role: remote.role,
     defaultBranch: (await remote.api('')).default_branch, remote: 'http://127.0.0.1:19462/office.git' };
@@ -56,15 +56,15 @@ export async function repositoryOperation(id: string, floor: FloorDef, input: Re
   }
   return { number, head: input.sha, operation };
 }
-export async function workerRepository(req: http.IncomingMessage, res: http.ServerResponse, url: URL, id: string, floor: FloorDef) {
+export async function workerRepository(req: http.IncomingMessage, res: http.ServerResponse, url: URL, id: string, floor: FloorDef, dataDir?:string) {
   try {
     if (url.pathname === '/office/workers/repository' && req.method === 'POST')
-      return send(res,200,await repositoryOperation(id,floor,JSON.parse(await readBody(req,32768))));
+      return send(res,200,await repositoryOperation(id,floor,JSON.parse(await readBody(req,32768)),dataDir));
     const service = url.searchParams.get('service');
     if (service !== 'git-upload-pack' && service !== 'git-receive-pack') return send(res,400,{error:'Servizio Git non valido'});
     const discover = req.method === 'GET';
     if (!discover && req.method !== 'POST') return send(res,405,{});
-    const forge = workerForge(id,floor);
+    const forge = workerForge(id,floor,dataDir);
     const target = new URL(forge.url + '/' + forge.full + '.git/' + (discover ? 'info/refs?service=' + service : service));
     const headers: http.OutgoingHttpHeaders = { authorization: forge.gitAuth };
     if (!discover) headers['content-type'] = 'application/x-' + service + '-request';

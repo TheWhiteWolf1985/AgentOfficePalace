@@ -34,7 +34,7 @@ test('schema5 census stores logical recipes for Docker and host without migratin
  const f=fixture(t,true),before=readFileSync(f.file()),identities=f.sql(db=>db.prepare('SELECT * FROM agents ORDER BY id').all()),settings=f.sql(db=>db.prepare('SELECT * FROM agent_settings ORDER BY agent_id').all());
  const workers=f.store().load();assert.equal(workers[0].runtime,'docker');assert.equal(workers[0].paused,true);assert.equal(workers[0].sharedCodexLogin,true);assert.equal(workers[1].runtime,undefined);
  assert.deepEqual(readFileSync(f.file()),before);assert.deepEqual(f.sql(db=>db.prepare('SELECT * FROM agents ORDER BY id').all()),identities);assert.deepEqual(f.sql(db=>db.prepare('SELECT * FROM agent_settings ORDER BY agent_id').all()),settings);
- f.sql(db=>{assert.equal(db.pragma('user_version',{simple:true}),6);assert.deepEqual(db.prepare('SELECT runtime,count(*) n FROM agent_containers GROUP BY runtime ORDER BY runtime').all(),[{runtime:'docker',n:2},{runtime:'host',n:2}]);assert.deepEqual(db.pragma('foreign_key_check'),[]);const bytes=db.serialize();for(const secret of ['fixture-private','fixture-session','running-model'])assert.equal(bytes.includes(Buffer.from(secret)),false,secret);});
+ f.sql(db=>{assert.equal(db.pragma('user_version',{simple:true}),7);assert.deepEqual(db.prepare('SELECT runtime,count(*) n FROM agent_containers GROUP BY runtime ORDER BY runtime').all(),[{runtime:'docker',n:2},{runtime:'host',n:2}]);assert.deepEqual(db.pragma('foreign_key_check'),[]);const bytes=db.serialize();for(const secret of ['fixture-private','fixture-session','running-model'])assert.equal(bytes.includes(Buffer.from(secret)),false,secret);});
 });
 
 test('SQL owns requested pause and shared-login choices; stale JSON cannot change execution mode',t=>{
