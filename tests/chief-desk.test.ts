@@ -68,6 +68,6 @@ test('role changes move working agents, reserve one chief per floor and enforce 
   assert.equal(officeRole(b.info),'chief');
   ctx.persist=()=>{throw Error('Simulated disk failure');};
   await assert.rejects(changeOfficeRole(ctx,b.info.id,floor,{role:'operator',tenure:'temporary'},0),/disk failure/);
-  assert.equal(officeRole(b.info),'operator');
-  assert.equal(b.info.deskId,'desk-2');
+  assert.equal(officeRole(b.info),'chief');
+  assert.equal(b.info.deskId,CHIEF_DESK.id);
 });

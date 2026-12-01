@@ -7,7 +7,7 @@ import type { CloneProgress, ProjectsDirState, RepoChoice } from '../shared/prot
 import { CloneRun, dropLog, whyCloneFailed, type CloneEnd, type CloneRunOptions } from './clone.js';
 import { gh } from './github.js';
 
-import { FloorRegistry, type FloorDef } from './floor-registry.js';
+import { FloorRegistry, openConfiguration, type FloorDef } from './floor-registry.js';
 export type { FloorDef } from './floor-registry.js';
 
 /** A projects folder picked in ⚙️ Settings (or with --projects), as projects-folder.json keeps it. */
@@ -136,6 +136,12 @@ export class Building {
 
   list(): FloorDef[] {
     return this.defs;
+  }
+
+  agentNames(): {id:string;name:string;createdAt:number}[] {
+    const db=openConfiguration(this.dataDir);
+    try{return db.prepare('SELECT id,name,created_at AS createdAt FROM agents ORDER BY created_at,id').all() as {id:string;name:string;createdAt:number}[];}
+    finally{db.close();}
   }
 
   /** Register a checkout cloned through an explicitly selected Git service. */

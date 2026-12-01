@@ -38,6 +38,8 @@ export async function configureWorker(ctx: WorkerContext, id: string, input: Wor
     if (w.pty || w.dsh) throw Error('La sessione non si e fermata: configurazione non applicata');
   }
   assertWorkerName(ctx,id,name);
+  const previousInfo={...w.info},previousSaved=w.saved;
+  try {
   if (w.info.kind === 'agent' && input.appearance !== undefined) {
     const look = input.appearance === 'random' ? randomAgentAppearance() : sanitizeAgentAppearance(input.appearance);
     if (!look) throw Error('Avatar non valido');
@@ -46,7 +48,13 @@ export async function configureWorker(ctx: WorkerContext, id: string, input: Wor
   if (docker && !w.info.containerEngine) w.info.containerEngine = { model: w.info.model, effort: w.info.effort };
   Object.assign(w.info, { name, color: input.color, deskId: input.deskId, provider: input.provider, model: input.model || undefined, effort: input.effort, prompt: input.prompt?.trim() || undefined });
   if ((changed || input.restart) && w.info.runtime !== 'docker') { w.info.sessionId = undefined; w.saved = undefined; }
-  ctx.emit(w); ctx.persist();
+  ctx.persist();
+  } catch(error) {
+    // Providers can retain this same info object while a turn is running.
+    for(const key of Object.keys(w.info))if(!(key in previousInfo))delete (w.info as unknown as Record<string,unknown>)[key];
+    Object.assign(w.info,previousInfo);w.saved=previousSaved;throw error;
+  }
+  ctx.emit(w);
   if (docker) ctx.applyContainerSettings(w);
   if (input.restart) { const error = ctx.resume(id, w.info.prompt); if (error) throw Error(error); }
 }

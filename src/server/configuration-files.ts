@@ -1,4 +1,6 @@
-import { existsSync, lstatSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import path from 'node:path';
 
 export function privateDirectory(dir: string) {
   mkdirSync(dir, { recursive:true, mode:0o700 });
@@ -18,3 +20,21 @@ export function retireVerified(file: string, copy: string) {
     throw Error('JSON inatteso dopo la migrazione: originale conservato, verificare le copie di recupero');
   unlinkSync(file);
 }
+
+/** Replace a private JSON snapshot without exposing a partial write. */
+export function atomicConfigurationFile(file: string,bytes: Buffer) {
+  if (existsSync(file) && (lstatSync(file).isSymbolicLink() || !lstatSync(file).isFile())) throw Error('File di configurazione non valido');
+  const temp=file+'.'+randomUUID()+'.tmp';
+  try {
+    const fd=openSync(temp,'wx',0o600);
+    try { writeFileSync(fd,bytes);fsyncSync(fd); } finally { closeSync(fd); }
+    renameSync(temp,file);
+    syncConfigurationDirectory(file);
+  } finally { if (existsSync(temp)) unlinkSync(temp); }
+}
+
+function syncConfigurationDirectory(file:string) {
+  if(process.platform==='win32')return;
+  const fd=openSync(path.dirname(file),'r');try{fsyncSync(fd);}finally{closeSync(fd);}
+}
+export function removeConfigurationFile(file:string) {unlinkSync(file);syncConfigurationDirectory(file);}

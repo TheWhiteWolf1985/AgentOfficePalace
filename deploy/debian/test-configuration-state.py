@@ -26,6 +26,7 @@ class ConfigurationStateTest(unittest.TestCase):
         (self.data / 'floors.json').write_text(json.dumps(self.defs))
         (self.data / 'workers.json').write_text('preserve agent sessions')
         self.node()
+        state.prepare(self.data,2)
 
     def node(self):
         result = subprocess.check_output(['node', '--import', 'tsx', '--input-type=module', '-e',
@@ -57,10 +58,10 @@ class ConfigurationStateTest(unittest.TestCase):
         self.assertEqual(self.node(), self.defs)
 
     def test_future_schema_is_preserved_and_downgrade_is_blocked(self):
-        self.sql('PRAGMA user_version=3')
+        self.sql('PRAGMA user_version=4')
         with self.assertRaisesRegex(ValueError, 'piu recente'):
             state.prepare(self.data, 0)
-        self.assertEqual(self.sql('PRAGMA user_version'), [(3,)])
+        self.assertEqual(self.sql('PRAGMA user_version'), [(4,)])
         self.assertFalse((self.data / 'floors.json').exists())
 
     def test_unexpected_json_is_never_overwritten(self):
@@ -92,11 +93,11 @@ class ConfigurationStateTest(unittest.TestCase):
     def test_forward_updates_are_not_blocked_but_unknown_down_conversions_are(self):
         state.prepare(self.data, 2)
         self.assertEqual(self.sql('PRAGMA user_version'), [(2,)])
-        self.sql('PRAGMA user_version=3')
-        state.prepare(self.data, 3)
+        self.sql('PRAGMA user_version=4')
+        state.prepare(self.data, 4)
         with self.assertRaisesRegex(ValueError, 'piu recente'):
             state.prepare(self.data, 1)
-        self.assertEqual(self.sql('PRAGMA user_version'), [(3,)])
+        self.assertEqual(self.sql('PRAGMA user_version'), [(4,)])
         self.assertFalse((self.data / 'floors.json').exists())
 
     def plan(self):
@@ -148,6 +149,101 @@ class ConfigurationStateTest(unittest.TestCase):
         self.assertEqual(self.sql('PRAGMA user_version'),[(2,)])
         self.assertEqual(list(self.data.rglob('.offices-rollback-*')),[])
         self.assertFalse((self.data/'workspace/.agent-office/floorplan.json').exists())
+
+
+class AgentConfigurationStateTest(ConfigurationStateTest):
+    # Keep the schema1/2 test matrix above independent; these cases exercise only schema3.
+    def setUp(self):
+        super().setUp()
+        self.worker=dict(id='aabbccddeeff',deskId='desk-1',name='Pixel',kind='agent',provider='codex',runtime='docker',
+                         model='original-model',effort='high',prompt='Preserve instructions',sessionId='preserve-session',
+                         createdBy='Fixture',createdAt=123,owner='owner-id',sharedCodexLogin=True)
+        self.file=self.data/'workspace/.agent-office/workers.json'
+        self.file.write_text(json.dumps([self.worker]))
+        self.node()
+
+    def test_round_trip_preserves_new_changes_and_runtime_files(self):
+        # Override the inherited test with the stronger agent/config roundtrip.
+        for target in [2,1,0]:
+            self.sql("UPDATE agents SET name='Updated',name_key='updated',desk_id='desk-2',role='supervisor',tenure='permanent'")
+            state.prepare(self.data,target)
+            self.assertEqual(self.sql('PRAGMA user_version'),[(target,)])
+            restored=json.loads(self.file.read_text())[0]
+            self.assertEqual(restored['name'],'Updated');self.assertEqual(restored['deskId'],'desk-2')
+            self.assertEqual(restored['assignment'],dict(role='supervisor',tenure='permanent'))
+            for key in ['model','effort','prompt','sessionId','owner','sharedCodexLogin']:
+                self.assertEqual(restored[key],self.worker[key])
+            self.node()
+            self.assertEqual(self.sql('SELECT id,name,desk_id,role,tenure FROM agents'),[('aabbccddeeff','Updated','desk-2','supervisor','permanent')])
+            self.assertEqual((self.data/'workers.json').read_text(),'preserve agent sessions')
+
+    def test_a_compatible_release_does_not_export_or_remove_offices(self):
+        before=self.file.read_bytes();state.prepare(self.data,3)
+        self.assertEqual(self.sql('PRAGMA user_version'),[(3,)])
+        self.assertEqual(before,self.file.read_bytes())
+
+    def test_unexpected_json_is_never_overwritten(self):
+        original=self.file.read_bytes();self.file.write_text('external change')
+        with self.assertRaises((ValueError,json.JSONDecodeError)):state.prepare(self.data,2)
+        self.assertEqual(self.sql('PRAGMA user_version'),[(3,)])
+        self.assertEqual(self.file.read_text(),'external change')
+        self.file.write_bytes(original)
+
+    def test_failed_export_keeps_database_and_removes_only_its_temporary_file(self):
+        before=self.file.read_bytes()
+        with patch.object(state.os,'replace',side_effect=OSError('injected agent export failure')):
+            with self.assertRaises(OSError):state.prepare(self.data,2)
+        self.assertEqual(self.sql('PRAGMA user_version'),[(3,)])
+        self.assertEqual(self.file.read_bytes(),before)
+        self.assertEqual(list(self.data.rglob('.offices-rollback-*')),[])
+
+    def test_missing_workspace_is_not_recreated_by_a_downgrade(self):
+        workspace=self.data/'workspace';workspace.rename(self.data/'unavailable-workspace')
+        with self.assertRaisesRegex(ValueError,'Workspace agenti non disponibile'):state.prepare(self.data,2)
+        self.assertEqual(self.sql('PRAGMA user_version'),[(3,)])
+        self.assertFalse(workspace.exists())
+
+    def test_forward_updates_are_not_blocked_but_unknown_down_conversions_are(self):
+        state.prepare(self.data,4);self.assertEqual(self.sql('PRAGMA user_version'),[(3,)])
+        self.sql('PRAGMA user_version=4')
+        with self.assertRaisesRegex(ValueError,'piu recente'):state.prepare(self.data,3)
+        self.assertEqual(self.sql('PRAGMA user_version'),[(4,)])
+
+    def test_failed_plan_export_leaves_no_temporary_file_or_schema_changes(self):
+        self.test_failed_export_keeps_database_and_removes_only_its_temporary_file()
+
+    def test_unknown_target_and_missing_database(self):
+        super().test_unknown_target_and_missing_database()
+
+    def test_missing_snapshot_blocks_conversion_without_deleting_sql_identities(self):
+        self.file.unlink()
+        with self.assertRaisesRegex(ValueError,'non coerente'):state.prepare(self.data,2)
+        self.assertEqual(self.sql('PRAGMA user_version'),[(3,)])
+        self.assertEqual(self.sql('SELECT id FROM agents'),[('aabbccddeeff',)])
+
+    def test_pending_before_commit_restores_old_file_before_export(self):
+        self.pending(committed=False)
+        state.prepare(self.data,2)
+        restored=json.loads(self.file.read_text())[0]
+        self.assertEqual(restored['name'],'Pixel');self.assertEqual(restored['model'],'original-model')
+        self.assertFalse(self.file.with_name('workers.pending.json').exists())
+
+    def test_pending_after_commit_keeps_new_identity_and_settings(self):
+        self.pending(committed=True)
+        state.prepare(self.data,2)
+        restored=json.loads(self.file.read_text())[0]
+        self.assertEqual(restored['name'],'Committed');self.assertEqual(restored['model'],'new-model')
+        self.assertFalse(self.file.with_name('workers.pending.json').exists())
+
+    def pending(self,committed):
+        import base64,hashlib
+        before=self.file.read_bytes();runtime=dict(self.worker,model='new-model')
+        for key in ['name','deskId','kind','owner','createdBy','createdAt']:runtime.pop(key,None)
+        after=json.dumps([runtime]).encode();self.file.write_bytes(after)
+        if committed:
+            self.sql("UPDATE agents SET name='Committed',name_key='committed'")
+            self.sql('UPDATE offices SET agents_revision=2')
+        self.file.with_name('workers.pending.json').write_text(json.dumps(dict(base=1,next=2,before=base64.b64encode(before).decode(),after=hashlib.sha256(after).hexdigest())))
 
 
 if __name__ == '__main__':

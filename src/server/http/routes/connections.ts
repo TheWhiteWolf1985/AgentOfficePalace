@@ -40,7 +40,10 @@ export const connectionsRoute: Route = {
           project: { ...f.project, agentProviders: managedProviders(f.project.agentProviders) }, workers: f.workers.list() }));
         const accounts = url.searchParams.has('agents') && dockerRoot()
           ? await codexAccounts(floors.flatMap(f => f.workers.filter(w => w.runtime === 'docker').map(w => w.id))) : undefined;
-        const forgeAccounts = accounts && Object.fromEntries(floors.flatMap(f => f.workers.filter(w => w.runtime === 'docker').map(w => [w.id,forgeView(w.id)])));
+        const forgeAccounts = accounts && Object.fromEntries(floors.flatMap(f => f.workers.filter(w => w.runtime === 'docker').map(w => {
+          const access=forgeView(w.id);
+          return [w.id,w.assignment?{...(access??{status:'none' as const}),...w.assignment}:access];
+        })));
         const shared = accounts ? await sharedAccount().catch(() => 'unknown' as const) : undefined;
         if (accounts && shared) for (const floor of floors) for (const worker of floor.workers) {
           if (worker.sharedCodexLogin && accounts[worker.id]) accounts[worker.id].configured = shared;

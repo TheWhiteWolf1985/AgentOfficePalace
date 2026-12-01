@@ -25,6 +25,7 @@ import type { Ledger } from './usage.js';
 import type { Capacity } from './machine.js';
 import { officePrompt, type PromptSource } from './prompts.js';
 import type { WorkerName } from './workers/types.js';
+import { AgentRegistry } from './agent-registry.js';
 
 type ToastLevel = 'info' | 'warn' | 'error';
 
@@ -196,6 +197,7 @@ export class Floor {
       ctx.runAs,
       ctx.dshProfile,
       ctx.workerNames,
+      new AgentRegistry(ctx.configurationDir,def.id),
     );
     this.workers.wing = () => this.plan.wing;
 

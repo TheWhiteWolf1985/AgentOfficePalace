@@ -7,6 +7,7 @@ import { MAX_FLOORS, normalizeRepo } from '../shared/floors.js';
 import type { FloorPlan } from '../shared/floorplan.js';
 import { privateDirectory, recoveryCopy, retireVerified } from './configuration-files.js';
 import { DESKS_MIGRATION, DESKS_CHECKSUM, exportDetachedPlan, initializeOfficePlans, readOfficePlan, retireOfficePlans, writeOfficePlan } from './office-desks.js';
+import { AGENTS_MIGRATION, AGENTS_CHECKSUM, exportDetachedAgents, initializeAgents, recoverAgentWrites } from './agent-registry.js';
 
 /** The office registry. Workspace/remote bindings remain in this record until their own migration. */
 export interface FloorDef {
@@ -22,7 +23,7 @@ export interface FloorDef {
   addedAt: number;
 }
 
-export const CONFIGURATION_SCHEMA = 2;
+export const CONFIGURATION_SCHEMA = 3;
 export const CONFIGURATION_DATABASE = 'configuration.sqlite3';
 const migration = `CREATE TABLE offices (
   id TEXT PRIMARY KEY NOT NULL,
@@ -103,7 +104,7 @@ function insert(db: Database.Database, d: FloorDef, position: number, revision: 
     forgejo_id:d.forgejoId ?? null,palette:d.palette,position,added_by:d.addedBy,added_at:d.addedAt,revision });
 }
 
-function open(dataDir: string): Database.Database {
+export function openConfiguration(dataDir: string): Database.Database {
   privateDirectory(dataDir);
   const file = path.join(dataDir,CONFIGURATION_DATABASE);
   if (!existsSync(file)) { const fd = openSync(file,'wx',0o600); closeSync(fd); }
@@ -160,6 +161,21 @@ function open(dataDir: string): Database.Database {
     }
     const desks=db.prepare('SELECT name,checksum FROM schema_migrations WHERE version=2').get() as {name:string;checksum:string}|undefined;
     if (desks?.name!=='office_desks' || desks.checksum!==DESKS_CHECKSUM) throw Error('Migrazione postazioni non riconosciuta');
+    if((db.pragma('user_version',{simple:true}) as number)===2) {
+      if(version>=2 || rows(db).length) {
+        const bytes=db.serialize(),parent=path.join(dataDir,'configuration-backups');privateDirectory(parent);
+        const backup=path.join(parent,'agents-v2-'+createHash('sha256').update(bytes).digest('hex').slice(0,24));
+        privateDirectory(backup);recoveryCopy(path.join(backup,'configuration-before.sqlite3'),bytes);
+      }
+      db.transaction(()=>{
+        db.exec(AGENTS_MIGRATION);initializeAgents(db,dataDir);
+        db.prepare('INSERT INTO schema_migrations(version,name,checksum) VALUES(3,?,?)').run('agents',AGENTS_CHECKSUM);
+        db.pragma('user_version=3');
+      }).immediate();
+    }
+    const agents=db.prepare('SELECT name,checksum FROM schema_migrations WHERE version=3').get() as {name:string;checksum:string}|undefined;
+    if(agents?.name!=='agents'||agents.checksum!==AGENTS_CHECKSUM)throw Error('Migrazione agenti non riconosciuta');
+    recoverAgentWrites(db);
     retireLegacy(dataDir);
     retireOfficePlans(db,dataDir);
     return db;
@@ -172,7 +188,7 @@ export class FloorRegistry {
   constructor(private dataDir: string) {}
 
   read(): FloorDef[] {
-    const db = open(this.dataDir);
+    const db = openConfiguration(this.dataDir);
     try {
       const saved = rows(db);
       this.snapshot = JSON.stringify(saved);
@@ -183,7 +199,7 @@ export class FloorRegistry {
   write(defs: FloorDef[]) {
     validate(defs);
     if (this.snapshot === undefined) throw Error('Leggere il registro prima di modificarlo');
-    const db = open(this.dataDir);
+    const db = openConfiguration(this.dataDir);
     try {
       let snapshot = '';
       db.transaction(() => {
@@ -192,6 +208,7 @@ export class FloorRegistry {
         // Free unique slots before reordering or replacing a workspace. No long external operation runs here.
         const ids = new Set(defs.map(d => d.id));
         for (const r of current) if (!ids.has(r.id)) {
+          exportDetachedAgents(db,this.dataDir,r);
           exportDetachedPlan(db,this.dataDir,r);
           db.prepare('DELETE FROM office_desks WHERE office_id=?').run(r.id);
           db.prepare('DELETE FROM offices WHERE id=?').run(r.id);
@@ -200,6 +217,7 @@ export class FloorRegistry {
         const previous = new Map(current.map(r => [r.id,r]));
         defs.forEach((d,i) => insert(db,d,i,(previous.get(d.id)?.revision ?? 0)+1));
         initializeOfficePlans(db,this.dataDir);
+        initializeAgents(db,this.dataDir);
         snapshot = JSON.stringify(rows(db));
       }).immediate();
       this.snapshot = snapshot;
@@ -215,13 +233,13 @@ export class OfficePlanRegistry {
   private snapshot: string | undefined;
   constructor(private dataDir: string,private officeId: string) {}
   read(): FloorPlan {
-    const db=open(this.dataDir);
+    const db=openConfiguration(this.dataDir);
     try { const state=readOfficePlan(db,this.officeId);this.snapshot=state.snapshot;return state.plan; }
     finally { db.close(); }
   }
   write(plan: FloorPlan) {
     if (this.snapshot===undefined) throw Error('Leggere la planimetria prima di modificarla');
-    const db=open(this.dataDir);
+    const db=openConfiguration(this.dataDir);
     try {
       const snapshot=db.transaction(() => {
         if (readOfficePlan(db,this.officeId).snapshot!==this.snapshot) throw Error('La planimetria e cambiata: aggiornare prima di salvare');

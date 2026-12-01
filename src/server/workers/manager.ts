@@ -16,7 +16,7 @@ import { stationBrief } from '../stations.js';
 import type { PromptSource } from '../prompts.js';
 import type { GhAs } from '../signins.js';
 import type { ServiceOwner } from '../services.js';
-import { addUsage, newTracker, scanTracker, trackerUsage, zeroUsage, type Ledger } from '../usage.js';
+import { addUsage, scanTracker, trackerUsage, zeroUsage, type Ledger } from '../usage.js';
 import { PtyHost, SCROLLBACK, type Adopted, type Pty } from '../ptys.js';
 import { configuredProvider, providerCommand, validateWorkerEffort, validateWorkerModel } from '../agents.js';
 import { ScrollbackStore, searchTerminal, terminalTail } from '../history.js';
@@ -31,16 +31,17 @@ import { midTurn } from './lifecycle.js';
 import { DockerWorkers } from './docker-lifecycle.js';
 import { dockerDrop, dockerHome, dockerRoot, serialWorker, stopContainer } from './docker.js';
 import { codexAtEmptyPrompt } from '../codex.js';
-import { restoreWorkers, saveWorkers } from './persist.js';
+import { registerWorker, restoreWorkers, saveWorkers } from './persist.js';
 import { WorkerPrs } from './pr.js';
 import { WIN, binScript, defaultShell, resolveCommand, shellRun, shq, writeOfficeCommands } from './process.js';
 import { CARRY_ON_PROMPT, WorkerTasks } from './tasks.js';
 import { startFailed, setTitle, flushScreens, fullScreens, newTerm, offlineBanner, screenText, type HeadlessTerminal } from './terminal.js';
 import type { HookEnv, OpenedPr, RepoSource, RunAs, Worker, WorkerContext, WorkerEvents, WorkerHandle, WorkerName } from './types.js';
 import { clamp, safeEq, truncate } from './util.js';
-import { COLORS, newWorker, syncViewers } from './worker.js';
+import { COLORS, syncViewers } from './worker.js';
 import { newWorkerName, reconcileWorkerNames } from './names.js';
 import { WorkerTrees, lostMessage } from './worktree.js';
+import type { AgentRegistry } from '../agent-registry.js';
 
 const SCREEN_INTERVAL_MS = 250;
 /** How often a steady typist's "last typed" time is refreshed for everyone. */
@@ -102,6 +103,7 @@ export class WorkerManager {
     /** The DSH profile a DeepSeek Harness worker boots (default "acp"). */
     dshProfile: string = DSH_PROFILE_DEFAULT,
     private namePool?: () => Iterable<WorkerName>,
+    private registry?:AgentRegistry,
   ) {
     this.defaultProvider = configuredProvider(agentCmd);
     this.trees = new Worktrees(dir);
@@ -141,7 +143,7 @@ export class WorkerManager {
     this.host = new PtyHost(dataDir, () => this.events.toast("The workers' terminal host stopped — resuming them", 'warn'));
     this.scrollback = new ScrollbackStore(dataDir);
     this.drops = new DropStore(dataDir);
-    restoreWorkers(this.statePath, this.workers, this.defaultProvider, (deskId) => this.deskOccupied(deskId));
+    restoreWorkers(this.statePath, this.workers, this.defaultProvider, (deskId) => this.deskOccupied(deskId),this.registry);
     if (restoreChiefDesk(this.workers)) this.persist();
     reconcileWorkerNames(this.ctx);
     this.scrollback.prune(new Set(this.workers.keys()));
@@ -293,6 +295,7 @@ export class WorkerManager {
     }
     const info: WorkerInfo = {
       id,
+      assignment:{role:role??'operator',tenure:'temporary'},
       kind,
       provider: selectedProvider,
       ...(container ? { runtime: 'docker' as const, sharedCodexLogin: true as const } : {}),
@@ -316,13 +319,10 @@ export class WorkerManager {
       activity: prompt ? truncate(prompt, 80) : undefined,
       meeting: meeting?.id,
     };
-    const w = newWorker(info, newTracker());
-    w.owner = owner;
-    this.workers.set(id, w);
-    if (info.prompt) this.tasks.notePrompt(w, info.prompt);
+    const w=registerWorker(this.ctx,info,owner);
+    if(typeof w==='string')return w;
     // A board agent is told what it's there for ahead of its first request (which is what shows).
     this.launch(w, seat.station && info.prompt ? `${stationBrief(seat.station, this.prompts)}\n\n${info.prompt}` : info.prompt, undefined);
-    this.persist();
     return info;
   }
 
@@ -404,6 +404,7 @@ export class WorkerManager {
       catch (error) { return { error: (error as Error).message }; }
     }
     this.workers.delete(id);
+    try{this.persist();}catch(error){this.workers.set(id,w);return {error:(error as Error).message};}
     this.tasks.forget(id);
     clearTimeout(w.scanTimer);
     const proc = w.pty;
@@ -420,7 +421,6 @@ export class WorkerManager {
     this.scrollback.remove(id);
     this.drops.remove(id);
     this.events.remove(id, w.info);
-    this.persist();
     if (retained) return { note: 'Workspace conservato: ' + retained };
     return this.worktrees.sendHome(w.info, cleanup, landed, landedRepos);
   }
@@ -1024,6 +1024,6 @@ export class WorkerManager {
   }
 
   private persist() {
-    saveWorkers(this.statePath, this.workers.values(), this.stopping);
+    saveWorkers(this.statePath, this.workers.values(), this.stopping,this.registry);
   }
 }

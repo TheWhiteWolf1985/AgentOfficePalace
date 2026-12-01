@@ -2,8 +2,8 @@ import type { WorkerKind } from '../../shared/protocol.js';
 import type { WorkerContext, WorkerName } from './types.js';
 import { NAMES } from './worker.js';
 
-export const cleanWorkerName = (name: string) => name.normalize('NFKC').trim().replace(/\s+/gu,' ');
-export const workerNameKey = (name: string) => cleanWorkerName(name).toLowerCase();
+import { cleanWorkerName, workerNameKey } from '../../shared/worker-identity.js';
+export { cleanWorkerName, workerNameKey } from '../../shared/worker-identity.js';
 
 function pool(ctx: WorkerContext): WorkerName[] {
   const all = new Map([...(ctx.namePool?.() ?? [])].map(w => [w.id,w]));

@@ -3,6 +3,7 @@
 import type { AgentEffort, AgentProvider } from './agents.js';
 import type { Usage } from './usage.js';
 import type { AgentAppearance } from '../agent-appearance.js';
+import type { AgentAssignment } from '../forgejo-agent.js';
 
 export type WorkerStatus =
   | 'starting' // PTY launched, agent booting
@@ -29,6 +30,8 @@ export interface WorkerTask {
 
 export interface WorkerInfo {
   id: string;
+  /** Desired office role/type; effective remote permissions remain in the private Forgejo binding. */
+  assignment?: AgentAssignment;
   /** 'agent' runs the selected provider; 'shell' is a plain shared login shell. */
   kind: WorkerKind;
   provider?: AgentProvider;

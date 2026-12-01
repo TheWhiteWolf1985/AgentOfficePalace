@@ -1,25 +1,37 @@
 // workers.json: every worker as the office last saw it, to pick them all back up after a restart.
 import { agentAppearanceForId, sanitizeAgentAppearance } from '../../shared/agent-appearance.js';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import type { AgentProvider, WorkerInfo, WorkerStatus, WorkerTask } from '../../shared/protocol.js';
 import { DESK_BY_ID } from '../../shared/layout.js';
 import { isAgentProvider, savedEffort, savedModel } from '../../shared/providers.js';
 import { providerAdapter } from '../providers/index.js';
 import { reportedUsage } from '../reported-usage.js';
-import { restoreTracker, trackerUsage } from '../usage.js';
+import { newTracker, restoreTracker, trackerUsage } from '../usage.js';
 import { workedMs } from './clock.js';
 import { midTurn } from './lifecycle.js';
-import type { Worker } from './types.js';
+import type { Worker, WorkerContext } from './types.js';
 import { COLORS, newWorker } from './worker.js';
 import { validRepos } from './worktree.js';
+import type { AgentRegistry } from '../agent-registry.js';
+import { atomicConfigurationFile } from '../configuration-files.js';
+import { agentAssignment } from '../../shared/forgejo-agent.js';
 
 /** What a worker with a live terminal can be doing. */
 const RUNNING = new Set<unknown>(['starting', 'idle', 'working', 'done', 'needs_input'] satisfies WorkerStatus[]);
 
+/** Reserve the identity durably before any external agent process can be started. */
+export function registerWorker(ctx:WorkerContext,info:WorkerInfo,owner?:string):Worker|string {
+  const w=newWorker(info,newTracker());w.owner=owner;ctx.workers.set(info.id,w);
+  if(info.prompt)ctx.notePrompt(w,info.prompt);
+  try {ctx.persist();return w;}
+  catch(error){ctx.workers.delete(info.id);return (error as Error).message;}
+}
+
 /** Saves every worker; `stopping`: the office is closing for good, so nobody is in the middle of anything. */
-export function saveWorkers(file: string, workers: Iterable<Worker>, stopping: boolean) {
+export function saveWorkers(file: string, workers: Iterable<Worker>, stopping: boolean,registry?:AgentRegistry) {
   const saved = [...workers].map(({ info, owner, tracker, state, hookToken, pty, bootBlocked, interrupted }) => ({
     id: info.id,
+    assignment: info.assignment,
     owner,
     kind: info.kind,
     provider: info.provider,
@@ -56,18 +68,19 @@ export function saveWorkers(file: string, workers: Iterable<Worker>, stopping: b
     // In the middle of something: if its terminal doesn't make it through a restart, it carries on after.
     midTurn: !stopping && (!!interrupted || midTurn({ info, bootBlocked })),
   }));
+  if(registry){registry.save(saved);return;}
   try {
-    writeFileSync(file, JSON.stringify(saved, null, 2), { mode: 0o600 });
+    atomicConfigurationFile(file, Buffer.from(JSON.stringify(saved, null, 2)));
   } catch {
     // disk issues shouldn't take the office down
   }
 }
 
 /** Takes back the workers saved in `file` into `workers`, each at its desk (while it is free), all of them offline. */
-export function restoreWorkers(file: string, workers: Map<string, Worker>, defaultProvider: AgentProvider, deskOccupied: (deskId: string) => boolean) {
-  if (!existsSync(file)) return;
+export function restoreWorkers(file: string, workers: Map<string, Worker>, defaultProvider: AgentProvider, deskOccupied: (deskId: string) => boolean,registry?:AgentRegistry) {
+  if (!registry && !existsSync(file)) return;
   try {
-    const saved = JSON.parse(readFileSync(file, 'utf8')) as (Partial<WorkerInfo> & { owner?: unknown; tracker?: unknown; hookToken?: unknown; pty?: any; midTurn?: unknown } & Record<string, unknown>)[];
+    const saved = (registry?registry.load():JSON.parse(readFileSync(file, 'utf8'))) as (Partial<WorkerInfo> & { owner?: unknown; tracker?: unknown; hookToken?: unknown; pty?: any; midTurn?: unknown } & Record<string, unknown>)[];
     for (const s of saved) {
       if (!s.id || !s.deskId || !DESK_BY_ID.has(s.deskId) || deskOccupied(s.deskId)) continue;
       const tracker = restoreTracker(s.tracker);
@@ -81,6 +94,7 @@ export function restoreWorkers(file: string, workers: Map<string, Worker>, defau
       const usage = providerAdapter(provider)?.usage;
       const info: WorkerInfo = {
         id: s.id,
+        ...(s.assignment?{assignment:agentAssignment(s.assignment)}:{}),
         kind: s.kind === 'shell' ? 'shell' : 'agent',
         provider,
         ...(s.runtime === 'docker' && provider === 'codex' ? { runtime: 'docker' as const, sharedCodexLogin: s.sharedCodexLogin === true || undefined, paused: s.paused === true, containerEngine: s.containerEngine } : {}),
@@ -126,7 +140,8 @@ export function restoreWorkers(file: string, workers: Map<string, Worker>, defau
       if (info.prompt) w.prompts = [info.prompt.replace(/\s+/g, ' ').trim()];
       workers.set(info.id, w);
     }
-  } catch {
+  } catch(error) {
+    if(registry)throw error;
     // corrupt state file: start fresh
   }
 }

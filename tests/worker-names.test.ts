@@ -7,6 +7,7 @@ import { newWorkerName, assertWorkerName, reconcileWorkerNames } from '../src/se
 import { buildingWorkerNames } from '../src/server/worker-names.js';
 import { configureWorker } from '../src/server/workers/configure.js';
 import { NAMES } from '../src/server/workers/worker.js';
+import { Building } from '../src/server/building.js';
 import type { Ctx } from '../src/server/office/context.js';
 import type { Worker, WorkerContext } from '../src/server/workers/types.js';
 
@@ -41,7 +42,9 @@ test('closed floors reserve names and duplicate migration preserves original uni
     await writeFile(path.join(def.dir,'.agent-office/workers.json'),JSON.stringify([[a,b,c][i].info]));
   }
   const floors=new Map();
-  const building={building:{list:()=>defs},floors} as unknown as Pick<Ctx,'building'|'floors'>;
+  const data=path.join(root,'building');await mkdir(data);
+  await writeFile(path.join(data,'floors.json'),JSON.stringify(defs.map(d=>({...d,palette:0,addedBy:'Test',addedAt:0}))));
+  const building={building:new Building(data,root),floors} as Pick<Ctx,'building'|'floors'>;
   assert.equal(buildingWorkerNames(building).length,3);
   const ctx=context([b]);ctx.namePool=()=>buildingWorkerNames(building);
   ctx.persist=()=>{};

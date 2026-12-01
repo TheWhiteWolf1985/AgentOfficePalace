@@ -8,23 +8,26 @@ export async function changeOfficeRole(ctx: WorkerContext, id: string, floor: Pa
   const w = ctx.workers.get(id);
   if (!w || w.info.runtime !== 'docker') throw Error('Agente Docker non trovato');
   const previous = w.info.deskId;
-  w.info.deskId = assignmentDesk([...ctx.workers.values()].map(w => w.info), desired.role, id, wing);
-  let access;
+  const previousAssignment=w.info.assignment??forgeView(id)??{role:'operator' as const,tenure:'temporary' as const};
+  const desk=assignmentDesk([...ctx.workers.values()].map(w => w.info), desired.role, id, wing);
+  const access=await assignForge(id,floor,desired);
   try {
-    access = await assignForge(id, floor, desired);
+    if([...ctx.workers.values()].some(other=>other!==w&&other.info.deskId===desk))throw Error('La scrivania e occupata');
+    w.info.deskId=desk;w.info.assignment=desired;
+    ctx.persist();
   } catch (error) {
-    w.info.deskId = previous;
-    ctx.persist(); ctx.emit(w);
+    w.info.deskId=previous;w.info.assignment={role:previousAssignment.role,tenure:previousAssignment.tenure};
+    try { await assignForge(id,floor,previousAssignment); }
+    catch { ctx.events?.toast('Configurazione non salvata: verificare il collegamento Forgejo dell’agente','error'); }
     throw error;
   }
-  ctx.persist();
   ctx.emit(w);
   return access;
 }
 
 /** Placement follows the saved assignment. Repository permissions still come from Forgejo. */
 export function officeRole(worker: WorkerInfo): ForgeRole | undefined {
-  return worker.runtime === 'docker' && process.env.AGENT_OFFICE_CODEX_RUNTIME ? forgeView(worker.id)?.role : undefined;
+  return worker.runtime === 'docker' && process.env.AGENT_OFFICE_CODEX_RUNTIME ? worker.assignment?.role??forgeView(worker.id)?.role : undefined;
 }
 
 export function assignmentDesk(workers: Iterable<WorkerInfo>, role: ForgeRole, id?: string, wing = 0, roleOf = officeRole): string {

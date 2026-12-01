@@ -95,9 +95,85 @@ def atomic_export(original, encoded):
             stream.flush()
             os.fsync(stream.fileno())
         os.replace(temp, original)
+        if os.name != 'nt':
+            descriptor=os.open(original.parent,os.O_RDONLY|os.O_DIRECTORY)
+            try:os.fsync(descriptor)
+            finally:os.close(descriptor)
     finally:
         if temp is not None:
             temp.unlink(missing_ok=True)
+
+
+def recover_agent_writes(db):
+    import base64
+    for office_id,workspace in db.execute('SELECT id,workspace FROM offices').fetchall():
+        file=Path(workspace)/'.agent-office/workers.json'
+        journal=file.with_name('workers.pending.json')
+        if not journal.exists():continue
+        db.execute('BEGIN IMMEDIATE')
+        try:
+            if journal.is_symlink() or file.is_symlink():raise ValueError('Registro recupero agenti non valido')
+            p=json.loads(journal.read_text())
+            if type(p.get('base')) is not int or p['base']<1 or p.get('next')!=p['base']+1:raise ValueError('Registro recupero agenti non valido')
+            revision=db.execute('SELECT agents_revision FROM offices WHERE id=?',(office_id,)).fetchone()[0]
+            current=file.read_bytes() if file.exists() else None
+            previous=base64.b64decode(p['before'],validate=True) if p['before'] is not None else None
+            if revision==p['base']:
+                if current is not None and hashlib.sha256(current).hexdigest()!=p['after'] and current!=previous:raise ValueError('Stato agenti modificato esternamente')
+                if previous is not None:atomic_export(file,previous)
+                elif file.exists():file.unlink()
+            elif revision!=p['next'] or current is None or hashlib.sha256(current).hexdigest()!=p['after']:
+                raise ValueError('Recupero agenti non coerente con il database')
+            journal.unlink();db.commit()
+        except Exception:
+            db.rollback();raise
+
+
+def export_agent_files(data,db):
+    recover_agent_writes(db)
+    offices=db.execute('SELECT id,workspace,agents_revision FROM offices ORDER BY id').fetchall()
+    rows=db.execute('SELECT * FROM agents ORDER BY id').fetchall()
+    exports=[];parent=data/'configuration-backups';private_dir(parent)
+    # Field names are read from the immutable schema3 table; private Forgejo credentials are never read.
+    columns=[r[1] for r in db.execute('PRAGMA table_info(agents)')]
+    records=[dict(zip(columns,r)) for r in rows]
+    for office_id,workspace,revision in offices:
+        file=Path(workspace)/'.agent-office/workers.json'
+        agents=sorted([r for r in records if r['office_id']==office_id],key=lambda r:r['position'])
+        if not agents and not file.exists():continue
+        if not Path(workspace).is_absolute() or not file.parent.is_dir() or file.parent.resolve()!=file.parent or file.is_symlink():
+            raise ValueError('Workspace agenti non disponibile')
+        saved=json.loads(file.read_text()) if file.exists() else []
+        if not isinstance(saved,list) or any(not isinstance(w,dict) or not isinstance(w.get('id'),str) for w in saved):raise ValueError('Formato agenti non valido')
+        by_id={w['id']:w for w in saved}
+        if len(by_id)!=len(saved) or set(by_id)!={r['id'] for r in agents}:raise ValueError('Stato agenti non coerente con il registro SQL')
+        joined=[]
+        for r in agents:
+            w=dict(by_id[r['id']],id=r['id'],deskId=r['desk_id'],name=r['name'],kind=r['kind'],createdBy=r['created_by'],createdAt=r['created_at'],assignment=dict(role=r['role'],tenure=r['tenure']))
+            if r['owner_id'] is not None:w['owner']=r['owner_id']
+            else:w.pop('owner',None)
+            joined.append(w)
+        encoded=(json.dumps(joined,ensure_ascii=False,indent=2)+'\n').encode()
+        recovery=parent/'agents'/office_id/hashlib.sha256(encoded).hexdigest()[:24]
+        if not office_id or any(c not in 'abcdefghijklmnopqrstuvwxyz0123456789-' for c in office_id):raise ValueError('Identita ufficio non valida')
+        for folder in [parent/'agents',parent/'agents'/office_id,recovery]:private_dir(folder)
+        exclusive(recovery/'workers.json',encoded)
+        exports.append((file,encoded))
+    recovery=parent/('agents-rollback-'+hashlib.sha256(repr(rows).encode()).hexdigest()[:24]);private_dir(recovery)
+    backup_file=recovery/'configuration-before.sqlite3'
+    if backup_file.is_symlink():raise ValueError('Copia database non valida')
+    if not backup_file.exists():
+        with closing(sqlite3.connect(backup_file)) as backup:db.backup(backup)
+        os.chmod(backup_file,0o600)
+    db.execute('BEGIN IMMEDIATE')
+    try:
+        if db.execute('SELECT * FROM agents ORDER BY id').fetchall()!=rows or db.execute('SELECT id,workspace,agents_revision FROM offices ORDER BY id').fetchall()!=offices:
+            raise ValueError('Registro agenti cambiato durante il recupero')
+        for file,encoded in exports:atomic_export(file,encoded)
+        db.execute('DROP TABLE agents');db.execute('ALTER TABLE offices DROP COLUMN agents_revision')
+        db.execute('DELETE FROM schema_migrations WHERE version=3');db.execute('PRAGMA user_version=2');db.commit()
+    except Exception:
+        db.rollback();raise
 
 
 def prepare(data, supported):
@@ -113,17 +189,21 @@ def prepare(data, supported):
         version = db.execute('PRAGMA user_version').fetchone()[0]
         if version <= supported:
             return
-        if version > 2:
+        if version > 3:
             raise ValueError('Database piu recente: nessuna conversione automatica disponibile')
         if db.execute('PRAGMA integrity_check').fetchall() != [('ok',)]:
             raise ValueError('Database configurazione non integro')
         tables = {r[0] for r in db.execute("SELECT name FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%'")}
-        expected = {'offices', 'schema_migrations'} | ({'office_desks'} if version == 2 else set())
+        expected = {'offices', 'schema_migrations'} | ({'office_desks'} if version >= 2 else set()) | ({'agents'} if version==3 else set())
         if tables != expected:
             raise ValueError('Schema configurazione inatteso: originale conservato')
-        ledger = [(1, 'offices')] + ([(2, 'office_desks')] if version == 2 else [])
+        ledger = [(1, 'offices')] + ([(2, 'office_desks')] if version >= 2 else []) + ([(3,'agents')] if version==3 else [])
         if db.execute('SELECT version,name FROM schema_migrations ORDER BY version').fetchall() != ledger:
             raise ValueError('Registro migrazioni inatteso')
+        if version==3:
+            export_agent_files(data,db)
+            if supported==2:return
+            version=2
         if version == 2 and supported == 1:
             export_plan_files(data, db)
             return

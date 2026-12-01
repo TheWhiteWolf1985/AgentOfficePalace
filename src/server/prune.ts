@@ -23,6 +23,7 @@ Options:
 `;
 
 interface SavedWorker {
+  id?:string;
   name?: string;
   worktree?: { path: string; branch: string; base?: string; made?: string };
   /** A worker across repositories: its worktrees of other floors' projects (see WorkerInfo.repos). */
@@ -88,11 +89,11 @@ export async function prune(argv: string[]): Promise<number> {
   const ownerOfPath = new Map<string, string>();
   for (const w of savedWorkers(dir)) {
     if (!w.worktree) continue;
-    ownerOfBranch.set(w.worktree.branch, w.name ?? 'a worker');
-    if (w.worktree.made) ownerOfBranch.set(w.worktree.made, w.name ?? 'a worker');
-    ownerOfPath.set(path.normalize(w.worktree.path), w.name ?? 'a worker');
+    ownerOfBranch.set(w.worktree.branch, w.name ?? w.id ?? 'a worker');
+    if (w.worktree.made) ownerOfBranch.set(w.worktree.made, w.name ?? w.id ?? 'a worker');
+    ownerOfPath.set(path.normalize(w.worktree.path), w.name ?? w.id ?? 'a worker');
     // Across repositories: the workspace folder its worktrees are in is its too.
-    if (w.repos?.length) ownerOfPath.set(path.normalize(path.dirname(w.worktree.path)), w.name ?? 'a worker');
+    if (w.repos?.length) ownerOfPath.set(path.normalize(path.dirname(w.worktree.path)), w.name ?? w.id ?? 'a worker');
   }
 
   const trees = new Worktrees(dir);
