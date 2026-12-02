@@ -42,6 +42,11 @@ export async function importFixture(t:TestContext) {
       }else if(!['token writer','token admin'].includes(req.headers.authorization??'') && !(method==='GET'&&req.headers.authorization==='token reader'))return no(403);
       if(url==='/user')return user?ok({id:user.id,login:user.login}):no(403);
       if(url==='/user/repos')return ok([...repos.values()].filter(r=>[...teams.values()].some(t=>t.repos.has(r.id)&&t.members.has(user?.login))));
+      if(url==='/user/orgs')return ok([...(user?.org?[{username:'uffici'}]:[]),...(user?.extraOrg?[{username:'other'}]:[])]);
+      if(url.startsWith('/orgs/uffici/members/')&&method==='DELETE') {
+        const login=url.slice('/orgs/uffici/members/'.length),u=users.get(login);if(!u)return no();
+        u.org=false;for(const team of teams.values())team.members.delete(login);return ok(null,204);
+      }
       if(url==='/orgs/uffici/repos'&&method==='POST'){
         const full='uffici/'+body.name;if(repos.has(full))return no(409);
         const repo={id:++sequence,full_name:full,private:body.private,description:body.description,default_branch:'main'};repos.set(full,repo);return ok(repo,201);
@@ -62,7 +67,7 @@ export async function importFixture(t:TestContext) {
       }
       const userMatch=url.match(/^\/(?:admin\/)?users\/([^/]+)(.*)$/);
       if(userMatch){const login=userMatch[1],rest=userMatch[2],u=users.get(login);if(!u)return no();
-        if(!rest){if(method==='DELETE'){if(faults.deleteAccount)return no(503);users.delete(login);for(const team of teams.values())team.members.delete(login);return ok(null,204);}
+        if(!rest){if(method==='DELETE'){if(faults.deleteAccount)return no(503);if(u.org)return no(422);users.delete(login);for(const team of teams.values())team.members.delete(login);return ok(null,204);}
           return ok({id:u.id,login,is_admin:false});}
         if(rest==='/tokens')return method==='POST'?ok({id:++sequence,sha1:'fixture-token-'+sequence},201):ok([]);
       }
@@ -76,7 +81,7 @@ export async function importFixture(t:TestContext) {
         if(rest==='/repos')return ok([...repos.values()].filter(r=>team.repos.has(r.id)));
         if(rest.startsWith('/repos/')){team.repos.add(repos.get(rest.slice(7))?.id);return ok(null,204);}
         if(rest==='/members')return ok([...team.members].map(login=>({login})));
-        if(rest.startsWith('/members/')){if(method==='PUT')team.members.add(rest.slice(9));else team.members.delete(rest.slice(9));return ok(null,204);}
+        if(rest.startsWith('/members/')){if(method==='PUT'){team.members.add(rest.slice(9));users.get(rest.slice(9)).org=true;}else team.members.delete(rest.slice(9));return ok(null,204);}
       }
       no();
     }catch{res.writeHead(500).end();}

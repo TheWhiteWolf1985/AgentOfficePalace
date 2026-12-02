@@ -194,3 +194,12 @@ test('SQL registration rejects a lost name race instead of silently renaming the
   assert.throws(()=>f.building.attachImport({id:'new',dir,name:'New',palette:1,addedAt:Date.now(),addedBy:'admin'}),/occupati/);
   assert.equal(f.building.list().length,1);assert.deepEqual(f.building.agentNames().map(a=>a.name),['Capo']);
 });
+
+test('an imported account joined to another organization is protected from destructive compensation',async t=>{
+  const f=await importFixture(t),importer=new OfficeImporter(f.ctx,{clone:f.clone,checkpoint:async j=>{
+    if(j.stage==='agent-1'){[...f.users.values()][0].extraOrg=true;throw Error('interruption');}
+  }}),p=prepare(importer);p.start();assert.equal((await importer.wait(p.id)).state,'cleanup-required');
+  assert.equal(f.users.size,1);assert.equal([...f.users.values()][0].org,true);assert.equal(f.repos.size,1);
+  [...f.users.values()][0].extraOrg=false;
+  await new OfficeImporter(f.ctx,{clone:f.clone}).recover();empty(f);
+});

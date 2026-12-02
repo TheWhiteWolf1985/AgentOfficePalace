@@ -176,6 +176,12 @@ export async function discardImportedAccount(id: string, floor: Target, dataDir?
   if ((await api(cfg, '/user', 'GET', undefined, auth)).id !== user.id) throw Error('Proprieta account non verificata');
   const repos = await api(cfg, '/user/repos?limit=2', 'GET', undefined, auth);
   if (repos.some((r: {id:number}) => r.id !== floor.forgejoId)) throw Error('Account associato ad altre risorse');
+  // Forgejo refuses account deletion while any organization membership remains (HTTP422).
+  // Remove only this import's membership; never use purge, which could delete unrelated resources.
+  const organizations = await api(cfg, '/user/orgs', 'GET', undefined, auth);
+  if (organizations.some((o: {username:string}) => o.username?.toLowerCase() !== cfg.organization.toLowerCase()))
+    throw Error('Account associato ad altre organizzazioni');
+  if (organizations.length) await api(cfg, '/orgs/' + cfg.organization + '/members/' + row.login, 'DELETE');
   await api(cfg, '/admin/users/' + row.login, 'DELETE', undefined, adminAuth());
 }
 
