@@ -48,6 +48,12 @@ export function buildElevator(height = WALL_HEIGHT, imported?: THREE.Object3D): 
   const pillar = (width - doorWidth) / 2;
   const half = doorWidth / 2 + 0.02;
   const header = height - doorHeight;
+  // The car must close its own back: imported rooms reserve the shaft opening.
+  // Keep the wall outside the standing area, behind the mirror and handrails.
+  colliders.push({ minX, maxX, minZ: back - wall, maxZ: back, bottom: 0, top: height });
+  const backWall = mesh(new THREE.BoxGeometry(width, height, wall), toon(STEEL), x, height / 2, back - wall / 2);
+  backWall.name = 'elevator-back-wall';
+  group.add(backWall);
   for (const sx of [minX, maxX - wall]) colliders.push({ minX: sx, maxX: sx + wall, minZ: back, maxZ: front, bottom: 0, top: height });
   for (const [x0, x1] of [[minX, x - doorWidth / 2], [x + doorWidth / 2, maxX]]) {
     colliders.push({ minX: x0, maxX: x1, minZ: front - wall, maxZ: front, bottom: 0, top: height });
