@@ -23,3 +23,15 @@ export interface OfficePackageReport {
   office: { name: string; permanentAgents: number; deskLabels: number };
   warnings: string[];
 }
+
+export interface OfficeImportOptions { officeName: string; agentNames: Record<string, string> }
+export interface OfficeImportPreview {
+  packageSha256: string; confirmation: string; officeName: string; warnings: string[];
+  repository: string; workspace: string;
+  agents: { key: string; originalName: string; name: string; role: ForgeRole; deskId: string; model: string | null; effort: string | null; modelSource: string; effortSource: string }[];
+}
+export type OfficeImportState = 'queued' | 'running' | 'rolling-back' | 'cleanup-required' | 'rolled-back' | 'completed';
+export interface OfficeImportOperation {
+  id: string; state: OfficeImportState; stage: string; officeName: string; agents: number; createdAt: number;
+  floorId?: string; repository?: string; workspace?: string; message?: string; remaining: string[];
+}

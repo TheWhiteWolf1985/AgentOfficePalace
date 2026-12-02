@@ -41,9 +41,9 @@ export async function verifyGit(store: ConnectionsStore, accountId: string, repo
   } catch { throw Error('Accesso API riuscito, ma lettura Git non riuscita: verificare indirizzo e credenziale'); }
   return { read: true, write: repo.permissions.write, admin: repo.permissions.admin };
 }
-export async function cloneRepository(store: ConnectionsStore, accountId: string, repository: string, destination: string): Promise<void> {
+export async function cloneRepository(store: ConnectionsStore, accountId: string, repository: string, destination: string, signal?: AbortSignal): Promise<void> {
   const { RemoteApi } = await import('./api.js');
   const repo = await new RemoteApi(store, accountId).repository(repository);
-  try { await exec('git', ['clone', '--', repo.cloneUrl, destination], { env: { ...process.env, ...gitEnvironment(store, accountId, repository) }, timeout: 300000, maxBuffer: 2 * 1024 * 1024 }); }
+  try { await exec('git', ['clone', '--', repo.cloneUrl, destination], { env: { ...process.env, ...gitEnvironment(store, accountId, repository) }, timeout: 300000, maxBuffer: 2 * 1024 * 1024, signal }); }
   catch { throw Error('Clone non riuscito: controllare connessione, permessi e cartella di destinazione'); }
 }

@@ -35,6 +35,7 @@ async function open(t, existing = true, managed = true) {
       await route.fulfill(api.error ? { status: 400, json: { error: api.error } } : { json: { floorId: 'test' } });
     }
   });
+  await page.route('**/api/office-packages/operations',route=>route.fulfill({json:[]}));
   await page.route('**/floor-panel', route => route.fulfill({ contentType: 'text/html',
     body: `<script type="module">
       import { floorManagementPanel } from '/src/client/ui/floor-management.ts';
@@ -51,6 +52,7 @@ test('office ZIP download and package verification never provision an imported f
   let exports = 0, checks = 0, rejected = true;
   await page.route('**/api/office-packages/**', async route => {
     assert.equal(route.request().method(), 'POST');
+    if(route.request().url().endsWith('/operations'))return route.fulfill({json:[]});
     if (route.request().url().includes('/export')) {
       exports++;
       await route.fulfill({ contentType: 'application/zip', body: Buffer.from('mock ZIP transport'), headers: { 'Content-Disposition': 'attachment; filename="office-test.zip"' } });
@@ -75,6 +77,33 @@ test('office ZIP download and package verification never provision an imported f
   await page.getByRole('button', { name: 'Verify office ZIP', exact: true }).click();
   await page.getByText(/Valid package · Documenti · 3/).waitFor();
   assert.equal(checks, 2); assert.deepEqual(api.posts, []);
+});
+
+test('import preview requires explicit confirmation, exposes editable conflicts and supports cleanup retry',async t=>{
+  const {page,api}=await open(t);let started=0,recovered=0,operation;
+  await page.route('**/api/office-packages/**',async route=>{
+    const body=route.request().postDataJSON(),action=route.request().url().split('/').pop();
+    if(action==='operations')return route.fulfill({json:operation?[operation]:[]});
+    if(action==='preview')return route.fulfill({json:{packageSha256:'a'.repeat(64),confirmation:'preview',officeName:body.options?.officeName??'Documenti',
+      repository:'uffici/Uff_Documenti_imp_test',workspace:'/projects/new/workspace',warnings:['Gli agenti restano in pausa'],
+      agents:[{key:'agent-1',originalName:'Pixel',name:body.options?.agentNames?.['agent-1']??'Pixel · Documenti',role:'chief',deskId:'chief-desk',model:'gpt-6.1-terra',effort:'high',modelSource:'explicit',effortSource:'destination-default'}]}});
+    if(action==='import'){started++;assert.equal(body.options.agentNames['agent-1'],'Capo Documenti');assert.equal(Buffer.from(body.packageBase64,'base64').toString(),'second package');
+      operation={id:body.id,state:'cleanup-required',stage:'agent-1',officeName:'Documenti',remaining:['Repository da verificare']};return route.fulfill({status:202,json:operation});}
+    if(action==='recover'){recovered++;operation={...operation,state:'rolled-back',remaining:[],message:'Risorse create rimosse'};return route.fulfill({status:202,json:operation});}
+    throw Error('Unexpected import action '+action);
+  });
+  await page.getByLabel('Office package ZIP').setInputFiles({name:'office.zip',mimeType:'application/zip',buffer:Buffer.from('test transport')});
+  await page.getByRole('button',{name:'Preview office import',exact:true}).click();
+  await page.getByLabel('Imported agent name · Pixel').waitFor();assert.equal(started,0);
+  const apply=page.getByRole('button',{name:'Import office in pause',exact:true});assert.equal(await apply.isDisabled(),false);
+  await page.getByText('Configured on source',{exact:true}).waitFor();await page.getByText('Inherited from destination',{exact:true}).waitFor();
+  await page.getByLabel('Office package ZIP').setInputFiles({name:'second.zip',mimeType:'application/zip',buffer:Buffer.from('second package')});
+  assert.equal(await apply.isDisabled(),true);
+  await page.getByRole('button',{name:'Preview office import',exact:true}).click();await page.getByLabel('Imported agent name · Pixel').waitFor();
+  await page.getByLabel('Imported agent name · Pixel').fill('Capo Documenti');assert.equal(await apply.isDisabled(),true);
+  await page.getByRole('button',{name:'Preview office import',exact:true}).click();await page.getByText('Review the preview, then confirm the import.',{exact:true}).waitFor();
+  await apply.click();await page.getByRole('button',{name:'Retry import cleanup',exact:true}).click();
+  await page.getByText('Risorse create rimosse',{exact:true}).waitFor();assert.equal(started,1);assert.equal(recovered,1);assert.deepEqual(api.posts,[]);
 });
 
 test('editing is explicit, cancellation keeps the draft and a failed Apply can be retried', async t => {

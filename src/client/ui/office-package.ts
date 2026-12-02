@@ -2,9 +2,9 @@ import { OFFICE_PACKAGE_MAX_BYTES, type OfficePackageReport } from '../../shared
 import { t } from '../../shared/i18n';
 import { h } from './dom';
 import { connectionButton as button } from './connections-client';
+import { officeImportControls } from './office-import';
 
-/** This first slice exports and checks packages; it does not create an imported office. */
-export function officePackagePanel(floorId: string | undefined, saved: () => boolean) {
+export function officePackagePanel(floorId: string | undefined, saved: () => boolean, imported?: (id:string)=>void) {
   const controller = new AbortController(); let busy = false;
   const status = h('p.connection-status', { role: 'status', 'aria-live': 'polite' });
   const file = h('input', { type: 'file', accept: '.zip,application/zip', 'aria-label': t('Office package ZIP') }) as HTMLInputElement;
@@ -38,5 +38,6 @@ export function officePackagePanel(floorId: string | undefined, saved: () => boo
     status.textContent = `${t('Valid package')} · ${report.office.name} · ${report.office.permanentAgents} ${t('Permanent')} · ${report.source.version}`
       + (report.warnings.length ? '\n' + report.warnings.join('\n') : '');
   })), status);
-  return { element: card, dispose: () => controller.abort() };
+  const importing=officeImportControls(file,saved,imported);card.append(importing.element);
+  return { element: card, dispose: () => {controller.abort();importing.dispose();} };
 }

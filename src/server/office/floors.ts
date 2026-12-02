@@ -6,6 +6,7 @@ import type { FloorInfo, ServerMsg } from '../../shared/protocol.js';
 import type { Ctx, FloorHelpers, FloorsOpen } from './context.js';
 import { SLOW_CLIENT_BYTES, type Client } from './client.js';
 import { buildingWorkerNames } from '../worker-names.js';
+import { pendingImportFloors } from '../office-import-journal.js';
 
 /** Finding floors, the elevator's list of them, and taking one off the building. */
 export function floorHelpers(ctx: Ctx): FloorHelpers {
@@ -139,7 +140,8 @@ export async function openFloors(ctx: Ctx, hookPort: number): Promise<FloorsOpen
   };
   // Started in a project: it's a floor too (the one it has always been).
   if (cfg.project) ctx.building.ensureLocal(cfg.project, 'the office');
-  for (const def of ctx.building.list()) openFloor(def);
+  const incomplete=pendingImportFloors(cfg.dataDir);
+  for (const def of ctx.building.list()) if(!incomplete.has(def.id)) openFloor(def);
   // Clones keep the elevator's progress up to date, and ones the last office left running carry on.
   ctx.building.watchClones(ctx.floorsChanged);
   ctx.building.resumeClones((r) => {

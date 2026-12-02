@@ -1,6 +1,6 @@
 # Pacchetto ufficio, formato 1
 
-Il formato trasferisce la definizione di un ufficio e dei suoi agenti permanenti. Questo primo lotto implementa **esportazione e validazione**, accessibili agli amministratori in Impostazioni -> Gestione piani. La verifica su un'altra istanza non importa l'ufficio e non crea workspace, repository, account o container.
+Il formato trasferisce la definizione di un ufficio e dei suoi agenti permanenti. **Esportazione, verifica, anteprima e importazione** sono accessibili agli amministratori in Impostazioni -> Gestione piani. La sola verifica del pacchetto non crea risorse. L'importazione richiede un'anteprima e una conferma esplicita, come descritto in [Importazione e recupero](office-import.md).
 
 ## Archivio e inventario
 
@@ -64,4 +64,4 @@ Il formato1 richiede agenti Codex Docker. Un permanente di un runtime non suppor
 
 La validazione rifiuta il pacchetto prima di qualsiasi provisioning. Il rapporto non e un'autorizzazione o un comando di importazione futura. Upload/download interrotti non lasciano file parziali sul server:il lotto usa buffer limitati in memoria e non salva pacchetti. Un successivo tentativo riparte da una nuova richiesta. Sono vietati side effect su database,container o servizi come conseguenza di una semplice verifica.
 
-La futura importazione dovra usare nuovi ID e repository privato,proporre rinomina dei conflitti,creare solo permanenti in pausa e registrare operazioni/compensazioni in caso di errore. Tale provisioning e fuori da questo lotto.
+L'importazione usa nuovi ID e un nuovo repository privato, propone la rinomina dei conflitti e crea solo permanenti in pausa. Non riutilizza le identita o i percorsi dell'origine. L'orchestrazione e il recupero sono descritti nel contratto operativo collegato sopra; il formato portabile rimane1 e SQLite rimane schema7.

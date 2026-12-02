@@ -19,6 +19,7 @@ import { startHookServer } from './hooks/server.js';
 import { startPluginService } from './plugin-service.js';
 import { acceptWebSockets } from './ws/upgrade.js';
 import { stopServerRoom } from './http/routes/server-room.js';
+import { officeImporter } from './office-package-import.js';
 
 /** What a test can set about how the office starts: the client bundle it serves, instead of the built one. */
 export interface StartOptions {
@@ -36,6 +37,7 @@ export async function startServer(cfg: Config, opts: StartOptions = {}) {
   Object.assign(ctx, createCore(ctx, cfg, publicDir));
   const { hookServer, hookPort } = await startHookServer(ctx);
   Object.assign(ctx, createServices(ctx));
+  await officeImporter(ctx).recover();
   Object.assign(ctx, await openFloors(ctx, hookPort));
   Object.assign(ctx, createLateServices(ctx));
   if (dockerRoot()) void reconcileContainers(id => !!ctx.workerFloor(id)).catch(error => console.warn('Docker workers:', error.message));

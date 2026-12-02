@@ -13,9 +13,20 @@ import type { FloorDef } from './building.js';
 import type { Floor } from './floor.js';
 import { connections, repositoryName, serverUrl } from './connections/store.js';
 import { cloneRepository, verifyGit } from './connections/git.js';
+import { pendingImportFloors } from './office-import-journal.js';
 
 interface ForgeConfig { url: string; organization: string; token: string; readerAccountId: string }
 interface Repository { id: number; full_name: string; private: boolean }
+export { config as floorForgeConfig, forge as floorForgeRequest, remember as rememberImportedRepository };
+
+export function forgetImportedRepository(ctx: Ctx, cfg: ForgeConfig, repo: Repository) {
+  const file = path.join(ctx.cfg.dataDir, 'managed-repositories.json'), data = ownership(ctx);
+  const entry = key(cfg, repo.full_name);
+  if (data[entry] === undefined) return;
+  if (data[entry] !== repo.id) throw Error('Proprieta repository cambiata');
+  delete data[entry];
+  writeFileSync(file + '.new', JSON.stringify(data), { mode: 0o600 }); renameSync(file + '.new', file);
+}
 interface Input { floorId?: string; version?: string; name?: string; workspace?: string; repository?: string; existing?: boolean; deleteRemote?: boolean; confirmation?: string }
 
 export const hasFloorForge = () => !!process.env.AGENT_OFFICE_FLOOR_FORGEJO;
@@ -58,7 +69,7 @@ export function floorManagement(ctx: Ctx): FloorManagementView {
   const cfg = hasFloorForge() ? config() : undefined;
   const owned = ownership(ctx);
   return { configured: !!cfg, organization: cfg?.organization ?? '', root: ctx.building.projectsDir,
-    floors: ctx.building.list().map(def => ({ id: def.id, name: def.name, dir: def.dir, repo: def.repo ?? '',
+    floors: ctx.building.list().filter(def=>!pendingImportFloors(ctx.cfg.dataDir).has(def.id)).map(def => ({ id: def.id, name: def.name, dir: def.dir, repo: def.repo ?? '',
       version: version(def), canDeleteRepo: !!(def.forgejoId && def.repo && cfg && owned[key(cfg, def.repo)] === def.forgejoId) })) };
 }
 function nested(child: string, parent: string) {
@@ -143,6 +154,7 @@ async function create(ctx: Ctx, body: Input, who: string) {
 }
 
 function current(ctx: Ctx, body: Input) {
+  if(pendingImportFloors(ctx.cfg.dataDir).has(body.floorId??'')) throw Error('Completare il recupero dell’importazione prima di modificare il piano');
   const def = ctx.building.list().find(f => f.id === body.floorId);
   if (!def || body.version !== version(def)) throw Error('Il piano è cambiato: aggiornare la schermata');
   return def;

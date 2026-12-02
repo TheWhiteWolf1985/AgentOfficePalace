@@ -254,6 +254,49 @@ export class FloorRegistry {
     } finally { db.close(); }
   }
 
+  /** Append one prepared import without revising any pre-existing office or binding. */
+  attachImport(def: FloorDef) {
+    const db=openConfiguration(this.dataDir);
+    try {
+      let snapshot='';
+      db.transaction(()=>{
+        const current=rows(db);if(JSON.stringify(current)!==this.snapshot) throw Error('Registro uffici cambiato');
+        validate([...current.map(definition),def]);
+        const position=current.length?Math.max(...current.map(r=>r.position))+1:0;
+        db.prepare('INSERT INTO offices(id,name,palette,position,added_by,added_at,revision) VALUES(?,?,?,?,?,?,1)').run(def.id,def.name,def.palette,position,def.addedBy,def.addedAt);
+        writeOfficeBinding(db,{office_id:def.id,workspace:def.dir,repository:def.repo??null,forgejo_id:def.forgejoId??null});
+        initializeOfficePlans(db,this.dataDir);initializeAgents(db,this.dataDir);
+        const wanted=JSON.parse(readFileSync(path.join(def.dir,'.agent-office','workers.json'),'utf8')) as {id:string;name:string}[];
+        for(const agent of wanted) if((db.prepare('SELECT name FROM agents WHERE id=? AND office_id=?').get(agent.id,def.id) as {name:string}|undefined)?.name!==agent.name)
+          throw Error('Nomi agenti occupati dopo l’anteprima');
+        const only=new Set([def.id]);
+        initializeAgentSettings(db,this.dataDir,only);initializeAgentContainers(db,this.dataDir,only);initializeForgeBindings(db,this.dataDir,only);
+        snapshot=JSON.stringify(rows(db));
+      }).immediate();
+      this.snapshot=snapshot;
+      try {retireOfficePlans(db,this.dataDir);}catch {console.error('agent-office: ritiro planimetria importata da completare');}
+    } finally {db.close();}
+  }
+
+  /** Discard an unopened import after its journal has verified the complete expected configuration.
+   * Ordinary removal still exports recoverable detached state; this path must not rewrite owned files. */
+  discardImport(def: FloorDef) {
+    const db=openConfiguration(this.dataDir);
+    try {
+      let snapshot='';
+      db.transaction(()=>{
+        const current=rows(db), row=current.find(r=>r.id===def.id);
+        if(JSON.stringify(current)!==this.snapshot || !row || !isDeepStrictEqual(definition(row),def)) throw Error('Piano importato cambiato');
+        for(const table of ['agent_forgejo_bindings','agent_containers','agent_settings'])
+          db.prepare(`DELETE FROM ${table} WHERE agent_id IN (SELECT id FROM agents WHERE office_id=?)`).run(def.id);
+        for(const table of ['agents','office_desks','office_bindings']) db.prepare(`DELETE FROM ${table} WHERE office_id=?`).run(def.id);
+        db.prepare('DELETE FROM offices WHERE id=?').run(def.id);
+        snapshot=JSON.stringify(rows(db));
+      }).immediate();
+      this.snapshot=snapshot;
+    } finally {db.close();}
+  }
+
   write(defs: FloorDef[]) {
     validate(defs);
     if (this.snapshot === undefined) throw Error('Leggere il registro prima di modificarlo');

@@ -161,6 +161,42 @@ export function floorIdentities(id: string, dataDir?:string) {
   return [...ids,...detached].map(agentId => read(agentId,detached.has(agentId)?undefined:dataDir)!)
     .filter(r => r.floor === id && (r.tenure === 'permanent' || r.teamId || r.secret)).map(r => ({id:r.id, role:r.role, tenure:r.tenure,...(detached.has(r.id)&&{detached:true})}));
 }
+
+/** Compensation is restricted to freshly generated import identities, never a normal agent retirement. */
+export async function discardImportedAccount(id: string, floor: Target, dataDir?: string) {
+  const row = read(id, dataDir); if (!row) return;
+  const cfg = config();
+  if (row.floor !== floor.id || !row.login.startsWith('aop-' + id + '-') || row.issuer && row.issuer !== cfg.url
+    || row.repositoryId && row.repositoryId !== floor.forgejoId || row.repository && row.repository !== floor.repo)
+    throw Error('Identita importata cambiata');
+  const user = await api(cfg, '/users/' + row.login, 'GET', undefined, adminAuth(), true);
+  if (!user) return; // A prior compensation already deleted it.
+  if (user.is_admin || row.userId && user.id !== row.userId) throw Error('Account importato cambiato');
+  const auth = basic(row.login, row.password);
+  if ((await api(cfg, '/user', 'GET', undefined, auth)).id !== user.id) throw Error('Proprieta account non verificata');
+  const repos = await api(cfg, '/user/repos?limit=2', 'GET', undefined, auth);
+  if (repos.some((r: {id:number}) => r.id !== floor.forgejoId)) throw Error('Account associato ad altre risorse');
+  await api(cfg, '/admin/users/' + row.login, 'DELETE', undefined, adminAuth());
+}
+
+export async function discardImportedTeams(repository: string, repositoryId: number) {
+  const cfg = config();
+  for (const role of ['operator','supervisor','chief'] as const) {
+    const name = teamName(repositoryId, role); let found;
+    for (let page = 1; !found; page++) {
+      const entries = await api(cfg, '/orgs/' + cfg.organization + '/teams?limit=50&page=' + page);
+      if (!entries.length) break;
+      found = entries.find((t: {name:string}) => t.name === name);
+    }
+    if (!found) continue;
+    const repos = await api(cfg, '/teams/' + found.id + '/repos?limit=2');
+    const members = await api(cfg, '/teams/' + found.id + '/members?limit=1');
+    if (found.description !== 'Agent Office Palace / ' + repositoryId + ' / ' + role || members.length
+      || repos.some((r: {id:number;full_name:string}) => r.id !== repositoryId || r.full_name !== repository))
+      throw Error('Team importato modificato esternamente');
+    await api(cfg, '/teams/' + found.id, 'DELETE');
+  }
+}
 export function workerForge(id: string, floor: Target, dataDir?:string) {
   const row = read(id,dataDir), cfg = config();
   if (!row || row.status !== 'ready' || row.tenure !== 'permanent' || row.floor !== floor.id || !row.secret ||

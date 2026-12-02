@@ -136,6 +136,12 @@ test('HTTP admin/origin/type gates; real export to validator and aborted request
   t.after(() => { server.closeAllConnections(); server.close(); });
   const origin = 'http://127.0.0.1:' + (server.address() as { port: number }).port;
   const send = (route: string, body?: Uint8Array, from = origin, content = 'application/zip') => fetch(origin + '/api/office-packages/' + route, { method: 'POST', headers: { Origin: from, 'Content-Type': content }, body: body as any });
+  for(const action of ['preview','import','operations','cancel','recover']) {
+    admin=false;assert.equal((await send(action,undefined,origin,'application/json')).status,403);
+    admin=true;assert.equal((await send(action,undefined,'http://wrong.example','application/json')).status,403);
+    assert.equal((await fetch(origin+'/api/office-packages/'+action)).status,405);
+  }
+  admin=false;
   assert.equal((await send('export?floor=docs')).status, 403); admin = true;
   assert.equal((await send('export?floor=docs', undefined, 'http://wrong.example')).status, 403);
   assert.equal((await fetch(origin + '/api/office-packages/export?floor=docs')).status, 405);

@@ -53,7 +53,7 @@ export function floorManagementPanel(initial = '') {
       field(t('Remote repository'), repo), h('p.setting-note', {}, state.configured ? t('Forgejo organization') + ' · ' + state.organization : t('Private Forgejo is not configured')),
       field(t('Workspace on the VM'), workspace), h('p.setting-note', {}, t('Choose a new folder under the workspace root. Its previous copy is kept.')),
       h('p.setting-note', {}, state.root), save);
-    const portable = officePackagePanel(floor?.id, () => !dirty && !busy);
+    const portable = officePackagePanel(floor?.id, () => !dirty && !busy, id=>{selected=id;void load(t('Office imported in pause'));});
     disposePackage = portable.dispose; body.append(portable.element);
     if (!floor) return;
     const keep = select(t('When removing this floor'), [{ id: 'keep', name: t('Keep remote repository') },

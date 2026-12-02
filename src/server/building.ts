@@ -153,6 +153,18 @@ export class Building {
     return def;
   }
 
+  /** An import reserves its new identity in its durable journal before creating external resources. */
+  attachImport(def: FloorDef) {
+    if (this.defs.length + this.pending().length >= MAX_FLOORS || this.defs.some(d => d.id === def.id || path.resolve(d.dir) === path.resolve(def.dir)))
+      throw Error('Ufficio gia presente o edificio pieno');
+    this.registry.attachImport(def);
+    this.defs=this.registry.read();
+  }
+  discardImport(def: FloorDef) {
+    this.registry.discardImport(def);
+    this.defs=this.registry.read();
+  }
+
   replace(def: FloorDef) {
     if (!this.defs.some(f => f.id === def.id)) throw Error('Piano non trovato');
     this.saveDefinitions(this.defs.map(f => f.id === def.id ? def : f));
