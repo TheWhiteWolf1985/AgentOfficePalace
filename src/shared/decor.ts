@@ -2,7 +2,7 @@ import { t as uiText } from './i18n.js';
 // Pictures people hang on the office walls. The server keeps the list; every browser draws them
 // in frames, loading each image through the office (GET /api/image), so any image host works.
 
-import { FLOOR, LOFT, WALL_HEIGHT } from './layout.js';
+import { FLOOR, MANAGER_ROOM, MEETING_ROOM, WALL_HEIGHT } from './layout.js';
 
 export type WallId = 'north' | 'south' | 'east' | 'west';
 
@@ -66,25 +66,21 @@ interface Zone {
   y1: number;
 }
 
-/** Underside of the loft's floor slab (see buildLoft in world/office/loft.ts). */
-const LOFT_UNDERSIDE = LOFT.y - 0.25;
-
-/**
- * Where pictures can hang; each one fits inside one of its wall's zones. The loft fills the
- * south-east corner, so the south and east walls run on under its floor and again up inside it.
- */
+// The two rooms occupy opposite ends of the south wall, at ground level.
 const ZONES: Record<WallId, Zone[]> = {
   north: [{ u0: FLOOR.minX, u1: FLOOR.maxX, y0: 0, y1: WALL_HEIGHT }],
-  west: [{ u0: FLOOR.minZ, u1: FLOOR.maxZ, y0: 0, y1: WALL_HEIGHT }],
+  west: [
+    { u0: FLOOR.minZ, u1: MEETING_ROOM.minZ, y0: 0, y1: WALL_HEIGHT },
+    { u0: MEETING_ROOM.minZ, u1: FLOOR.maxZ, y0: 0, y1: MEETING_ROOM.height },
+  ],
   south: [
-    { u0: FLOOR.minX, u1: FLOOR.maxX, y0: 0, y1: LOFT_UNDERSIDE },
-    { u0: FLOOR.minX, u1: LOFT.minX, y0: 0, y1: WALL_HEIGHT },
-    { u0: LOFT.minX, u1: LOFT.maxX, y0: LOFT.y, y1: LOFT.y + LOFT.height },
+    { u0: FLOOR.minX, u1: MEETING_ROOM.maxX, y0: 0, y1: MEETING_ROOM.height },
+    { u0: MEETING_ROOM.maxX, u1: MANAGER_ROOM.minX, y0: 0, y1: WALL_HEIGHT },
+    { u0: MANAGER_ROOM.minX, u1: FLOOR.maxX, y0: 0, y1: MANAGER_ROOM.height },
   ],
   east: [
-    { u0: FLOOR.minZ, u1: FLOOR.maxZ, y0: 0, y1: LOFT_UNDERSIDE },
-    { u0: FLOOR.minZ, u1: LOFT.minZ, y0: 0, y1: WALL_HEIGHT },
-    { u0: LOFT.minZ, u1: LOFT.maxZ, y0: LOFT.y, y1: LOFT.y + LOFT.height },
+    { u0: FLOOR.minZ, u1: MANAGER_ROOM.minZ, y0: 0, y1: WALL_HEIGHT },
+    { u0: MANAGER_ROOM.minZ, u1: FLOOR.maxZ, y0: 0, y1: MANAGER_ROOM.height },
   ],
 };
 

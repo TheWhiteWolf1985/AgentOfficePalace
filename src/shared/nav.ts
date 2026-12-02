@@ -3,7 +3,8 @@
 // An office floor built out into the back office (see WING) has more of it to get round: the office's
 // helpers take how many rows it's built out (`wing`), and each level gets a grid of its own.
 
-import { BEANBAGS, BOOKSHELF, DESK_SIZE, ELEVATOR, ELEVATOR_FRONT, FLOOR, KIOSK, LOFT, MEETING_ROOM, MEETING_SEATS, MEETING_TABLE, ROAD, STAIRS, WHITEBOARD, WING, builtDesks, plantsAt, wingLevel, wingMinZ, type DeskDef } from './layout.js';
+import { ELEVATOR, ELEVATOR_FRONT, FLOOR, KIOSK, ROAD, WING, builtDesks, wingLevel, wingMinZ, type DeskDef } from './layout.js';
+import { OFFICE_MODEL_DATA } from './office-model-data.js';
 import { GROUNDS } from './ground.js';
 
 export type Pt = [number, number];
@@ -51,51 +52,15 @@ export function deskPoint(d: DeskDef, t: number, s: number): Pt {
 
 /** What's in the way on the office floor, built out `wing` rows. The lounge and plants are placed by world/office/room.ts. */
 function obstacles(wing: number): Obstacles {
-  const rects: Rect[] = [];
-  const circles: Circle[] = [];
-  const hw = DESK_SIZE.width / 2;
-  const hd = DESK_SIZE.depth / 2;
-  for (const d of builtDesks(wing)) {
-    // Desks face ±z, so their tops are axis-aligned.
-    rects.push([d.x - hw, d.x + hw, d.z - hd, d.z + hd]);
-    const [cx, cz] = deskPoint(d, 0, 0.9);
-    circles.push([cx, cz, 0.35]); // the chair
-  }
-  rects.push([10, 11, -2.2, 2.2]); // couch
-  rects.push([12.2, 13.8, -0.8, 0.8]); // coffee table
-  circles.push([12.5, 3.5, 0.5], [14.5, -3.4, 0.5]); // beanbags
-  for (const [x, z, s] of plantsAt(wing)) circles.push([x, z, 0.3 * s]);
-  // The loft's posts, the stairs up to it, and the elevator shaft.
-  for (const x of [LOFT.minX + 0.15, (LOFT.minX + LOFT.maxX) / 2]) circles.push([x, LOFT.minZ + 0.15, 0.14]);
-  rects.push([STAIRS.fromX, STAIRS.toX, STAIRS.minZ - 0.1, STAIRS.maxZ]);
-  rects.push([ELEVATOR.x - ELEVATOR.width / 2, ELEVATOR.x + ELEVATOR.width / 2, FLOOR.minZ, ELEVATOR_FRONT]);
-  // The whiteboard on its wheels, as features/whiteboard/world.ts puts it.
-  rects.push([WHITEBOARD.x - WHITEBOARD.width / 2 - 0.2, WHITEBOARD.x + WHITEBOARD.width / 2 + 0.2, WHITEBOARD.z - 0.48, WHITEBOARD.z + 0.48]);
-  // The bookshelf against the south wall, as features/bookshelf/world.ts puts it.
-  rects.push([BOOKSHELF.x - BOOKSHELF.width / 2 - 0.04, BOOKSHELF.x + BOOKSHELF.width / 2 + 0.04, BOOKSHELF.z - BOOKSHELF.depth / 2 - 0.03, FLOOR.maxZ]);
-  // The overflow bean bags and their lap desks. They're only out while every desk is taken, but they
-
-  for (const b of BEANBAGS) {
-    const corners = [deskPoint(b, -0.62, -1.1), deskPoint(b, 0.62, -1.1), deskPoint(b, -0.62, 0.64), deskPoint(b, 0.62, 0.64)];
-    const xs = corners.map(([x]) => x);
-    const zs = corners.map(([, z]) => z);
-    rects.push([Math.min(...xs), Math.max(...xs), Math.min(...zs), Math.max(...zs)]);
-  }
-  // The meeting room under the loft: its glass walls, with the doorway in the north one, and the
-  // table with its chairs, as world/office/meeting-room.ts puts them.
-  const room = MEETING_ROOM;
-  const G = 0.06;
-  rects.push([room.minX - G, room.minX + G, room.minZ - G, room.maxZ]);
-  rects.push([room.minX - G, room.door.x0, room.minZ - G, room.minZ + G]);
-  rects.push([room.door.x1, room.maxX, room.minZ - G, room.minZ + G]);
-  const t = MEETING_TABLE;
-  rects.push([t.x - t.width / 2, t.x + t.width / 2, t.z - t.depth / 2, t.z + t.depth / 2]);
-  // Chairs tucked in at the table: just the middle of each, so there's a way round behind them, between
-  // their backs and the glass (or the back wall), which is one cell wide.
-  for (const d of MEETING_SEATS) {
-    const [cx, cz] = deskPoint(d, 0, 0.85);
-    circles.push([cx, cz, 0.18]);
-  }
+  // Use the same current solids as walking collision. Door leaves are omitted here:
+  // they open automatically on approach; permanent partitions still bound the route.
+  const solids = [...OFFICE_MODEL_DATA.colliders, ...OFFICE_MODEL_DATA.wings[wingLevel(wing)]];
+  const rects: Rect[] = solids.filter(c => c.top > .18 && c.bottom < 1.6)
+    .map(c => [c.minX, c.maxX, c.minZ, c.maxZ]);
+  rects.push([ELEVATOR.x-ELEVATOR.width/2, ELEVATOR.x+ELEVATOR.width/2, FLOOR.minZ, ELEVATOR_FRONT]);
+  const circles: Circle[] = builtDesks(wing).map(d => {
+    const [x,z] = deskPoint(d,0,.9); return [x,z,.3];
+  });
   return { rects, circles };
 }
 
@@ -261,6 +226,13 @@ export class NavGrid {
    * whichever side of its chair (its bean bag, its kiosk) is the shorter way.
    */
   wayFrom(seat: DeskDef, to: Pt): Pt[] {
+    if (seat.beanbag) {
+      // Optional seats can now be beside either room. Pick a clear dismount in
+      // every direction rather than stepping sideways through its partition.
+      const candidates = Array.from({ length: 16 }, (_, i): Pt => [seat.x + Math.cos(i*Math.PI/8)*1.05, seat.z + Math.sin(i*Math.PI/8)*1.05])
+        .filter(([x,z]) => this.walkable(x,z)).map(p => this.route(p,to));
+      if (candidates.length) return candidates.reduce((a,b) => pathLength(a) <= pathLength(b) ? a : b);
+    }
     const ways = [-1, 1].map((side) => {
       // Beside the chair and back from the desk into the aisle, off the bean bag and round behind it, or
       // out from behind the kiosk and round its front, into the room.
@@ -380,11 +352,6 @@ const WALK_OFF_X = GROUNDS.minX + 4;
 const IN_FROM: Pt = [ELEVATOR.x, ELEVATOR_FRONT + 0.5];
 
 export function wayToLift(seat: DeskDef, wing = 0, from?: Pt): Pt[] {
-  if (seat.y) {
-    const z = (STAIRS.minZ + STAIRS.maxZ) / 2;
-    const foot: Pt = [STAIRS.fromX - 0.6,z];
-    return [from ?? [seat.x,seat.z+1.25], [LOFT.minX+0.6,z], ...route(foot,IN_FROM,wing)];
-  }
   return from ? route(from, IN_FROM, wing) : officeNav(wing).wayFrom(seat, IN_FROM);
 }
 

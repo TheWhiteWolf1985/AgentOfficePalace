@@ -12,10 +12,14 @@ export function chiefDesk(base: THREE.Object3D): DeskView {
   // Replace the decorative screen with a UV-correct surface for the live terminal.
   const decorative = group.getObjectByName('Mesh_329');
   if (!decorative) throw Error('Office model is missing the chief monitor');
-  const monitor = new THREE.Mesh(new THREE.PlaneGeometry(0.82, 0.45),
+  const bounds = new THREE.Box3().setFromBufferAttribute((decorative as THREE.Mesh).geometry.getAttribute('position') as THREE.BufferAttribute);
+  const size = bounds.getSize(new THREE.Vector3());
+  const monitor = new THREE.Mesh(new THREE.PlaneGeometry(size.x, size.y),
     new THREE.MeshBasicMaterial({color:'#1b1d2e', toneMapped:false}));
   monitor.name = 'chief-monitor';
   monitor.position.copy(decorative.position);
+  monitor.quaternion.copy(decorative.quaternion);
+  monitor.scale.copy(decorative.scale);
   monitor.position.z += 0.007;
   decorative.removeFromParent();
   const laptopAnchor = new THREE.Object3D(), seatAnchor = new THREE.Object3D(), stage = new THREE.Object3D();

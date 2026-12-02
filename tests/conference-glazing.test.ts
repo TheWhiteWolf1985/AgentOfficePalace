@@ -8,33 +8,28 @@ import { applyConferenceGlazing } from '../src/client/world/conference-glazing.j
 test('all delivered exterior windows show through, while frames and interior materials are preserved', async () => {
   const file = readFileSync(new URL('../src/client/models/conference_room.glb', import.meta.url));
   const bytes = file.buffer.slice(file.byteOffset, file.byteOffset + file.byteLength);
-  const { scene } = await new GLTFLoader().parseAsync(bytes, '');
-  const before = new Map<THREE.Mesh, THREE.Material | THREE.Material[]>();
-  scene.traverse((node) => {
-    if (!(node instanceof THREE.Mesh)) return;
-    before.set(node, node.material);
-    node.castShadow = true;
-  });
+  const { scene } = await new GLTFLoader().register(() => ({name:'geometry-only-images',loadTexture:async()=>new THREE.Texture()})).parseAsync(bytes, '');
+  const before = new Map<THREE.Mesh, THREE.MeshStandardMaterial>();
+  scene.traverse(node => { if (node instanceof THREE.Mesh) before.set(node, node.material as THREE.MeshStandardMaterial); });
   applyConferenceGlazing(scene);
-  const sides = new Set<string>();
-  let reflections = 0;
+  let windows = 0, textured = 0;
   for (const [node, original] of before) {
-    const pane = /^window_(west|east|south)_\d/.exec(node.name);
-    const reflection = /^window_reflection_/.test(node.name);
-    if (pane || reflection) {
-      const mat = node.material as THREE.MeshBasicMaterial;
-      assert.ok(mat.isMeshBasicMaterial, node.name);
-      assert.ok(mat.transparent && mat.opacity > 0 && mat.opacity < 0.3, `${node.name}: a faint tint, not an opaque panel`);
-      assert.equal(mat.depthWrite, false, `${node.name}: does not hide the city behind it`);
-      assert.equal(node.castShadow, false, `${node.name}: no solid shadow from the pane`);
-      assert.equal(mat.side, THREE.FrontSide, `${node.name}: the exported box is not double blended`);
-      if (pane) sides.add(pane[1]);
-      else reflections++;
-    } else {
-      assert.equal(node.material, original, `${node.name}: preserve walls, furniture and partition glazing`);
-      assert.equal(node.castShadow, true, `${node.name}: preserve opaque shadow casting`);
+    const mat = node.material as THREE.MeshStandardMaterial;
+    assert.ok(mat.isMeshStandardMaterial, node.name);
+    assert.notEqual(mat, original);
+    assert.equal(mat.name, original.name);
+    assert.deepEqual(mat.color, original.color);
+    for (const key of ['map','normalMap','roughnessMap','metalnessMap','emissiveMap'] as const) assert.equal(mat[key],original[key]);
+    assert.equal(mat.roughness,original.roughness);assert.equal(mat.metalness,original.metalness);
+    assert.equal(mat.transparent,original.transparent);assert.equal(mat.opacity,original.opacity);
+    if(mat.normalMap) textured++;
+    if (/^window_(west|east|south)_\d/.test(node.name)) {
+      windows++;
+      assert.ok(mat.transparent && Math.abs(mat.opacity-.12)<1e-6);
     }
+    assert.equal(mat.depthWrite, !mat.transparent);
+    assert.equal(node.castShadow, !mat.transparent);
+    assert.ok(!node.name.startsWith('window_reflection_'));
   }
-  assert.deepEqual([...sides].sort(), ['east', 'south', 'west']);
-  assert.ok(reflections > 0);
+  assert.equal(windows,20);assert.ok(textured>0);
 });

@@ -12,7 +12,8 @@ import type { Collider } from '../src/client/world/types.js';
 
 async function asset(name: string) {
   const file = readFileSync(new URL(`../src/client/models/${name}.glb`, import.meta.url));
-  return (await new GLTFLoader().parseAsync(file.buffer.slice(file.byteOffset, file.byteOffset + file.byteLength), '')).scene;
+  const loader = new GLTFLoader().register(() => ({name:'geometry-only-images',loadTexture:async()=>new THREE.Texture()}));
+  return (await loader.parseAsync(file.buffer.slice(file.byteOffset, file.byteOffset + file.byteLength), '')).scene;
 }
 function metrics(root: THREE.Object3D) {
   let meshes = 0, triangles = 0;

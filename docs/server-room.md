@@ -6,8 +6,8 @@ Ascensore, elenco dei piani, menu, palette e vista 2D consentono di raggiungerla
 anche senza uffici. Aggiungere o rimuovere progetti non elimina gli spazi comuni.
 La posizione viene ripristinata nella stessa stanza alla riconnessione.
 
-La stanza usa la consegna v12 in `sala_server/`: 36 × 26 m, soffitto a 5,2 m,
-60 rack, sei estrattori statici, parete vetrata, due postazioni con sedute,
+La stanza usa la consegna Industrial del 1 dicembre 2026 in `sala_server/`, con identificatori v12 conservati: 36 × 26 m, soffitto a 5,2 m,
+60 rack, sei estrattori con rotori animati, parete vetrata, due postazioni con sedute,
 banco manutenzione e tre pannelli interni. Il GLB è già Y-up; soltanto i dati
 del manifest passano da Blender `(X,Y,Z)` a `(X,Z,-Y)`. Colori, UV, vetri e
 trasformazioni del modello rimangono quelli consegnati.
@@ -20,7 +20,7 @@ da uno dei due lati, lasciando visitabile la zona rack. Questo comportamento
 provvisorio non implementa controllo degli accessi o verifica di codici.
 
 Il tastierino e gli schermi delle postazioni mantengono la geometria predisposta.
-PIN, collegamenti ad agenti e animazione delle ventole sono interventi futuri.
+PIN e nuovi collegamenti ad agenti sono interventi separati dalla sostituzione grafica.
 I pannelli non diventano lavagne condivise degli uffici. La lavagna e la
 presentazione della Sala riunioni restano separate e operative.
 
@@ -78,8 +78,9 @@ sarà predisposto, preferire un socket filtrato che autorizzi solo questa lettur
 Un bind mount del socket marcato `read-only` non limita i comandi dell'API.
 
 Il modello completo si carica alla prima visita e viene riutilizzato. Dagli
-altri piani si scarica soltanto un involucro derivato da circa 147 KB, senza
-buffer di rack o attrezzature, rispetto ai circa 3,5 MB del GLB originale.
+altri piani si scarica soltanto un involucro derivato da 347304 byte, senza
+buffer di rack o attrezzature, rispetto ai 4548944 byte del GLB Industrial completo.
+Le immagini e i materiali PBR usati dall'involucro sono conservati.
 I materiali e i buffer dell'involucro sono condivisi fra le copie. Il batching
 del modello percorribile conserva la porta mobile, le sedute, il tastierino,
 gli schermi e i pannelli; le porte decorative dei rack sono statiche.
@@ -89,15 +90,14 @@ soletta, senza introdurre uno spazio vuoto alto quanto un piano ufficio.
 Per importare nuovamente la stessa consegna:
 
 ```sh
-python3 -B sala_server/verify_delivery.py
+python3 -B sala_server/scripts/verify_package.py sala_server
 python3 -B scripts/import-server-room.py
 npm run typecheck
 npm test
 npm run build
 ```
 
-L'import verifica i 25 elementi elencati nell'inventario originale (27 file
-complessivi), copia il GLB e genera `server-room-data.ts` e l'involucro compatto.
+L'import verifica l'inventario SHA-256 corrente, copia il GLB e genera `server-room-data.ts` e l'involucro compatto.
 Sorgenti Blender, manifest, script, viste e rapporti del produttore sono
 versionati senza modificarne i byte. `VALIDATION.json` rimane la dichiarazione
 del produttore: le prove applicative sono registrate separatamente.

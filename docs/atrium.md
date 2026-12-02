@@ -1,5 +1,7 @@
 # Atrio e ordine dei piani
 
+La versione corrente usa la consegna Industrial del 1 dicembre 2026, con materiali PBR incorporati. Pipeline, limiti e prove locali sono descritti in [Ambienti Industrial](industrial-environments.md).
+
 L'Atrio è il piano terra permanente (`@lobby`), accessibile dall'ascensore anche
 senza progetti. Gli uffici occupano i piani intermedi, dal primo in su, e la
 Sala server (`@server-room`) occupa il penultimo piano fisso, seguita dalla
@@ -35,14 +37,14 @@ lo stesso vetro trasparente degli uffici; meteo e ciclo giorno/notte proseguono
 all'esterno. La rappresentazione esterna dell'edificio include l'Atrio alla
 quota della strada, con gli uffici e la Sala riunioni sopra.
 
-Terreno e piazzale esterni lasciano libera l'impronta dell'edificio: il parquet
+Terreno e piazzale esterni lasciano libera l'impronta dell'edificio: il pavimento
 originale è a quota zero e i tre tappeti sono rialzati di pochi millimetri.
 Un piano esterno sovrapposto coprirebbe questi dettagli; la geometria del GLB
 rimane alla quota consegnata, senza compensazioni o spostamenti degli arredi.
 
 Per passare dall’Atrio agli altri piani si usa l’ascensore. L’importazione
-rimuove le due rampe, i pianerottoli, i sostegni e la scritta «SCALE / PIANI
-SUPERIORI» dal modello distribuito. Il parquet è percorribile a quota zero
+usa il modello corrente, gia privo delle due rampe, dei pianerottoli, dei sostegni e della scritta «SCALE / PIANI
+SUPERIORI». Il pavimento è percorribile a quota zero
 e il soffitto copre il vecchio vano scala.
 
 Per importare nuovamente la stessa consegna:
@@ -54,8 +56,7 @@ npm test
 npm run build
 ```
 
-L'import verifica i 22 elementi elencati dal manifest del pacchetto (24 file
-complessivi, inclusi i rapporti di copia), conserva GLB/Blender originali e
+L'import verifica l'inventario SHA-256 del pacchetto corrente, conserva GLB/Blender originali e
 genera `src/client/models/atrium.glb` e `src/shared/atrium-data.ts`. I rapporti del produttore non vengono
 riscritti: i limiti delle sue verifiche restano distinti dai test applicativi.
 

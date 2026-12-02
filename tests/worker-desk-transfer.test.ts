@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { Arrivals } from '../src/client/features/workers/leaving.js';
 import type { Worker } from '../src/client/world/character/worker.js';
 import type { DeskView } from '../src/client/world/types.js';
-import { CHIEF_DESK, DESKS, LOFT, STAIRS, WING_DESKS, type DeskDef } from '../src/shared/layout.js';
+import { CHIEF_DESK, DESKS, MANAGER_ROOM, WING_DESKS, type DeskDef } from '../src/shared/layout.js';
 import { officeNav, wayToLift, type Pt } from '../src/shared/nav.js';
 
 function seat(def: DeskDef, scene: THREE.Object3D): DeskView {
@@ -50,20 +50,23 @@ test('removing a walking agent starts its exit route at its current position', (
   assert.deepEqual(wayToLift(DESKS[0], 0, here)[0], here);
 });
 
-test('a promotion and demotion walk through the loft stairs and arrive at the correct elevation', () => {
+test('a promotion and demotion walk through the chief room door at ground level', () => {
   const scene=new THREE.Scene(), origin=seat(DESKS[0],scene), chief=seat(CHIEF_DESK,scene);
   const model={root:new THREE.Group(),walking:false,stopDancing(){}} as Worker;
-  const ground=(x:number,z:number)=>x>=LOFT.minX && z>=LOFT.minZ ? LOFT.y :
-    z>=STAIRS.minZ && x>=STAIRS.fromX && x<=STAIRS.toX ? (x-STAIRS.fromX)/(STAIRS.toX-STAIRS.fromX)*LOFT.y : 0;
-  const moves=new Arrivals(scene,(x,z)=>ground(x,z),()=>{},()=>{throw Error('Unexpected elevator arrival');});
+  const moves=new Arrivals(scene,()=>0,()=>{},()=>{throw Error('Unexpected elevator arrival');});
   origin.seatAnchor.add(model.root);
   for(const [from,to] of [[origin,chief],[chief,origin]]) {
     moves.transfer(model,from,to,officeNav());
-    let climbed=false;
-    for(let n=0;n<1800;n++){moves.update(1/30);const p=model.root.getWorldPosition(new THREE.Vector3());if(p.y>0.5 && p.x>STAIRS.fromX && p.x<STAIRS.toX)climbed=true;}
-    assert.equal(climbed,true);
+    let highest=0;
+    for(let n=0;n<1800;n++){moves.update(1/30);highest=Math.max(highest,model.root.getWorldPosition(new THREE.Vector3()).y);}
+    assert.ok(highest<1,'no ascent to the removed loft');
     assert.equal(model.root.parent,to.seatAnchor);
     assert.equal(model.walking,false);
   }
-  assert.ok(wayToLift(CHIEF_DESK).some(([x,z])=>x===LOFT.minX+0.6 && z===12.1));
+  const route=wayToLift(CHIEF_DESK);
+  const crossing=route.findIndex(([x],i)=>i>0&&route[i-1][0]>MANAGER_ROOM.minX&&x<MANAGER_ROOM.minX);
+  assert.ok(crossing>0,'route leaves through the west door');
+  const [a,b]=[route[crossing-1],route[crossing]];
+  const z=a[1]+(b[1]-a[1])*(MANAGER_ROOM.minX-a[0])/(b[0]-a[0]);
+  assert.ok(z>11.2&&z<12.7,'route crosses the door opening');
 });

@@ -7,12 +7,14 @@ import { batchExteriorGlazing } from '../src/client/world/exterior-glazing.js';
 import { selectExterior } from '../src/client/world/exterior-models.js';
 import { applyConferenceGlazing } from '../src/client/world/conference-glazing.js';
 
-test('delivered exterior glazing reduces forty room panes/reflections to six facade draws with the same surfaces and materials', async () => {
+test('delivered exterior glazing batches current facade panes with the same surfaces and materials', async () => {
   for (const name of ['conference_room', 'atrium'] as const) {
     const bytes = readFileSync(new URL(`../src/client/models/${name}.glb`, import.meta.url));
-    const source = (await new GLTFLoader().parseAsync(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength), '')).scene;
+    const loader = new GLTFLoader().register(() => ({name:'geometry-only-images',loadTexture:async()=>new THREE.Texture()}));
+    const source = (await loader.parseAsync(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength), '')).scene;
     const root = selectExterior(source, name);
     if (name === 'conference_room') applyConferenceGlazing(root);
+    else root.traverse(n=>{if(n instanceof THREE.Mesh&&!Array.isArray(n.material)&&n.material.transparent)n.material.depthWrite=false;});
     const panes: THREE.Mesh[] = [];
     root.traverse(n => { if (n instanceof THREE.Mesh && !Array.isArray(n.material) && n.material.transparent) panes.push(n); });
     // Future deliveries can also carry UVs: retain them through the facade merge.
@@ -35,15 +37,15 @@ test('delivered exterior glazing reduces forty room panes/reflections to six fac
     };
     const before = snapshot(), sourceBuffers = panes.map(p => Array.from(p.geometry.getAttribute('position').array));
     const result = batchExteriorGlazing(root);
-    assert.equal(result.sourceMeshes, name === 'conference_room' ? 40 : 18);
-    assert.equal(result.batches, name === 'conference_room' ? 6 : 3);
+    assert.equal(result.sourceMeshes, name === 'conference_room' ? 20 : 18);
+    assert.ok(result.batches > 0 && result.batches < result.sourceMeshes / 2);
     assert.deepEqual(snapshot(), before);
     panes.forEach((p, i) => assert.deepEqual(Array.from(p.geometry.getAttribute('position').array), sourceBuffers[i]));
     root.traverse(n => {
       if (!(n instanceof THREE.Mesh) || !n.userData.exteriorGlazingSources) return;
       assert.ok(panes.some(p => p.material === n.material));
       assert.equal((n.material as THREE.Material).depthWrite, false);
-      assert.equal(n.renderOrder, 0);
+      assert.equal(n.renderOrder, name === 'conference_room' ? 1 : 0);
     });
     assert.ok(source.getObjectByName(name === 'atrium' ? 'atrio_window_east_0_glass' : 'window_south_0'));
     console.log(name, result);

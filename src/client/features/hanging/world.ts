@@ -1,7 +1,7 @@
 import { t as uiText } from '../../../shared/i18n';
 import * as THREE from 'three';
 import { FRAMES, FRAME_BORDER, WALLS, frameRect, wallPose, wallTop, type Decoration, type WallId, type WallRect } from '../../../shared/decor';
-import { FLOOR, LOFT } from '../../../shared/layout';
+import { FLOOR, MANAGER_ROOM, MEETING_ROOM } from '../../../shared/layout';
 import type { Interactable } from '../../world/types';
 import { toon } from '../../world/toon';
 
@@ -344,12 +344,11 @@ export function aimAtWall(ray: THREE.Ray, maxDist = 60): { wall: WallId; u: numb
   const d = ray.direction;
   // Only from inside: out on the balcony or down on the street, the walls face the other way.
   if (o.x < FLOOR.minX || o.x > FLOOR.maxX || o.z < FLOOR.minZ || o.z > FLOOR.maxZ || o.y < 0) return null;
-  // The loft's floor hides whatever is past it, from above or below.
-  if (d.y !== 0) {
-    const t = (LOFT.y - 0.12 - o.y) / d.y;
-    const x = o.x + d.x * t;
-    const z = o.z + d.z * t;
-    if (t > 0 && x > LOFT.minX && x < LOFT.maxX && z > LOFT.minZ && z < LOFT.maxZ) maxDist = Math.min(maxDist, t);
+  // The opaque room ceilings hide the walls above them.
+  if (d.y !== 0) for (const room of [MANAGER_ROOM, MEETING_ROOM]) {
+    const t = (room.height - o.y) / d.y;
+    const x = o.x + d.x*t, z = o.z + d.z*t;
+    if (t > 0 && x > room.minX && x < room.maxX && z > room.minZ && z < room.maxZ) maxDist = Math.min(maxDist,t);
   }
   const hits: [WallId, number][] = [];
   if (d.z < 0) hits.push(['north', (FLOOR.minZ - o.z) / d.z]);

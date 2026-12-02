@@ -6,6 +6,7 @@ import { buildCompanyExterior } from '../../world/company-exterior';
 import { buildElevator } from '../../world/elevator';
 import { model } from '../../world/models';
 import { prepareServerRoom } from '../../world/server-room-materials';
+import { industrialLighting } from '../../world/industrial-materials';
 import { batchStaticMeshes } from '../../world/static-batches';
 import type { NightParts } from '../../world/outside';
 import type { Collider, Interactable } from '../../world/types';
@@ -40,9 +41,18 @@ export function buildServerRoom(night: NightParts) {
   }
   group.add(targets);
   const exterior = buildCompanyExterior(night, 'server');
-  group.add(exterior.group, new THREE.AmbientLight('#fff2dc', 1.4));
+  group.add(exterior.group, industrialLighting(SERVER_ROOM_DATA.height));
   const passage = colliders[SERVER_ROOM_COLLIDERS.findIndex(c => c.role === 'access_door')];
-  const closedTop = passage.top;
+  if (!door || !passage) throw new Error('Missing server access door');
+  const closedAngle = door.rotation.y;
+  const doorBounds = new THREE.Box3();
+  const syncDoor = () => {
+    door.updateWorldMatrix(true,true);
+    doorBounds.setFromObject(door);
+    Object.assign(passage, {minX:doorBounds.min.x,maxX:doorBounds.max.x,minZ:doorBounds.min.z,maxZ:doorBounds.max.z,bottom:doorBounds.min.y,top:doorBounds.max.y});
+  };
+  syncDoor();
+  const rotors = [...preserved].filter(name=>name.endsWith('_rotor')).map(name=>room.scene.getObjectByName(name)).filter((n): n is THREE.Object3D=>!!n);
   let open = 0, hold = 0;
   // Navigation is available now; the modeled keypad and monitoring surfaces are not yet wired.
   const update = (dt: number, people: Iterable<{ x: number; y: number; z: number }>) => {
@@ -50,8 +60,9 @@ export function buildServerRoom(night: NightParts) {
     const nearby = [...people].some(p => p.y < 2 && Math.abs(p.x - SERVER_ROOM_DATA.door.hinge.x) < 2.4 && Math.abs(p.z) < 2.2);
     hold = nearby ? 1.8 : Math.max(0, hold-dt);
     open += ((hold > 0 ? 1 : 0)-open) * (1-Math.exp(-dt*8));
-    if (door) door.rotation.y = open*SERVER_ROOM_DATA.door.angle;
-    passage.top = open > .8 ? -10 : closedTop;
+    door.rotation.y = closedAngle+open*SERVER_ROOM_DATA.door.angle;
+    syncDoor();
+    for (const rotor of rotors) rotor.rotation.y += Math.min(dt,.1)*2.6;
   };
   return { group, colliders, interactables, elevator, exterior, panels, update, pickables: [room.scene, elevator.group, targets] };
 }

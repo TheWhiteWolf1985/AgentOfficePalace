@@ -53,7 +53,8 @@ test('batching preserves transformed positions, normals, UVs and source geometry
 test('real room assets lose static draw objects while preserving bounds, triangles, rugs and occlusion distances', async () => {
   for (const name of ['atrium', 'conference_room']) {
     const file = readFileSync(new URL(`../src/client/models/${name}.glb`, import.meta.url));
-    const { scene } = await new GLTFLoader().parseAsync(file.buffer.slice(file.byteOffset, file.byteOffset + file.byteLength), '');
+    const loader = new GLTFLoader().register(() => ({name:'geometry-only-images',loadTexture:async()=>new THREE.Texture()}));
+    const { scene } = await loader.parseAsync(file.buffer.slice(file.byteOffset, file.byteOffset + file.byteLength), '');
     const before = metrics(scene);
     const rays = [[0.3, 9], [0, -5], [-7.8, 1.7], [7.8, 1.7], [0, 0], [10, 5]].map(([x,z]) => new THREE.Raycaster(new THREE.Vector3(x, 10, z), new THREE.Vector3(0,-1,0)));
     scene.updateMatrixWorld(true); const hits = rays.map(ray => ray.intersectObject(scene, true).map(hit => hit.distance));

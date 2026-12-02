@@ -1,12 +1,13 @@
 import * as THREE from 'three';
-import { BEANBAGS, DESK_BY_ID, MEETING_ROOM, WHITEBOARD, deskSeat, wingLevel } from '../../../shared/layout';
+import { BEANBAGS, DESK_BY_ID, MANAGER_ROOM, MEETING_ROOM, WHITEBOARD, deskSeat, wingLevel } from '../../../shared/layout';
+import { OFFICE_MODEL_DATA } from '../../../shared/office-model-data';
 import { FLOOR_PALETTES, type FloorPalette } from '../../../shared/floors';
 import { createWhiteboardSurface } from '../../features/whiteboard/surface';
 import { model, type ModelName } from '../models';
 import { batchStaticMeshes } from '../static-batches';
 import type { OfficeResources } from '../deferred-office';
 import type { DeskView, Interactable, Collider } from '../types';
-import geometry from './office-colliders.json';
+import { prepareIndustrial } from '../industrial-materials';
 import { vacancyMarker } from './seats';
 import { chiefDesk } from './chief-desk';
 
@@ -34,13 +35,15 @@ function surface(root: THREE.Object3D, name: string) {
 export function buildRoomModel({ group, desks, colliders, interactables }: OfficeResources) {
   const base = load('office_base');
   // The application supplies the operating elevator, with sliding doors, collision and live floor sign.
-  const elevatorModel = required(base, 'Ascensore');
-  elevatorModel.removeFromParent();
+  const elevatorModel = base.getObjectByName('Ascensore');
+  elevatorModel?.removeFromParent();
   const wings = [required(base, 'Ala_0'), load('office_wing_one'), load('office_wing_two')];
   const overflow = load('office_overflow');
-  group.add(base, wings[1], wings[2], overflow);
+  const connections = [load('office_first'), load('office_middle'), load('office_last')];
+  group.add(base, wings[1], wings[2], overflow, ...connections);
   const palette = new Map<THREE.MeshStandardMaterial, THREE.MeshStandardMaterial>();
-  for (const root of [base, wings[1], wings[2], overflow]) {
+  for (const root of [base, wings[1], wings[2], overflow, ...connections]) {
+    prepareIndustrial(root);
     root.traverse(node => {
       if (!(node instanceof THREE.Mesh)) return;
       const prepare = (mat: THREE.MeshStandardMaterial) => {
@@ -85,7 +88,7 @@ export function buildRoomModel({ group, desks, colliders, interactables }: Offic
       if (def?.id === chief.def.id) return;
       if (!def) {
         const it = node.userData.interazione as Interactable | undefined;
-        // The Blender whiteboard moved; its exported interaction still contains the old world position.
+        // The board keeps its semantic identity; bind interaction to its current surface position.
         if (it) register(node, it.kind === 'whiteboard' ? { ...it, x: WHITEBOARD.x, z: WHITEBOARD.z + 1.7 } : it);
         return;
       }
@@ -100,7 +103,7 @@ export function buildRoomModel({ group, desks, colliders, interactables }: Offic
       desks.set(def.id, view);
     });
   }
-  colliders.push(...geometry.fixed);
+  colliders.push(...OFFICE_MODEL_DATA.colliders.map(c => ({ ...c })));
   let wingColliders: Collider[] = [];
   const removeCollider = (c: Collider) => {
     const at = colliders.indexOf(c);
@@ -118,7 +121,7 @@ export function buildRoomModel({ group, desks, colliders, interactables }: Offic
       byDesk.get(view.def.id)!.off = !view.group.visible;
     }
     wingColliders.forEach(removeCollider);
-    wingColliders = [geometry.closed, geometry.one, geometry.two][level];
+    wingColliders = OFFICE_MODEL_DATA.wings[level].map(c => ({ ...c }));
     colliders.push(...wingColliders);
   } };
   wing.set(0);
@@ -126,6 +129,11 @@ export function buildRoomModel({ group, desks, colliders, interactables }: Offic
     desks.get(def.id)!.group.visible = false;
     byDesk.get(def.id)!.off = true;
   }
+  group.updateMatrixWorld(true);
+  const bagColliders = BEANBAGS.map(def => {
+    const bounds = new THREE.Box3().setFromObject(desks.get(def.id)!.group);
+    return { minX: bounds.min.x, maxX: bounds.max.x, minZ: bounds.min.z, maxZ: bounds.max.z, bottom: 0, top: bounds.max.y };
+  });
   const setBeanbags = (out: Set<string>) => {
     const appeared: Collider[] = [];
     BEANBAGS.forEach((def, i) => {
@@ -134,7 +142,7 @@ export function buildRoomModel({ group, desks, colliders, interactables }: Offic
       if (view.group.visible === visible) return;
       view.group.visible = visible;
       byDesk.get(def.id)!.off = !visible;
-      const collider = geometry.bags[i];
+      const collider = bagColliders[i];
       if (visible) { colliders.push(collider); appeared.push(collider); }
       else removeCollider(collider);
     });
@@ -146,22 +154,50 @@ export function buildRoomModel({ group, desks, colliders, interactables }: Offic
   const whiteboard = createWhiteboardSurface(WHITEBOARD.width, WHITEBOARD.height);
   surface(base, 'lavagna_condivisa').material = whiteboard.material;
   const leaves = ['anta_saletta_sx', 'anta_saletta_dx'].map(name => required(base, name));
+  const managerDoor = required(base, 'anta_capo_terra');
+  const managerClosed = managerDoor.rotation.y;
   const closed = leaves.map(leaf => leaf.position.x);
   const center = (MEETING_ROOM.door.x0 + MEETING_ROOM.door.x1) / 2;
-  let openness = 0;
+  let openness = 0, managerOpen = 0;
+  const doorColliders: Collider[] = [...leaves, managerDoor].map(() => ({ minX: 0, maxX: 0, minZ: 0, maxZ: 0, top: 0, bottom: 0 }));
+  colliders.push(...doorColliders);
+  const doorBounds = new THREE.Box3();
+  const syncDoors = () => [...leaves, managerDoor].forEach((leaf, i) => {
+    leaf.updateWorldMatrix(true, true);
+    doorBounds.setFromObject(leaf);
+    Object.assign(doorColliders[i], { minX: doorBounds.min.x, maxX: doorBounds.max.x, minZ: doorBounds.min.z, maxZ: doorBounds.max.z, bottom: doorBounds.min.y, top: doorBounds.max.y });
+  });
+  syncDoors();
+  const originalConnections = required(base, 'Collegamenti_ufficio_unico');
+  const originalCeiling = required(base, 'Soffitto_amovibile');
+  const setConnections = (index: number, count: number) => {
+    const single = count <= 1;
+    originalConnections.visible = single;
+    originalCeiling.visible = single;
+    const active = index <= 0 ? 0 : index >= count - 1 ? 2 : 1;
+    connections.forEach((root, i) => root.visible = !single && i === active);
+  };
+  setConnections(0, 1);
   const update = (t: number, dt: number, people: Iterable<{x: number; y: number; z: number}>) => {
-    let near = false;
-    for (const p of people) if (Math.abs(p.y) < 1.6 && Math.hypot(p.x - center, p.z - MEETING_ROOM.minZ) < 2.4) { near = true; break; }
+    const previousOpen = openness, previousManager = managerOpen;
+    let near = false, nearManager = false;
+    for (const p of people) if (Math.abs(p.y) < 1.6) {
+      if (Math.hypot(p.x - center, p.z - MEETING_ROOM.minZ) < 2.4) near = true;
+      if (Math.hypot(p.x - MANAGER_ROOM.door.x, p.z - MANAGER_ROOM.door.z) < 2.4) nearManager = true;
+    }
     openness = near ? Math.min(1, openness + dt * 2.5) : Math.max(0, openness - dt * 1.6);
     const offset = openness * openness * (3 - 2 * openness) * ((MEETING_ROOM.door.x1 - MEETING_ROOM.door.x0) / 2 - 0.06);
     leaves.forEach((leaf, i) => leaf.position.x = closed[i] + (i ? offset : -offset));
+    managerOpen = nearManager ? Math.min(1, managerOpen + dt * 2.5) : Math.max(0, managerOpen - dt * 1.6);
+    managerDoor.rotation.y = managerClosed + managerOpen * managerOpen * (3 - 2 * managerOpen) * OFFICE_MODEL_DATA.doors.anta_capo_terra.proposed_open_angle_rad;
+    if (previousOpen !== openness || previousManager !== managerOpen) syncDoors();
     for (const d of desks.values()) if (d.vacancy.visible && d.group.visible && !d.def.room) {
       d.vacancy.position.y = d.vacancyY + Math.sin(t * 2 + d.def.x) * 0.06;
       d.vacancy.rotation.y = t * 1.2;
     }
   };
   // Batch each independently switchable collection in its own coordinate frame.
-  const protectedNames = new Set(leaves.map(node => node.name));
+  const protectedNames = new Set([...leaves, managerDoor, originalConnections, originalCeiling].map(node => node.name));
   for (const root of [...base.children, ...wings.slice(1)]) batchStaticMeshes(root, protectedNames);
-  return { elevatorModel, wing, setWing: wing.set.bind(wing), setBeanbags, setLook, update, boardMeshes, meetingBoard, meetingSign, tvScreen, whiteboard };
+  return { elevatorModel, wing, setConnections, setWing: wing.set.bind(wing), setBeanbags, setLook, update, boardMeshes, meetingBoard, meetingSign, tvScreen, whiteboard };
 }

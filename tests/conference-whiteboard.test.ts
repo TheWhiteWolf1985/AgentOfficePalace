@@ -11,7 +11,7 @@ import { blockerAt } from '../src/client/player/collide.js';
 
 test('the real delivered face gets one unlit correctly oriented texture and a reachable front target', async () => {
   const data = readFileSync(new URL('../src/client/models/conference_room.glb', import.meta.url));
-  const { scene } = await new GLTFLoader().parseAsync(data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength), '');
+  const { scene } = await new GLTFLoader().register(() => ({name: 'geometry-only-images', loadTexture: async () => new THREE.Texture()})).parseAsync(data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength), '');
   const face = scene.getObjectByName('whiteboard_surface') as THREE.Mesh;
   const geometry = face.geometry, uv = Array.from(geometry.getAttribute('uv').array);
   const materials = new Map<THREE.Mesh, THREE.Material | THREE.Material[]>();

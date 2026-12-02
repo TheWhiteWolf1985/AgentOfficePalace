@@ -1,6 +1,6 @@
 import type * as THREE from 'three';
 import type { FloorPalette } from '../../shared/floors';
-import { LOFT, WALL_HEIGHT, WALL_T, FLOOR, type DeskDef } from '../../shared/layout';
+import { MANAGER_ROOM, MEETING_ROOM, WALL_HEIGHT, WALL_T, FLOOR, type DeskDef } from '../../shared/layout';
 import { OFFICE_PLAN, type BoardKey, type MapPlan } from '../../shared/maps';
 import { officeNav, wayIn, wayToLift, type NavGrid, type Pt } from '../../shared/nav';
 import type { Area } from './confetti';
@@ -37,8 +37,8 @@ export interface World {
 
 /** Where confetti rains from over (x, z) downstairs in the office: the ceiling, or under the loft, the underside of its floor. */
 function ceilingOver(x: number, z: number): number {
-  const loft = x > LOFT.minX && x < LOFT.maxX && z > LOFT.minZ && z < LOFT.maxZ;
-  return loft ? LOFT.y - 0.35 : WALL_HEIGHT - 0.1;
+  const room = [MANAGER_ROOM, MEETING_ROOM].find(r => x > r.minX && x < r.maxX && z > r.minZ && z < r.maxZ);
+  return (room?.height ?? WALL_HEIGHT) - .1;
 }
 
 /**
@@ -66,7 +66,6 @@ export function officeWorld(office: Office, wing: () => number): World {
     },
     rain: [
       { area: FLOOR, top: ceilingOver },
-      { area: LOFT, top: () => LOFT.y + LOFT.height - 0.1 },
     ],
     room: { wall: WALL_T, enclosed: false },
     setBeanbags: (out) => office.setBeanbags(out),

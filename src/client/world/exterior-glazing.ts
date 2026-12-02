@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { deinterleaveGeometry, mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
-const materials = new Set(['mat_glass_blue', 'mat_glass_reflection', 'atrio_mat_glass']);
+const materials = new Set(['mat_glass_blue', 'mat_glass_reflection', 'riunioni_ind_vetro_trasparente', 'atrio_mat_glass', 'atrio_ind_vetro_trasparente', 'server_v12_access_mat_glass']);
 const axes = ['x', 'y', 'z'] as const;
 
 /** Only the derived exterior: disjoint panes on one facade share a draw, never different glass planes. */

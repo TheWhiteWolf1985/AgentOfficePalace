@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { BALCONY, BALCONY_DOOR, ELEVATOR, ELEVATOR_FRONT, EXIT_DOOR, EXIT_STAIRS, FLOOR, MEETING_ROOM, MEETING_SEATS, PARACHUTE, ROAD, SEATS, STATIONS, WHITEBOARD, WING, deskBuilt, wingMinZ, type DeskDef } from '../src/shared/layout.js';
+import { BALCONY, BALCONY_DOOR, CHIEF_DESK, ELEVATOR, ELEVATOR_FRONT, EXIT_DOOR, EXIT_STAIRS, FLOOR, MEETING_ROOM, MEETING_SEATS, PARACHUTE, ROAD, SEATS, STATIONS, WHITEBOARD, WING, deskBuilt, wingMinZ, type DeskDef } from '../src/shared/layout.js';
 import { route, walkable, wayToLift, wayIn, type Pt } from '../src/shared/nav.js';
 
 test('the former counter and appliance footprints are open on every office layout', () => {
@@ -23,7 +23,7 @@ test('workers cross the former whiteboard area and avoid its new position beside
 });
 
 /** Every place a worker can be on a floor built out `wing` rows, at each build-out there is. */
-const everywhere = (): [DeskDef, number][] => Array.from({ length: WING.rows + 1 }, (_, wing) => [...SEATS, ...STATIONS, ...MEETING_SEATS].filter((d) => deskBuilt(d, wing)).map((d): [DeskDef, number] => [d, wing])).flat();
+const everywhere = (): [DeskDef, number][] => Array.from({ length: WING.rows + 1 }, (_, wing) => [...SEATS, ...STATIONS, ...MEETING_SEATS, CHIEF_DESK].filter((d) => deskBuilt(d, wing)).map((d): [DeskDef, number] => [d, wing])).flat();
 
 test('departing from every available seat on each wing reaches the elevator on walkable floor', () => {
   for (const [seat, wing] of everywhere()) {

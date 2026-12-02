@@ -3,6 +3,7 @@ import { ATRIUM_SEATING } from './atrium.js';
 import { LOBBY, ROOF, SERVER_ROOM } from './rooftop.js';
 import { CONFERENCE_SEATING } from './conference-room.js';
 import { t as uiText } from './i18n.js';
+import { OFFICE_MODEL_DATA } from './office-model-data.js';
 // Static office layout shared by the server (validation) and client (rendering).
 // Units are meters; +y is up. The office floor spans FLOOR.minX..maxX / minZ..maxZ at y = 0,
 // above the permanent atrium, whose floor is level with the street (STREET_Y).
@@ -173,7 +174,7 @@ export const LOFT = { minX: 9, maxX: FLOOR.maxX, minZ: 8, maxZ: FLOOR.maxZ, y: 3
 export const STAIRS = { fromX: 3, toX: LOFT.minX, minZ: 11.2, maxZ: FLOOR.maxZ, steps: 15 } as const;
 
 /** Reserved for the office chief, outside the pool used by ordinary hiring. */
-export const CHIEF_DESK: DeskDef = { id: 'chief-desk', x: 14, y: LOFT.y, z: 10.2, rotY: 0, label: uiText('Office chief desk') };
+export const CHIEF_DESK: DeskDef = { id: 'chief-desk', x: 14, y: 0, z: 10.2, rotY: 0, label: uiText('Office chief desk') };
 
 /**
  * The meeting room: glass walls round the space under the boss office, from the loft's posts to the
@@ -181,8 +182,9 @@ export const CHIEF_DESK: DeskDef = { id: 'chief-desk', x: 14, y: LOFT.y, z: 10.2
  * MEETING_SEATS and server/meetings.ts). The glass stops under the loft's floor; the door is in the
  * north wall, facing the lounge.
  */
-export const MEETING_ROOM = { minX: LOFT.minX + 0.15, maxX: FLOOR.maxX, minZ: LOFT.minZ + 0.15, maxZ: FLOOR.maxZ, height: LOFT.y - 0.25, door: { x0: 10, x1: 11.4 } } as const;
-export const MEETING_TABLE = { x: 13.7, z: 10.5, width: 4.2, depth: 1.7, height: 0.76 } as const;
+export const MANAGER_ROOM = { minX: 9, maxX: 18, minZ: 8, maxZ: 13, height: 3.5, door: { x: 9.06, z: 12.1 } } as const;
+export const MEETING_ROOM = { minX: -18, maxX: -10.75, minZ: 8.15, maxZ: 13, height: 3.5, door: { x0: -17, x1: -15.6 } } as const;
+export const MEETING_TABLE = { x: -13.3, z: 10.5, width: 4.2, depth: 1.7, height: 0.76 } as const;
 /**
  * A laptop at the meeting table: its size next to the model's, and how far toward its chair it lies
  * from the place (x, z) it's at. With the place this far in from the table's edge, two open laptops
@@ -202,9 +204,9 @@ export const MEETING_SEATS: DeskDef[] = (
     [MEETING_TABLE.x + 1.15, MEETING_TABLE.z - MEETING_TABLE.depth / 2 + MEETING_LAPTOP.in, Math.PI],
     [MEETING_TABLE.x + 1.15, MEETING_TABLE.z + MEETING_TABLE.depth / 2 - MEETING_LAPTOP.in, 0],
   ] as const
-).map(([x, z, rotY], i) => ({ id: `meeting-${i + 1}`, x, z, rotY, label: i === 0 ? uiText('Head of the table') : uiText`Meeting chair ${i + 1}`, room: true }));
+).map((_, i) => ({ id: `meeting-${i + 1}`, ...OFFICE_MODEL_DATA.seats[`meeting-${i + 1}` as keyof typeof OFFICE_MODEL_DATA.seats], label: i === 0 ? uiText('Head of the table') : uiText`Meeting chair ${i + 1}`, room: true }));
 /** The board on the meeting room's back (south) wall that shows the meeting's output file as it's written. */
-export const MEETING_BOARD = { x: MEETING_TABLE.x, y: 1.95, z: FLOOR.maxZ - 0.08, width: 3.6, height: 1.2 } as const;
+export const MEETING_BOARD = OFFICE_MODEL_DATA.surfaces.riunioni;
 
 /** Any place a worker can be by id: the seats (the back office's included), the board agents' kiosks and the meeting room's chairs. */
 export const DESK_BY_ID = new Map([...SEATS, ...STATIONS, ...MEETING_SEATS, CHIEF_DESK].map((d) => [d.id, d]));
@@ -348,12 +350,12 @@ export interface Opening {
   y1: number;
 }
 
-/** Windows you can see out of, and the loft's two, which sit higher up. */
+/** Perimeter windows, including the chief room at ground level. */
 export const WINDOWS: Opening[] = [
   ...[-14, -9, 1].map((u) => ({ wall: 'south' as const, u, width: 3, y0: 1.1, y1: 3.3 })),
   ...[-9, -3, 3].map((u) => ({ wall: 'west' as const, u, width: 3, y0: 1.1, y1: 3.3 })),
-  { wall: 'south', u: LOFT.minX + 2, width: 2.8, y0: LOFT.y + 0.9, y1: LOFT.y + 2.5 },
-  { wall: 'east', u: (LOFT.minZ + LOFT.maxZ) / 2, width: 2.8, y0: LOFT.y + 0.9, y1: LOFT.y + 2.5 },
+  { wall: 'south', u: MANAGER_ROOM.minX + 2, width: 2.8, y0: 0.9, y1: 2.5 },
+  { wall: 'east', u: (MANAGER_ROOM.minZ + MANAGER_ROOM.maxZ) / 2, width: 2.8, y0: 0.9, y1: 2.5 },
 ];
 
 /**
@@ -442,7 +444,7 @@ export const SEATING: SeatDef[] = [
   { id: 'lounge-beanbag-1', label: uiText('🫘 Beanbag'), x: 12.5, y: 0, z: 3.5, rotY: Math.atan2(TV.x - 12.5, TV.z - 3.5), places: [0], hips: 0.42, depth: -0.1, out: 1.2 },
   { id: 'lounge-beanbag-2', label: uiText('🫘 Beanbag'), x: 14.5, y: 0, z: -3.4, rotY: Math.atan2(TV.x - 14.5, TV.z + 3.4), places: [0], hips: 0.42, depth: -0.1, out: 1.2 },
   // The loft couch stays available to visitors. The chief's chair is a worker workstation.
-  { id: 'loft-couch', label: uiText('🛋️ Couch'), x: LOFT.maxX - 0.65, y: LOFT.y, z: (LOFT.minZ + LOFT.maxZ) / 2, rotY: -Math.PI / 2, places: [-0.5, 0.5], hips: 0.5, depth: -0.05, out: 0.9 },
+  { id: 'loft-couch', label: uiText('🛋️ Couch'), x: 17.35, y: 0, z: 10.5, rotY: -Math.PI / 2, places: [-0.5, 0.5], hips: 0.5, depth: -0.05, out: 0.9 },
   ...CONFERENCE_SEATING,
   ...ATRIUM_SEATING,
   ...SERVER_ROOM_SEATING,

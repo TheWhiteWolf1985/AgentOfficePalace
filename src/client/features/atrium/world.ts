@@ -3,6 +3,7 @@ import { ATRIUM_COLLIDERS, ATRIUM_DATA, ATRIUM_SEATING } from '../../../shared/a
 import { ELEVATOR, FLOOR } from '../../../shared/layout';
 import { LOBBY_NAME } from '../../../shared/rooftop';
 import { prepareAtrium } from '../../world/atrium-materials';
+import { industrialLighting } from '../../world/industrial-materials';
 import { buildReceptionStaff } from '../../world/character/reception-staff';
 import { buildCompanyExterior } from '../../world/company-exterior';
 import { buildElevator } from '../../world/elevator';
@@ -38,6 +39,6 @@ export function buildAtrium(night: NightParts) {
   }
   group.add(targets);
   const exterior = buildCompanyExterior(night, true);
-  group.add(exterior.group, new THREE.AmbientLight('#fff2dc', 1.4));
+  group.add(exterior.group, industrialLighting(ATRIUM_DATA.height));
   return { group, colliders, interactables, elevator, exterior, pickables: [asset.scene, elevator.group, targets] };
 }

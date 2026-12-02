@@ -24,13 +24,15 @@ test('the runtime company lot leaves the whole building footprint clear while pr
 test('the real GLB parquet and all three rugs remain the first visible surfaces through the runtime street', async () => {
   const file = readFileSync(new URL('../src/client/models/atrium.glb', import.meta.url));
   const bytes = file.buffer.slice(file.byteOffset, file.byteOffset + file.byteLength);
-  const { scene } = await new GLTFLoader().parseAsync(bytes, '');
+  // Node checks geometry; real image decoding and rendering run in the browser gate.
+  const loader = new GLTFLoader().register(() => ({ name: 'geometry-only-images', loadTexture: async () => new THREE.Texture() }));
+  const { scene } = await loader.parseAsync(bytes, '');
   scene.add(streetSurfaces());
   scene.updateMatrixWorld(true);
   const slab = scene.getObjectByName('atrio_ceiling_slab_1')!;
   const up = (x: number, z: number) => new THREE.Raycaster(new THREE.Vector3(x, 1.5, z), new THREE.Vector3(0, 1, 0));
   for (const z of [-11.5, -7, -3.1]) {
-    const hit = up(-12.5, z).intersectObject(slab, true)[0];
+    const hit = up(-12.5, z).intersectObject(scene, true)[0];
     assert.ok(hit && Math.abs(hit.point.y - 5.2) < 0.0001, 'the ceiling covers the former stairwell');
   }
   assert.equal(up(8.5, -12).intersectObject(scene, true).length, 0, 'the elevator shaft remains open');

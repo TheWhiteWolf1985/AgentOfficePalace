@@ -50,8 +50,9 @@ test('operators and rack aisles are reachable from the elevator while racks, gla
 test('compact exterior removes equipment buffers and preserves glazing, geometry and architectural transforms', async () => {
   const bytes = readFileSync(new URL('../src/client/models/server_room_exterior.glb', import.meta.url));
   assert.equal(createHash('sha256').update(bytes).digest('hex'),SERVER_ROOM_DATA.exteriorSha256);
-  assert.ok(bytes.length<200_000);
-  const shell = (await new GLTFLoader().parseAsync(bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength),'')).scene;
+  assert.ok(bytes.length<400_000 && bytes.length<SERVER_ROOM_DATA.sourceBytes*.1);
+  const loader = new GLTFLoader().register(() => ({name:'geometry-only-images',loadTexture:async()=>new THREE.Texture()}));
+  const shell = (await loader.parseAsync(bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength),'')).scene;
   const glb = openModel('server_room'), derived=selectExterior(shell,'server_room');
   derived.updateMatrixWorld(true);let meshes=0, glass=0;
   derived.traverse(n=>{

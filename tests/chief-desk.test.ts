@@ -11,12 +11,12 @@ import type { WorkerInfo } from '../src/shared/protocol.js';
 
 const agent = (id: string, deskId = 'desk-1') => ({info:{id,deskId,runtime:'docker',kind:'agent',name:id,color:'#112233',provider:'codex',status:'working'}} as Worker);
 
-test('the chief has a reserved elevated desk even when the ordinary office is full', () => {
+test('the chief has a reserved ground-floor desk even when the ordinary office is full', () => {
   const all = DESKS.map((d,i) => agent(String(i),d.id).info);
   assert.equal(assignmentDesk(all,'chief',undefined,0,()=>undefined),CHIEF_DESK.id);
   assert.equal(nextFreeSeat(()=>false)?.id,'desk-1');
   assert.equal(SEATING_BY_ID.has('boss-chair'),false);
-  assert.equal(CHIEF_DESK.y,3);
+  assert.equal(CHIEF_DESK.y,0);
   assert.throws(()=>assignmentDesk([...all,agent('chief',CHIEF_DESK.id).info],'chief',undefined,0,()=>undefined),/già/);
   const oldChief = agent('chief').info;
   assert.throws(()=>assignmentDesk([oldChief],'chief',undefined,0,()=> 'chief'),/già/);

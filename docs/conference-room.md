@@ -18,12 +18,12 @@ alle coordinate applicative `(X,Z,-Y)`. Il GLB esportato è già Y-up e non rice
 un'altra rotazione globale. I punti `stand` espliciti evitano di alzarsi dentro
 il tavolo o altre sedie. Il percorso verso i colleghi usa gli arredi della sala.
 
-Il modello conserva nomi, materiali, colori e UV della consegna. I materiali
-vengono adattati al rendering toon, mantenendo la trasparenza della vetrata.
-I pannelli blu delle finestre esterne del modello vengono convertiti nel vetro
-trasparente usato dagli uffici, con riflessi leggeri e senza ombre opache.
-L'adattamento vale anche per la sala vista dai piani inferiori; il pacchetto
-Blender originale e le collisioni delle finestre rimangono invariati.
+Il modello Industrial approvato il 2 dicembre conserva i materiali PBR, tutte le
+mappe incorporate e le UV della consegna. Il vetro trasparente mantiene alpha0,12
+e non scrive nella profondità; i riflessi geometrici precedenti sono assenti.
+La stessa resa viene usata nell'involucro esterno. Il collider della porta segue
+l'anta durante l'apertura; il vano ascensore resta libero nei volumi fissi.
+Due luci di riempimento limitate rendono leggibile l'interno sotto il soffitto opaco.
 La lavagna è condivisa fra i visitatori della Sala riunioni anche con zero uffici.
 Avvicinati al pannello e premi E, oppure apri “Lavagna Sala riunioni” dalla palette
 Ctrl+K. L'editor Excalidraw permette testo, disegno, forme, cancellazione, annulla e
