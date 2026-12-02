@@ -39,5 +39,5 @@ export function officePackagePanel(floorId: string | undefined, saved: () => boo
       + (report.warnings.length ? '\n' + report.warnings.join('\n') : '');
   })), status);
   const importing=officeImportControls(file,saved,imported);card.append(importing.element);
-  return { element: card, dispose: () => {controller.abort();importing.dispose();} };
+  return { element: card, hasDraft: importing.hasDraft, dispose: () => {controller.abort();importing.dispose();} };
 }

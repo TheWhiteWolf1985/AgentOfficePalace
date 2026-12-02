@@ -29,6 +29,14 @@ export interface FloorDef {
 
 export const CONFIGURATION_SCHEMA = 7;
 export const CONFIGURATION_DATABASE = 'configuration.sqlite3';
+/** Exact rows protected by compensation, including settings checked before remote awaits. */
+export function officeImportRows(db: Database.Database, officeId: string): string {
+  return JSON.stringify(['offices','office_desks','agents','agent_settings','office_bindings','agent_containers','agent_forgejo_bindings'].map(table=>{
+    const filter=table==='offices'?'id=?':['agent_settings','agent_containers','agent_forgejo_bindings'].includes(table)
+      ? 'agent_id IN (SELECT id FROM agents WHERE office_id=?)':'office_id=?';
+    return db.prepare('SELECT * FROM '+table+' WHERE '+filter+' ORDER BY 1,2').all(officeId);
+  }));
+}
 const migration = `CREATE TABLE offices (
   id TEXT PRIMARY KEY NOT NULL,
   name TEXT NOT NULL CHECK(length(name) BETWEEN 1 AND 100),
@@ -280,13 +288,14 @@ export class FloorRegistry {
 
   /** Discard an unopened import after its journal has verified the complete expected configuration.
    * Ordinary removal still exports recoverable detached state; this path must not rewrite owned files. */
-  discardImport(def: FloorDef) {
+  discardImport(def: FloorDef, expected: string) {
     const db=openConfiguration(this.dataDir);
     try {
       let snapshot='';
       db.transaction(()=>{
         const current=rows(db), row=current.find(r=>r.id===def.id);
         if(JSON.stringify(current)!==this.snapshot || !row || !isDeepStrictEqual(definition(row),def)) throw Error('Piano importato cambiato');
+        if(officeImportRows(db,def.id)!==expected) throw Error('Configurazione importata cambiata durante il recupero');
         for(const table of ['agent_forgejo_bindings','agent_containers','agent_settings'])
           db.prepare(`DELETE FROM ${table} WHERE agent_id IN (SELECT id FROM agents WHERE office_id=?)`).run(def.id);
         for(const table of ['agents','office_desks','office_bindings']) db.prepare(`DELETE FROM ${table} WHERE office_id=?`).run(def.id);

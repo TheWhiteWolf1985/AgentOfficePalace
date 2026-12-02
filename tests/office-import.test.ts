@@ -2,16 +2,24 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { execFile, execFileSync } from 'node:child_process';
+import { promisify } from 'node:util';
+import { pathToFileURL } from 'node:url';
 import path from 'node:path';
 import http from 'node:http';
 import { once } from 'node:events';
 import { officePackagesRoute } from '../src/server/http/routes/office-packages.js';
 import { OfficeImporter } from '../src/server/office-package-import.js';
 import { createOfficePackage } from '../src/server/office-package-format.js';
-import { readPortableOffice } from '../src/server/office-package-export.js';
+import { readPortableOffice, readPortableOfficeSnapshot } from '../src/server/office-package-export.js';
 import { readImports, pendingImportFloors } from '../src/server/office-import-journal.js';
-import { openConfiguration } from '../src/server/floor-registry.js';
+import { openConfiguration, officeImportRows } from '../src/server/floor-registry.js';
 import { portable, importFixture } from './support/office-import.js';
+import { assignForge } from '../src/server/forgejo-agents.js';
+import { officeImportActivity, officeImporter, drainOfficeImports } from '../src/server/office-package-import.js';
+import { serializeForge } from '../src/server/forgejo-agents.js';
+import { atomicConfigurationFile } from '../src/server/configuration-files.js';
+import { updateActivity } from '../src/server/http/routes/updates.js';
 
 const source={version:'0.1.341',release:null,commit:'b'.repeat(40)};
 function prepare(importer:OfficeImporter,payload=portable()) {
@@ -202,4 +210,160 @@ test('an imported account joined to another organization is protected from destr
   assert.equal(f.users.size,1);assert.equal([...f.users.values()][0].org,true);assert.equal(f.repos.size,1);
   [...f.users.values()][0].extraOrg=false;
   await new OfficeImporter(f.ctx,{clone:f.clone}).recover();empty(f);
+});
+
+test('a remote without a durable initial HEAD is retained, including edits before recovery',async t=>{
+  const f=await importFixture(t);f.faults.failInitialHead=true;
+  const importer=new OfficeImporter(f.ctx,{clone:f.clone}),p=prepare(importer);p.start();
+  assert.equal((await importer.wait(p.id)).state,'cleanup-required');
+  f.faults.failInitialHead=false;f.faults.branchHead='e'.repeat(40);f.faults.newBranch=true;
+  await new OfficeImporter(f.ctx,{clone:f.clone}).recover();
+  assert.equal(importer.status(p.id).state,'cleanup-required');assert.equal(f.repos.size,1);
+  assert.equal(f.calls.some(c=>c.method==='DELETE'&&c.url==='/repos/'+p.preview.repository),false);
+});
+
+test('edits immediately after the repository-created checkpoint are detected before deleting the repo',async t=>{
+  const f=await importFixture(t),importer=new OfficeImporter(f.ctx,{clone:f.clone,checkpoint:async j=>{
+    if(j.stage==='repository-created'){f.faults.branchHead='e'.repeat(40);f.faults.newBranch=true;throw Error('interruption');}
+  }}),p=prepare(importer);p.start();assert.equal((await importer.wait(p.id)).state,'cleanup-required');assert.equal(f.repos.size,1);
+});
+
+for(const variant of ['partial-owned','complete-legacy','changed-owned','unknown'] as const)
+test('seed temporary recovery: '+variant,async t=>{
+  const f=await importFixture(t),importer=new OfficeImporter(f.ctx,{clone:f.clone,checkpoint:async j=>{
+    if(j.stage!=='prepared')return;
+    const bytes=readFileSync(path.join(j.floor.dir,'.agent-office','floorplan.json'));
+    const n=variant==='unknown'?'unrelated.tmp':'floorplan.json.'+(variant==='complete-legacy'?randomUUID():j.id)+'.tmp';
+    writeFileSync(path.join(j.floor.dir,'.agent-office',n),variant==='partial-owned'?bytes.subarray(0,bytes.length>>1):variant==='changed-owned'?Buffer.from('external change'):bytes);
+    throw Error('interruption');
+  }}),p=prepare(importer);p.start();
+  if(variant==='partial-owned'||variant==='complete-legacy'){assert.equal((await importer.wait(p.id)).state,'rolled-back');empty(f);}
+  else{assert.equal((await importer.wait(p.id)).state,'cleanup-required');assert.equal(f.repos.size,1);assert.equal(f.users.size,3);}
+});
+
+test('a process killed before a seed rename leaves recoverable owned temporary files',async t=>{
+  const f=await importFixture(t),childFile=path.join(f.root,'kill-seed.mjs');
+  const moduleUrl=(relative:string)=>JSON.stringify(pathToFileURL(path.resolve(relative)).href);
+  writeFileSync(childFile,`
+    import fs from 'node:fs';import {syncBuiltinESMExports} from 'node:module';import {randomUUID} from 'node:crypto';
+    import {execFile} from 'node:child_process';import {promisify} from 'node:util';import path from 'node:path';
+    import {Building} from ${moduleUrl('src/server/building.ts')};
+    import {portable} from ${moduleUrl('tests/support/office-import.ts')};
+    import {OfficeImporter} from ${moduleUrl('src/server/office-package-import.ts')};
+    import {createOfficePackage} from ${moduleUrl('src/server/office-package-format.ts')};
+    const [root,data,projects]=process.argv.slice(2);
+    const original=fs.renameSync;fs.renameSync=(from,to)=>{if(String(to).endsWith(path.join('.agent-office','floorplan.json')))process.kill(process.pid,'SIGKILL');return original(from,to);};syncBuiltinESMExports();
+    const ctx={cfg:{dataDir:data},building:new Building(data,projects),floors:new Map(),prompts:{agent:()=>({provider:'codex'})},floorsChanged(){},openFloor(){throw Error('Unexpected open');}};
+    const clone=async(_s,_a,_r,destination)=>{await promisify(execFile)('git',['clone','--',path.join(root,'seed'),destination]);};
+    const i=new OfficeImporter(ctx,{clone}),bytes=createOfficePackage(portable(),${JSON.stringify(source)}),id=randomUUID(),p=i.preview(bytes,id);
+    i.start(bytes,id,{officeName:p.officeName,agentNames:Object.fromEntries(p.agents.map(a=>[a.key,a.name]))},p.confirmation,'admin');await i.wait(id);
+  `);
+  await assert.rejects(promisify(execFile)(process.execPath,['--import',pathToFileURL(path.resolve('node_modules/tsx/dist/loader.mjs')).href,childFile,f.root,f.data,f.projects],{timeout:60000}));
+  const j=readImports(f.data)[0];assert.equal(j.stage,'agent-3');
+  assert.ok(readdirSync(path.join(j.floor.dir,'.agent-office')).includes('floorplan.json.'+j.id+'.tmp'));
+  const importer=new OfficeImporter(f.ctx,{clone:f.clone});await importer.recover();assert.equal(importer.status(j.id).state,'rolled-back');empty(f);
+});
+
+test('token creation failure cleans imported accounts even when disabled accounts reject Basic authentication',async t=>{
+  const f=await importFixture(t);f.faults.failTokens=true;
+  const importer=new OfficeImporter(f.ctx,{clone:f.clone}),p=prepare(importer);p.start();
+  assert.equal((await importer.wait(p.id)).state,'rolled-back');empty(f);
+});
+
+test('normal provisioning failures still disable the account login',async t=>{
+  const f=await importFixture(t),importer=new OfficeImporter(f.ctx,{clone:f.clone}),p=prepare(importer);p.start();await importer.wait(p.id);
+  f.faults.failTokens=true;
+  const result=await assignForge('dddddddddddd',f.building.list()[0],{tenure:'permanent',role:'operator'});
+  assert.ok(result.error);assert.equal(f.users.get(result.username!)?.prohibit_login,true);
+});
+
+test('the update gate counts running and queued import operations and releases them after compensation',async t=>{
+  const f=await importFixture(t),importer=officeImporter(f.ctx);let release!:()=>void;
+  const held=new Promise<void>(r=>release=r),fetchOriginal=globalThis.fetch;
+  t.mock.method(globalThis,'fetch',async(input:any,init:any)=>{if(String(input).endsWith('/repos/'+p.preview.repository)){await held;}return fetchOriginal(input,init);});
+  const p=prepare(importer);p.start();
+  const old=process.env.AOP_RELEASE_PROBE;process.env.AOP_RELEASE_PROBE='x'.repeat(64);t.after(()=>{if(old===undefined)delete process.env.AOP_RELEASE_PROBE;else process.env.AOP_RELEASE_PROBE=old;});
+  let value:any;
+  const res={writeHead(){return this;},end(text:string){value=JSON.parse(text);}};
+  await updateActivity.handle(f.ctx,{req:{method:'GET',headers:{'x-office-probe':'x'.repeat(64)}},res} as any);
+  assert.ok(value.busy>=1);assert.equal(officeImportActivity(f.ctx),1);
+  importer.cancel(p.id);release();await importer.wait(p.id);assert.equal(officeImportActivity(f.ctx),0);empty(f);
+});
+
+test('recovery records its active work so retry cannot schedule a second concurrent cleanup',async t=>{
+  const f=await importFixture(t),importer=new OfficeImporter(f.ctx,{clone:f.clone,checkpoint:async j=>{
+    if(j.stage==='agent-1'){f.faults.deleteRepository=true;throw Error('interrupted');}
+  }}),p=prepare(importer);p.start();await importer.wait(p.id);f.faults.deleteRepository=false;
+  const recovered=new OfficeImporter(f.ctx,{clone:f.clone}),promise=recovered.recover();
+  assert.equal(recovered.activity(),1);recovered.retry(p.id);await promise;assert.equal(recovered.activity(),0);empty(f);
+});
+
+test('late direct SQL edits are checked again inside the final delete transaction',async t=>{
+  const f=await importFixture(t),discard=f.building.discardImport.bind(f.building);
+  f.building.discardImport=(def,expected)=>{
+    const db=openConfiguration(f.data);try{db.prepare('UPDATE agent_settings SET prompt=? WHERE agent_id=(SELECT id FROM agents WHERE office_id=? LIMIT 1)').run('external late edit',def.id);}finally{db.close();}
+    discard(def,expected);
+  };
+  const importer=new OfficeImporter(f.ctx,{clone:f.clone,checkpoint:async j=>{if(j.stage==='registered')throw Error('interrupted');}}),p=prepare(importer);p.start();
+  assert.equal((await importer.wait(p.id)).state,'cleanup-required');
+  const db=openConfiguration(f.data);try{assert.equal((db.prepare('SELECT count(*) n FROM agent_settings WHERE prompt=?').get('external late edit') as any).n,1);}finally{db.close();}
+});
+
+for(const amend of [false,true])test('external Git content before initialization is retained '+(amend?'in a replacement root':'in a new commit'),async t=>{
+  const f=await importFixture(t),original=globalThis.fetch;
+  t.mock.method(globalThis,'fetch',async(input:any,init:any)=>{
+    const response=await original(input,init);
+    if(init?.method==='POST'&&String(input).endsWith('/orgs/uffici/repos')){
+      const seed=path.join(f.root,'seed');writeFileSync(path.join(seed,'external.md'),'Preserve this content');
+      const git=(...args:string[])=>execFileSync('git',['-C',seed,...args],{stdio:'ignore'});
+      git('add','.');git('-c','user.name=External','-c','user.email=external@office.invalid','-c','commit.gpgsign=false','commit',...(amend?['--amend']:[]),'-m','External commit');
+    }
+    return response;
+  });
+  const importer=new OfficeImporter(f.ctx,{clone:f.clone}),p=prepare(importer);p.start();assert.equal((await importer.wait(p.id)).state,'cleanup-required');assert.equal(f.repos.size,1);
+  assert.equal(f.calls.some(c=>c.method==='DELETE'&&c.url==='/repos/'+p.preview.repository),false);
+});
+
+test('a legacy null-appearance package remains compensable after SQL registration',async t=>{
+  const f=await importFixture(t),payload=portable();payload.agents.forEach(a=>a.appearance=null);
+  const importer=new OfficeImporter(f.ctx,{clone:f.clone,checkpoint:async j=>{if(j.stage==='registered')throw Error('interrupted');}}),p=prepare(importer,payload);
+  p.start();assert.equal((await importer.wait(p.id)).state,'rolled-back');empty(f);
+});
+
+test('the atomic writer never unlinks a temporary file it did not create',async t=>{
+  const f=await importFixture(t),id=randomUUID(),target=path.join(f.root,'settings.json'),temp=target+'.'+id+'.tmp';writeFileSync(temp,'external');
+  assert.throws(()=>atomicConfigurationFile(target,Buffer.from('new'),id),(e:any)=>e.code==='EEXIST');assert.equal(readFileSync(temp,'utf8'),'external');
+});
+
+test('updater drain blocks new imports and cleanup, preserves idempotency, and expires safely',async t=>{
+  const f=await importFixture(t),importer=officeImporter(f.ctx),p=prepare(importer);
+  drainOfficeImports(f.ctx,true);assert.throws(p.start,/Aggiornamento/);assert.deepEqual(importer.list(),[]);
+  drainOfficeImports(f.ctx,false);
+  const broken=new OfficeImporter(f.ctx,{clone:f.clone,checkpoint:async j=>{if(j.stage==='agent-1'){f.faults.deleteRepository=true;throw Error('interrupted');}}}),q=prepare(broken);
+  q.start();await broken.wait(q.id);assert.equal(broken.status(q.id).state,'cleanup-required');
+  drainOfficeImports(f.ctx,true);assert.throws(()=>broken.retry(q.id),/Aggiornamento/);assert.throws(()=>broken.cancel(q.id),/Aggiornamento/);
+  assert.equal(q.start().id,q.id);
+  const now=Date.now();t.mock.method(Date,'now',()=>now+31000);f.faults.deleteRepository=false;
+  broken.retry(q.id);await broken.wait(q.id);empty(f);
+});
+
+test('a cleanup waiting behind Forgejo work exposes rolling-back without losing its resource stage',async t=>{
+  const f=await importFixture(t),importer=new OfficeImporter(f.ctx,{clone:f.clone,checkpoint:async j=>{if(j.stage==='agent-1'){f.faults.deleteRepository=true;throw Error('interrupted');}}}),p=prepare(importer);
+  p.start();await importer.wait(p.id);f.faults.deleteRepository=false;
+  let release!:()=>void,started!:()=>void;const held=new Promise<void>(r=>release=r),ready=new Promise<void>(r=>started=r);
+  const blocker=serializeForge(async()=>{started();await held;});await ready;
+  const state=importer.retry(p.id);assert.equal(state.state,'rolling-back');assert.equal(state.stage,'agent-1');
+  release();await blocker;await importer.wait(p.id);empty(f);
+});
+
+test('portable validation and protected rows share one snapshot despite a concurrent direct writer',async t=>{
+  const f=await importFixture(t),importer=new OfficeImporter(f.ctx,{clone:f.clone}),p=prepare(importer);p.start();await importer.wait(p.id);
+  const def=f.building.list()[0],db=openConfiguration(f.data);let snapshot='';
+  try {db.transaction(()=>{
+    const before=readPortableOfficeSnapshot(db,def.id,{provider:'codex'});
+    const writer=openConfiguration(f.data);try{writer.prepare('UPDATE agent_settings SET prompt=? WHERE agent_id=?').run('Concurrent edit',readImports(f.data)[0].workerIds[0]);}finally{writer.close();}
+    assert.deepEqual(readPortableOfficeSnapshot(db,def.id,{provider:'codex'}),before);snapshot=officeImportRows(db,def.id);
+  }).deferred();}finally{db.close();}
+  assert.throws(()=>f.building.discardImport(def,snapshot),/cambiata/);
+  assert.equal(readPortableOffice(f.data,def.id,{provider:'codex'}).agents[0].initialInstructions,'Concurrent edit');
 });

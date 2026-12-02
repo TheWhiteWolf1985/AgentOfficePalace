@@ -80,6 +80,33 @@ class GraphicalUpdateTest(unittest.TestCase):
                 with self.assertRaises(OSError):
                     gui.wait_idle()
 
+    def test_import_drain_is_negotiated_and_renewed_before_activation(self):
+        import io
+        states = [b'{"busy":0,"importDrainSupported":true}', b'{"busy":1,"importDrainSupported":true}',
+                  b'{"busy":0,"importDrainSupported":true}', b'{"busy":0,"importDrainSupported":true}']
+        with tempfile.TemporaryDirectory() as tmp, patch.object(gui, 'ETC', Path(tmp)):
+            (Path(tmp) / 'activity.env').write_text('AOP_RELEASE_PROBE=fixture')
+            with patch.object(gui.urllib.request, 'urlopen', side_effect=[io.BytesIO(s) for s in states]) as request, patch.object(gui.time, 'sleep') as pause:
+                gui.wait_idle(drain=True)
+                self.assertEqual([c.args[0].method for c in request.call_args_list], ['GET','POST','GET','POST'])
+                self.assertEqual(request.call_args_list[1].args[0].get_header('X-office-import-drain'), 'hold')
+                pause.assert_called_once()
+            with patch.object(gui.urllib.request, 'urlopen', return_value=io.BytesIO(b'{"busy":0}')) as request:
+                gui.wait_idle(drain=True)
+                request.assert_called_once()
+                self.assertEqual(request.call_args.args[0].method, 'GET')
+
+    def test_import_drain_release_uses_authenticated_post(self):
+        import io
+        with tempfile.TemporaryDirectory() as tmp, patch.object(gui, 'ETC', Path(tmp)):
+            (Path(tmp) / 'activity.env').write_text('AOP_RELEASE_PROBE=fixture')
+            with patch.object(gui.urllib.request, 'urlopen', return_value=io.BytesIO(b'{"busy":0}')) as request:
+                gui.activity(False)
+                req = request.call_args.args[0]
+                self.assertEqual(req.method, 'POST')
+                self.assertEqual(req.get_header('X-office-import-drain'), 'release')
+                self.assertEqual(req.get_header('X-office-probe'), 'fixture')
+
 
 class ExplicitUpdateTest(unittest.TestCase):
     def test_explicit_update_requires_a_manual_local_delivery(self):

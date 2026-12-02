@@ -25,10 +25,10 @@ export async function importFixture(t:TestContext) {
   const git=(...args:string[])=>execFileSync('git',['-C',seed,...args],{encoding:'utf8',stdio:['ignore','pipe','pipe']}).trim();
   git('init','-b','main');writeFileSync(path.join(seed,'README.md'),'# New private repository\n');git('add','.');
   git('-c','user.name=Fixture','-c','user.email=test@office.invalid','-c','commit.gpgsign=false','commit','-m','Initial commit');
-  const head=git('rev-parse','HEAD');
+  let head=git('rev-parse','HEAD');
   const repos=new Map<string,any>(),users=new Map<string,any>(),teams=new Map<number,any>(),protections=new Map<string,any>();
   const calls:{method:string;url:string}[]=[];
-  const faults={deleteRepository:false,deleteAccount:false,failAccount:0,accountPosts:0,branchHead:'',newBranch:false};let sequence=10;
+  const faults={deleteRepository:false,deleteAccount:false,failAccount:0,accountPosts:0,branchHead:'',newBranch:false,failInitialHead:false,failTokens:false};let sequence=10;
   const server=http.createServer(async(req,res)=>{
     try {
       const parsed=new URL(req.url!,'http://localhost'),url=parsed.pathname.replace('/api/v1',''),method=req.method!;
@@ -38,7 +38,7 @@ export async function importFixture(t:TestContext) {
       let user:any;
       if(req.headers.authorization?.startsWith('Basic ')){
         const [login,password]=Buffer.from(req.headers.authorization.slice(6),'base64').toString().split(':');
-        user=users.get(login);if(!user||user.password!==password)return no(401);
+        user=users.get(login);if(!user||user.password!==password)return no(401);if(user.prohibit_login)return no(403);
       }else if(!['token writer','token admin'].includes(req.headers.authorization??'') && !(method==='GET'&&req.headers.authorization==='token reader'))return no(403);
       if(url==='/user')return user?ok({id:user.id,login:user.login}):no(403);
       if(url==='/user/repos')return ok([...repos.values()].filter(r=>[...teams.values()].some(t=>t.repos.has(r.id)&&t.members.has(user?.login))));
@@ -54,7 +54,17 @@ export async function importFixture(t:TestContext) {
       const repoMatch=url.match(/^\/repos\/(uffici\/[^/]+)(.*)$/);
       if(repoMatch){const full=repoMatch[1],rest=repoMatch[2],repo=repos.get(full);if(!repo)return no();
         if(!rest){if(method==='DELETE'){if(faults.deleteRepository)return no(503);repos.delete(full);return ok(null,204);}return ok(repo);}
-        if(rest==='/branches/main')return ok({name:'main',commit:{id:faults.branchHead||head}});
+        if(rest==='/contents/README.md'&&method==='POST'){
+          if(faults.failInitialHead)return no(503);
+          writeFileSync(path.join(seed,'README.md'),Buffer.from(body.content,'base64'));git('add','README.md');
+          git('-c','user.name=Fixture','-c','user.email=test@office.invalid','-c','commit.gpgsign=false','commit','--amend','-m',body.message);
+          head=git('rev-parse','HEAD');repo.head=head;return ok({commit:{sha:head}},201);
+        }
+        const commitMatch=rest.match(/^\/git\/commits\/([a-f0-9]{40})$/);
+        if(commitMatch){const sha=commitMatch[1];return ok({sha,parents:git('rev-list','--parents','-n1',sha).split(' ').slice(1).map(sha=>({sha})),commit:{tree:{sha:git('rev-parse',sha+'^{tree}')}}});}
+        const treeMatch=rest.match(/^\/git\/trees\/([a-f0-9]{40})$/);
+        if(treeMatch)return ok({truncated:false,tree:git('ls-tree',treeMatch[1]).split('\n').map(line=>{const [metadata,file]=line.split('\t');const [,type,sha]=metadata.split(' ');return {path:file,type,sha};})});
+        if(rest==='/branches/main')return ok({name:'main',commit:{id:faults.branchHead||repo.head||head}});
         if(rest==='/branches')return ok([{name:'main'},...(faults.newBranch?[{name:'external'}]:[])]);
         if(['/issues','/pulls','/releases'].includes(rest))return ok([]);
         if(rest.startsWith('/branch_protections')){
@@ -68,8 +78,9 @@ export async function importFixture(t:TestContext) {
       const userMatch=url.match(/^\/(?:admin\/)?users\/([^/]+)(.*)$/);
       if(userMatch){const login=userMatch[1],rest=userMatch[2],u=users.get(login);if(!u)return no();
         if(!rest){if(method==='DELETE'){if(faults.deleteAccount)return no(503);if(u.org)return no(422);users.delete(login);for(const team of teams.values())team.members.delete(login);return ok(null,204);}
+          if(method==='PATCH')Object.assign(u,body);
           return ok({id:u.id,login,is_admin:false});}
-        if(rest==='/tokens')return method==='POST'?ok({id:++sequence,sha1:'fixture-token-'+sequence},201):ok([]);
+        if(rest==='/tokens')return method==='POST'?(faults.failTokens?no(503):ok({id:++sequence,sha1:'fixture-token-'+sequence},201)):ok([]);
       }
       if(url==='/orgs/uffici/teams'){
         if(method==='POST'){const team={...body,id:++sequence,repos:new Set<number>(),members:new Set<string>()};teams.set(team.id,team);return ok({...body,id:team.id});}
@@ -104,5 +115,5 @@ export async function importFixture(t:TestContext) {
     await promisify(execFile)('git',['clone','--',seed,destination],{timeout:15000});
     execFileSync('git',['-C',destination,'remote','set-url','origin',url+'/'+full+'.git']);
   };
-  return {root,data,projects,ctx,building,store,repos,users,teams,calls,faults,head,clone,opened,env};
+  return {root,data,projects,ctx,building,store,repos,users,teams,calls,faults,get head(){return head;},clone,opened,env};
 }

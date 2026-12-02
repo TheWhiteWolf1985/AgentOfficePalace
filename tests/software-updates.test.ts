@@ -27,6 +27,6 @@ test('the updater observes incomplete turns only with its per-installation probe
     process.env.AOP_RELEASE_PROBE = token;
     assert.equal((await call(updateActivity,true,'GET')).status,403);
     assert.equal((await call(updateActivity,true,'GET',undefined,'','x'.repeat(64))).status,403);
-    assert.deepEqual(await call(updateActivity,false,'GET',undefined,'',token), { status:200, value:{busy:3} });
+    assert.deepEqual(await call(updateActivity,false,'GET',undefined,'',token), { status:200, value:{busy:3,importDrainSupported:true} });
   } finally { if (old === undefined) delete process.env.AOP_RELEASE_PROBE; else process.env.AOP_RELEASE_PROBE = old; }
 });

@@ -10,7 +10,7 @@ In **Impostazioni -> Gestione piani**, selezionare un ZIP ufficio, usare **Antep
 - Valori espliciti e default noti dell'origine conservati. I campi senza valore noto ereditano il default Codex dell'istanza destinataria, se configurato, altrimenti il default della CLI. L'anteprima distingue le provenienze; non avvia Codex per interrogare l'account. Un modello esplicito non viene sostituito silenziosamente.
 - Ogni permanente riceve nuove credenziali Forgejo individuali e i permessi del proprio ruolo limitati al nuovo repository. Protezioni e team seguono la stessa implementazione della normale creazione degli agenti.
 - Tutti gli agenti sono **in pausa**, configurati per l'accesso Codex condiviso della destinazione. L'importazione non effettua login, non avvia processi Codex e non crea container in esecuzione. Il runtime li prepara dal template locale al primo avvio esplicito dell'utente.
-- Documenti, storia Git dell'origine, container, account, chiavi, token, sessioni e task non sono trasferiti. Il nuovo repository ha solo il contenuto iniziale generato localmente da Forgejo.
+- Documenti, storia Git dell'origine, container, account, chiavi, token, sessioni e task non sono trasferiti. Il nuovo repository nasce vuoto; Office vi crea un README iniziale deterministico tramite Forgejo, registrando il commit restituito da quella scrittura.
 
 ## Conferma, interruzioni e recupero
 
@@ -23,11 +23,19 @@ Il workspace nuovo ha una cartella contenitore dedicata e un marcatore di propri
 - **Upload interrotto prima dell'accettazione:** nessuna operazione o risorsa creata.
 - **Finestra chiusa dopo l'accettazione:** il lavoro prosegue sul server; l'avanzamento e consultabile riaprendo Gestione piani.
 - **Annulla importazione:** richiesta di annullamento controllato. Il trasferimento Git puo essere interrotto; una chiamata Forgejo gia partita termina prima della compensazione.
-- **Processo del backend interrotto:** al riavvio le operazioni non concluse vengono compensate prima di aprire i piani. Gli uffici incompleti non vengono esposti all'uso.
+- **Processo del backend interrotto:** al riavvio gli uffici incompleti restano esclusi dall'uso; le compensazioni partono in background dopo l'apertura del servizio HTTP. Un Forgejo irraggiungibile non impedisce di usare gli altri piani o consultare lo stato del recupero.
 - **Errore durante l'importazione:** annullamento delle sole risorse create dall'operazione. Account nuovi, team dedicati, repository, registrazioni SQL, binding, workspace e copie di configurazione della prova vengono rimossi quando la proprieta e verificabile.
 - **Servizio irraggiungibile o risorsa inattesa:** stato **Recupero da completare**, elenco delle risorse da verificare e pulsante **Riprova recupero importazione**. Non viene promesso un rollback totale quando Forgejo non risponde. Il recupero riprova la pulizia; non riprende la creazione a meta.
 
 Prima delle rimozioni vengono controllati proprieta/identita del repository e degli account, branch e commit, assenza di contenuti aggiunti, impronta del checkout, marcatori e configurazione del piano. Modifiche o associazioni esterne rilevate vengono conservate. Un clone parziale che contiene gia file di lavoro non verificabili viene conservato per controllo, invece di cancellarlo alla cieca. Dopo un annullamento completo si puo avviare una nuova importazione con un nuovo UUID.
+
+Se il processo si interrompe prima di registrare il commit iniziale del repository nuovo, il recupero conserva il repository: non puo dimostrarne l'assenza di modifiche. I temporanei dei seed sono riconducibili al journal e vengono riconosciuti anche se la scrittura non e terminata; contenuti inattesi restano protetti. Un errore di provisioning revoca token e permessi dell'identita importata, mantenendo l'autenticazione necessaria a provarne la proprieta durante la compensazione. Le normali revoche degli agenti continuano a disabilitare anche il login.
+
+Il gestore aggiornamenti conta le importazioni e le compensazioni in corso fra le attivita da attendere. L'interfaccia riprova il controllo dello stato dopo errori di rete con un ritardo crescente e ignora le anteprime relative a file o nomi successivamente cambiati. L'aspetto risolto degli agenti legacy viene materializzato nell'export; i cartellini usano lo stesso contratto Unicode e di normalizzazione dell'applicazione.
+
+Prima dell'attivazione, il gestore aggiornamenti blocca anche l'accettazione di nuove importazioni o nuovi recuperi; il blocco viene rinnovato durante l'attesa, rilasciato al termine e scade se il gestore si interrompe. Le richieste gia accettate restano consultabili e idempotenti. L'aggiornamento dalle versioni precedenti continua a usare il loro controllo di inattivita disponibile; la nuova barriera opera quando il backend aggiornato e attivo.
+
+Gli account di importazioni gia interrotte da versioni precedenti e gia disabilitati non vengono riabilitati alla cieca: se la prova di proprieta non e possibile, le risorse restano conservate per verifica amministrativa. Il recupero non promette di ricostruire risorse remote gia compensate se nel frattempo un amministratore modifica direttamente la configurazione SQL.
 
 ## API amministrative
 

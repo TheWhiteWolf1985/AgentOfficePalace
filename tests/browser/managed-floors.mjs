@@ -106,6 +106,53 @@ test('import preview requires explicit confirmation, exposes editable conflicts 
   await page.getByText('Risorse create rimosse',{exact:true}).waitFor();assert.equal(started,1);assert.equal(recovered,1);assert.deepEqual(api.posts,[]);
 });
 
+test('completion of a previous import preserves a second import draft and cancelled navigation',async t=>{
+  const {page,api}=await open(t);let operation,phase='running';
+  await page.route('**/api/office-packages/**',async route=>{
+    const body=route.request().postDataJSON(),action=route.request().url().split('/').pop();
+    if(action==='operations')return route.fulfill({json:operation?[{...operation,state:phase,...(phase==='completed'?{floorId:'import-new'}:{})}]:[]});
+    if(action==='preview')return route.fulfill({json:{packageSha256:'a'.repeat(64),confirmation:'preview',officeName:body.options?.officeName??'Documenti',repository:'uffici/Uff_import',workspace:'/projects/new',warnings:[],
+      agents:[{key:'agent-1',originalName:'Pixel',name:body.options?.agentNames?.['agent-1']??'Pixel',role:'operator',deskId:'desk-1',model:null,effort:null,modelSource:'destination-default',effortSource:'destination-default'}]}});
+    if(action==='import'){operation={id:body.id,state:'running',stage:'cloning',officeName:'First imported office',remaining:[]};return route.fulfill({status:202,json:operation});}
+    throw Error('Unexpected '+action);
+  });
+  const file=page.getByLabel('Office package ZIP'),preview=page.getByRole('button',{name:'Preview office import',exact:true}),apply=page.getByRole('button',{name:'Import office in pause',exact:true});
+  await file.setInputFiles({name:'one.zip',mimeType:'application/zip',buffer:Buffer.from('first')});await preview.click();await page.getByLabel('Imported office name',{exact:true}).waitFor();await apply.click();
+  await page.getByRole('button',{name:'Cancel import',exact:true}).waitFor();
+  await file.setInputFiles({name:'two.zip',mimeType:'application/zip',buffer:Buffer.from('second')});await preview.click();await page.getByLabel('Imported office name',{exact:true}).waitFor();
+  await page.getByLabel('Imported office name',{exact:true}).fill('Preserve second office');await page.getByLabel('Imported agent name · Pixel',{exact:true}).fill('Second Pixel');
+  await preview.click();await page.waitForFunction(()=>[...document.querySelectorAll('button')].some(b=>b.textContent==='Import office in pause'&&!b.disabled));
+  phase='completed';await page.getByRole('button',{name:'Cancel import',exact:true}).waitFor({state:'detached'});
+  assert.equal(await page.getByLabel('Imported office name',{exact:true}).inputValue(),'Preserve second office');
+  assert.equal(await page.getByLabel('Imported agent name · Pixel',{exact:true}).inputValue(),'Second Pixel');
+  assert.equal(await file.evaluate(el=>el.files[0].name),'two.zip');assert.equal(await apply.isEnabled(),true);
+  page.once('dialog',dialog=>dialog.dismiss());await page.getByLabel('Office floor',{exact:true}).selectOption('');
+  assert.equal(await page.getByLabel('Office floor',{exact:true}).inputValue(),'test');assert.equal(await file.evaluate(el=>el.files[0].name),'two.zip');assert.deepEqual(api.posts,[]);
+});
+
+test('applying floor settings explicitly confirms discarding an import draft and supports cancel',async t=>{
+  const {page,name,apply,api}=await open(t),file=page.getByLabel('Office package ZIP');
+  await file.setInputFiles({name:'draft.zip',mimeType:'application/zip',buffer:Buffer.from('draft')});await name.fill('Renamed floor');
+  page.once('dialog',dialog=>dialog.dismiss());await apply.click();assert.deepEqual(api.posts,[]);assert.equal(await file.evaluate(el=>el.files[0].name),'draft.zip');
+  page.once('dialog',dialog=>dialog.accept());await apply.click();await page.getByText('Settings applied',{exact:true}).waitFor();
+  assert.equal(api.posts.length,1);assert.equal(api.posts[0].name,'Renamed floor');assert.equal(await page.getByLabel('Office package ZIP').evaluate(el=>el.files.length),0);
+});
+
+test('failed Apply and failed reload leave the import draft functional until an approved render',async t=>{
+  const {page,name,apply,api}=await open(t);let previews=0;
+  await page.route('**/api/office-packages/preview',async route=>{
+    previews++;const body=route.request().postDataJSON();return route.fulfill({json:{packageSha256:'a'.repeat(64),confirmation:'preview',officeName:body.options?.officeName??'Draft office',repository:'uffici/Uff_draft',workspace:'/projects/draft',agents:[],warnings:[]}});
+  });
+  const file=page.getByLabel('Office package ZIP'),preview=page.getByRole('button',{name:'Preview office import',exact:true});
+  await file.setInputFiles({name:'keep.zip',mimeType:'application/zip',buffer:Buffer.from('draft')});await name.fill('Renamed');
+  api.error='Save failed';page.once('dialog',dialog=>dialog.accept());await apply.click();await page.getByText('Save failed',{exact:true}).waitFor();
+  await preview.click();await page.getByText('Apply the office changes before importing.',{exact:true}).waitFor();assert.equal(previews,0);
+  api.error='';await page.route('**/api/connections*',route=>route.request().method()==='GET'?route.fulfill({status:503,json:{error:'Reload failed'}}):route.fulfill({json:{floorId:'test'}}));
+  page.once('dialog',dialog=>dialog.accept());await apply.click();await page.getByText('Reload failed',{exact:true}).waitFor();
+  await preview.click();await page.getByLabel('Imported office name',{exact:true}).waitFor();assert.equal(previews,1);
+  assert.equal(await file.evaluate(el=>el.files[0].name),'keep.zip');
+});
+
 test('editing is explicit, cancellation keeps the draft and a failed Apply can be retried', async t => {
   const { page, name, apply, api } = await open(t);
   assert.ok(await apply.isDisabled());

@@ -14,6 +14,7 @@ import { createOfficePackage, validateOfficePackage, validatePortableOffice, rea
 import { readOfficeZip, writeOfficeZip, packageCrc32 } from '../src/server/office-package-zip.js';
 import { officePackagesRoute } from '../src/server/http/routes/office-packages.js';
 import { OFFICE_PACKAGE_MAX_BYTES, type PortableOffice } from '../src/shared/office-package.js';
+import { agentAppearanceForId } from '../src/shared/agent-appearance.js';
 
 const source = { version: '0.1.341', release: 'v0.1.341-rc.25', commit: 'b'.repeat(40) };
 const stamp = '2026-12-01T10:00:00.000Z';
@@ -126,6 +127,22 @@ test('unavailable storage is not created and unsupported schema fails without mi
   const db = new Database(f.database); db.pragma('user_version=99'); db.close();
   assert.throws(() => readPortableOffice(f.data, 'docs', { provider: 'codex' }), { code: 'STORAGE_INCOMPATIBLE' });
   const check = new Database(f.database); assert.equal(check.pragma('user_version', { simple: true }), 99); check.close();
+});
+test('portable labels share the application Unicode limit and reject silent normalization', t => {
+  const f=fixture(t),db=new Database(f.database);
+  try {db.prepare('UPDATE office_desks SET label_text=?,label_color=?,label_by=?,label_at=? WHERE office_id=? AND desk_id=?').run('🌲'.repeat(32),'#118ab2','fixture',1,'docs','desk-1');}finally{db.close();}
+  const office=validateOfficePackage(exportOfficePackage(f.data,'docs',{provider:'codex'},source)).office;
+  assert.equal(office.office.labels['desk-1'].text,'🌲'.repeat(32));
+  for(const label of ['🌲'.repeat(33),' Ricerca  fonti ','','a\u007fb','a\u2028b']) {
+    const payload=definition();payload.office.labels['desk-1'].text=label;
+    assert.throws(()=>validatePortableOffice(payload),{code:'CONFIG_INVALID'});
+  }
+});
+test('export materializes the resolved legacy appearance without exposing source identifiers', t => {
+  const f=fixture(t),zip=exportOfficePackage(f.data,'docs',{provider:'codex'},source),a=validateOfficePackage(zip).office.agents[0];
+  assert.deepEqual(a.appearance,agentAppearanceForId('aaaaaaaaaaaa'));
+  assert.notDeepEqual(a.appearance,agentAppearanceForId('bbbbbbbbbbbb'));
+  assert.equal(zip.includes(Buffer.from('aaaaaaaaaaaa')),false);
 });
 test('HTTP admin/origin/type gates; real export to validator and aborted requests preserve data and service', async t => {
   const f = fixture(t); let admin = false;

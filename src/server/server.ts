@@ -37,7 +37,6 @@ export async function startServer(cfg: Config, opts: StartOptions = {}) {
   Object.assign(ctx, createCore(ctx, cfg, publicDir));
   const { hookServer, hookPort } = await startHookServer(ctx);
   Object.assign(ctx, createServices(ctx));
-  await officeImporter(ctx).recover();
   Object.assign(ctx, await openFloors(ctx, hookPort));
   Object.assign(ctx, createLateServices(ctx));
   if (dockerRoot()) void reconcileContainers(id => !!ctx.workerFloor(id)).catch(error => console.warn('Docker workers:', error.message));
@@ -88,6 +87,7 @@ export async function startServer(cfg: Config, opts: StartOptions = {}) {
     if (secureServer) cfg.httpsPort = (secureServer.address() as import('node:net').AddressInfo).port;
     if (secureServer) ctx.auth.setSecureSibling((server.address() as import('node:net').AddressInfo).port, cfg.httpsPort!);
     services.start();
+    void officeImporter(ctx).recover().catch(error => console.warn('Office import recovery:', error.message));
   } catch (error) { shutdown(); throw error; }
 
   /** A link (path and fragment) that signs one browser in, once; see Auth.linkKey. */

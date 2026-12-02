@@ -96,7 +96,7 @@ async function protect(cfg: Config, full: string, id: number, branch: string) {
     !rule.dismiss_stale_approvals || !rule.ignore_stale_approvals || rule.required_approvals < 1 || !rule.block_on_rejected_reviews)
     throw Error('La protezione esistente di ' + branch + ' richiede verifica amministrativa');
 }
-async function revoke(cfg: Config, row: Identity, dataDir?:string) {
+async function revoke(cfg: Config, row: Identity, dataDir?:string, disableLogin = true) {
   if (row.issuer && row.issuer !== cfg.url) throw Error('Il server Forgejo associato è cambiato');
   if (!row.userId) return;
   const admin = adminAuth();
@@ -106,10 +106,10 @@ async function revoke(cfg: Config, row: Identity, dataDir?:string) {
     if (token.name === 'office-worker') await api(cfg, route + '/' + token.id, 'DELETE', undefined, admin);
   if (row.teamId) await api(cfg, '/teams/' + row.teamId + '/members/' + row.login, 'DELETE', undefined, undefined, true);
   delete row.secret; delete row.tokenId; delete row.teamId; delete row.repositoryId; delete row.repository;
-  await api(cfg, '/admin/users/' + row.login, 'PATCH', { login_name: row.login, source_id: 0, prohibit_login: true }, admin);
+  if (disableLogin) await api(cfg, '/admin/users/' + row.login, 'PATCH', { login_name: row.login, source_id: 0, prohibit_login: true }, admin);
   write(row,dataDir);
 }
-export async function assignForge(id: string, floor: Target, desired: AgentAssignment, dataDir?:string): Promise<AgentForgeView> {
+export async function assignForge(id: string, floor: Target, desired: AgentAssignment, dataDir?:string, options: { importCleanup?: boolean } = {}): Promise<AgentForgeView> {
   const existing = read(id,dataDir);
   if (existing && existing.floor !== floor.id) throw Error('Agente associato a un altro piano');
   if (existing && existing.role === desired.role && existing.tenure === desired.tenure &&
@@ -141,7 +141,9 @@ export async function assignForge(id: string, floor: Target, desired: AgentAssig
     } else row.status = 'none';
   } catch (e) {
     row.error = (e as Error).message;
-    if (row.userId) try { await revoke(config(), row,dataDir); } catch { /* retained identifiers allow a later retry */ }
+    // Imported identities are not exposed to a worker yet. Revoke their permissions/tokens,
+    // retaining password authentication solely to prove ownership during compensation.
+    if (row.userId) try { await revoke(config(), row,dataDir,!options.importCleanup); } catch { /* retained identifiers allow a later retry */ }
   }
   write(row,dataDir); return forgeView(id,dataDir)!;
 }

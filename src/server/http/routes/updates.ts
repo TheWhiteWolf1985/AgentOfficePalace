@@ -4,11 +4,12 @@ import type { Route } from '../router.js';
 import { readBody, sameOrigin, send } from '../util.js';
 import type { Ctx } from '../../office/context.js';
 import type { UpdateStatus } from '../../../shared/software-updates.js';
+import { officeImportActivity, drainOfficeImports } from '../../office-package-import.js';
 
 const socket = '/run/agent-office-updates.sock';
 const busyStatuses = new Set(['working', 'starting', 'needs_input']);
 function busy(ctx: Ctx) {
-  let count = 0;
+  let count = officeImportActivity(ctx);
   for (const floor of ctx.floors.values()) {
     for (const worker of floor.workers.list()) if (busyStatuses.has(worker.status)) count++;
   }
@@ -16,12 +17,17 @@ function busy(ctx: Ctx) {
 }
 
 export const updateActivity: Route = {
-  path: '/api/update-activity', method: 'GET', auth: 'public',
+  path: '/api/update-activity', auth: 'public',
   handle(ctx, { req, res }) {
     const expected = Buffer.from(process.env.AOP_RELEASE_PROBE ?? '');
     const supplied = Buffer.from(String(req.headers['x-office-probe'] ?? ''));
     if (expected.length < 32 || supplied.length !== expected.length || !timingSafeEqual(expected, supplied)) return send(res, 403, {});
-    return send(res, 200, { busy: busy(ctx) });
+    if(req.method==='POST') {
+      const mode=req.headers['x-office-import-drain'];
+      if(mode!=='hold'&&mode!=='release')return send(res,400,{});
+      drainOfficeImports(ctx,mode==='hold');
+    }else if(req.method!=='GET')return send(res,405,{});
+    return send(res, 200, { busy: busy(ctx), importDrainSupported: true });
   },
 };
 

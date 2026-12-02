@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { TextDecoder } from 'node:util';
 import { sanitizeAgentAppearance } from '../shared/agent-appearance.js';
-import { canLabel, MAX_LABEL, SIGN_COLORS } from '../shared/floorplan.js';
+import { canLabel, cleanLabel, SIGN_COLORS } from '../shared/floorplan.js';
 import { CHIEF_DESK, DESK_BY_ID, deskBuilt, WING } from '../shared/layout.js';
 import { savedEffort, savedModel } from '../shared/providers.js';
 import { cleanWorkerName, workerNameKey } from '../shared/worker-identity.js';
@@ -36,7 +36,8 @@ export function validatePortableOffice(value: unknown): PortableOffice {
   configCheck(Object.keys(office.labels).length <= DESK_BY_ID.size);
   for (const [desk, v] of Object.entries(office.labels)) {
     const label = object(v, ['text', 'color']);
-    configCheck(canLabel(desk) && text(label.text, MAX_LABEL) && SIGN_COLORS.some(c => c.color === label.color));
+    configCheck(canLabel(desk) && typeof label.text === 'string' && label.text.length > 0
+      && cleanLabel(label.text) === label.text && SIGN_COLORS.some(c => c.color === label.color));
   }
   configCheck(Array.isArray(root.agents) && root.agents.length <= DESK_BY_ID.size);
   const names = new Set<string>(), desks = new Set<string>(), keys = new Set<string>(); let chiefs = 0;

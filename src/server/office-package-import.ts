@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, unlinkSync } from 'node:fs';
 import path from 'node:path';
@@ -8,6 +8,7 @@ import type { OfficeImportOptions, OfficeImportPreview, OfficeImportOperation, P
 import { MAX_FLOORS } from '../shared/floors.js';
 import { officeRepoName } from '../shared/floor-management.js';
 import { cleanWorkerName, workerNameKey } from '../shared/worker-identity.js';
+import { agentAppearanceForId } from '../shared/agent-appearance.js';
 import { buildingWorkerNames } from './worker-names.js';
 import { packageSha256, validateOfficePackage, validatePortableOffice } from './office-package-format.js';
 import { packageCheck } from './office-package-zip.js';
@@ -18,8 +19,8 @@ import { RemoteApi } from './connections/api.js';
 import { assignForge, discardImportedAccount, discardImportedTeams, serializeForge } from './forgejo-agents.js';
 import { floorForgeConfig, floorForgeRequest, rememberImportedRepository, forgetImportedRepository } from './managed-floors.js';
 import { forgeIdentityFile } from './agent-forgejo-bindings.js';
-import { openConfiguration } from './floor-registry.js';
-import { readPortableOffice } from './office-package-export.js';
+import { openConfiguration, officeImportRows } from './floor-registry.js';
+import { readPortableOfficeSnapshot } from './office-package-export.js';
 import { importId, readImports, saveImport, unfinishedImport, retireImportTemporaries, type ImportJournal } from './office-import-journal.js';
 
 function check(ok: unknown, message: string): asserts ok { packageCheck(ok, 'IMPORT_INVALID', message); }
@@ -47,6 +48,15 @@ function tree(dir: string): string {
 type Journal = ImportJournal & { workspaceTree?: string; seedHashes?: Record<string,string> };
 interface TestOptions { clone?: typeof cloneRepository; checkpoint?: (journal: Readonly<Journal>) => Promise<void> }
 
+function seeds(j: Journal): Record<string, Buffer> {
+  const workers=j.definition.agents.map((a,i)=>({id:j.workerIds[i],name:a.name,deskId:a.deskId,kind:'agent',provider:'codex',runtime:'docker',
+    assignment:{tenure:'permanent',role:a.role},sharedCodexLogin:true,paused:true,
+    model:a.engine.model.value??undefined,effort:a.engine.effort.value??undefined,prompt:a.initialInstructions??undefined,
+    color:a.color??undefined,appearance:a.appearance??undefined,createdBy:j.floor.addedBy,createdAt:j.floor.addedAt}));
+  const labels=Object.fromEntries(Object.entries(j.definition.office.labels).map(([id,label])=>[id,{...label,by:j.floor.addedBy,at:j.floor.addedAt}]));
+  return {'workers.json':Buffer.from(JSON.stringify(workers)),'floorplan.json':Buffer.from(JSON.stringify({wing:j.definition.office.wing,labels}))};
+}
+
 /** Durable orchestration. Configuration is prepared offline; no agent/container is started by an import. */
 export class OfficeImporter {
   private active = new Map<string, { promise: Promise<void>; cancelled: boolean; abort: AbortController }>();
@@ -60,6 +70,7 @@ export class OfficeImporter {
   }
   list() { return this.jobs().sort((a,b)=>Number(unfinishedImport(b))-Number(unfinishedImport(a))||b.createdAt-a.createdAt).map(j=>this.view(j)); }
   status(id: unknown) { return this.view(this.job(id)); }
+  activity() { return new Set([...this.active.keys(),...this.jobs().filter(j=>['queued','running','rolling-back'].includes(j.state)).map(j=>j.id)]).size; }
 
   preview(bytes: Buffer, id: unknown, input?: Partial<OfficeImportOptions>): OfficeImportPreview {
     check(importId(id),'Identificativo importazione non valido');
@@ -98,6 +109,7 @@ export class OfficeImporter {
     const requestHash=packageSha256(Buffer.from(JSON.stringify([packageSha256(bytes),input])));
     const prior=this.jobs().find(j=>j.id===id);
     if(prior) {check(prior.requestHash===requestHash,'Identificativo gia usato per un altro pacchetto');return this.view(prior);}
+    check(!officeImportDraining(this.ctx),'Aggiornamento in corso: attendere prima di importare un ufficio');
     check(this.jobs().length<200,'Registro importazioni pieno: conservare e archiviare lo storico prima di continuare');
     const preview=this.preview(bytes,id,input); check(preview.confirmation===confirmation,'Anteprima cambiata: verificarla nuovamente');
     const payload=structuredClone(validateOfficePackage(bytes).office), cfg=floorForgeConfig();
@@ -109,6 +121,7 @@ export class OfficeImporter {
     });
     validatePortableOffice(payload);
     const ids=payload.agents.map(()=>randomBytes(6).toString('hex'));
+    payload.agents.forEach((a,i)=>{a.appearance??=agentAppearanceForId(ids[i]);});
     check(new Set(ids).size===ids.length && ids.every(id=>!existsSync(forgeIdentityFile(id)) && !existsSync(path.join(process.env.AGENT_OFFICE_CODEX_RUNTIME!,'workers',id))
       && !buildingWorkerNames(this.ctx).some(w=>w.id===id)), 'Identificativo agente gia utilizzato');
     const j: Journal={schema:1,id,requestHash,packageSha256:preview.packageSha256,state:'queued',stage:'queued',createdAt:Date.now(),definition:payload,
@@ -122,20 +135,29 @@ export class OfficeImporter {
     const active={cancelled:false,promise:Promise.resolve(),abort:new AbortController()};this.active.set(j.id,active);
     active.promise=serializeForge(run).catch(()=>{console.error('agent-office: recupero importazione da verificare',j.id);}).finally(()=>this.active.delete(j.id));
   }
+  private scheduleRollback(j: Journal) {
+    check(!officeImportDraining(this.ctx),'Aggiornamento in corso: attendere prima di riprovare il recupero');
+    j.state='rolling-back';this.save(j);this.schedule(j,()=>this.rollback(this.job(j.id)));
+  }
   async wait(id: string) { await this.active.get(id)?.promise; return this.status(id); }
   cancel(id: unknown) {
     const j=this.job(id), active=this.active.get(j.id);
     if(active) {active.cancelled=true;active.abort.abort();}
-    else if(unfinishedImport(j)) this.schedule(j,()=>this.rollback(j));
+    else if(unfinishedImport(j)) this.scheduleRollback(j);
     return this.status(j.id);
   }
   retry(id: unknown) {
     const j=this.job(id);
-    if(!this.active.has(j.id) && unfinishedImport(j)) this.schedule(j,()=>this.rollback(j));
+    if(!this.active.has(j.id) && unfinishedImport(j)) this.scheduleRollback(j);
     return this.status(j.id);
   }
-  /** Called before openFloors, when abandoned jobs cannot be used or their workers awakened. */
-  async recover() { retireImportTemporaries(this.ctx.cfg.dataDir);for(const j of this.jobs().filter(unfinishedImport)) await serializeForge(()=>this.rollback(this.job(j.id))); }
+  /** Pending floors stay quarantined by openFloors; network recovery must not block HTTP startup. */
+  async recover() {
+    retireImportTemporaries(this.ctx.cfg.dataDir);
+    const jobs=this.jobs().filter(unfinishedImport);
+    for(const j of jobs) if(!this.active.has(j.id)) this.scheduleRollback(j);
+    await Promise.all(jobs.map(j=>this.wait(j.id)));
+  }
   private async checkpoint(j: Journal, stage: string) {
     j.stage=stage;this.save(j);await this.options.checkpoint?.(j);
     if(this.active.get(j.id)?.cancelled) throw Error('Importazione annullata');
@@ -162,31 +184,36 @@ export class OfficeImporter {
       atomicConfigurationFile(path.join(j.wrapper,'.office-import-owner.json'),Buffer.from(JSON.stringify({id:j.id})));
       await this.checkpoint(j,'workspace-created');
       const repo=await floorForgeRequest(cfg,'/orgs/'+cfg.organization+'/repos','POST',
-        {name:j.floor.repo!.split('/')[1],description:j.repoDescription,private:true,auto_init:true,default_branch:'main'});
+        {name:j.floor.repo!.split('/')[1],description:j.repoDescription,private:true,auto_init:false,default_branch:'main'});
       check(repo?.private && repo.full_name===j.floor.repo && Number.isSafeInteger(repo.id),'Repository creato non valido');
-      j.floor.forgejoId=repo.id;await this.checkpoint(j,'repository-created');
-      const branch=await floorForgeRequest(cfg,'/repos/'+j.floor.repo+'/branches/main');
-      check(typeof branch?.commit?.id==='string' && /^[a-f0-9]{40,64}$/.test(branch.commit.id),'Commit iniziale non disponibile');
-      j.repoHead=branch.commit.id;await this.checkpoint(j,'cloning');
+      j.floor.forgejoId=repo.id;this.save(j);
+      const readme=Buffer.from('# '+j.definition.office.name+'\n\n'+j.repoDescription+'\n');
+      const created=await floorForgeRequest(cfg,'/repos/'+j.floor.repo+'/contents/README.md','POST',
+        {branch:'main',message:j.repoDescription,content:readme.toString('base64')});
+      const head=created?.commit?.sha;
+      check(typeof head==='string' && /^[a-f0-9]{40}$/.test(head),'Commit iniziale non disponibile');
+      const commit=await floorForgeRequest(cfg,'/repos/'+j.floor.repo+'/git/commits/'+head);
+      const treeSha=commit.commit?.tree?.sha;
+      check(commit.sha===head && commit.parents?.length===0 && typeof treeSha==='string','Repository modificato prima della inizializzazione');
+      const initialTree=await floorForgeRequest(cfg,'/repos/'+j.floor.repo+'/git/trees/'+treeSha+'?recursive=1');
+      const blob=createHash('sha1').update(Buffer.from('blob '+readme.length+'\0')).update(readme).digest('hex');
+      check(!initialTree.truncated && initialTree.tree?.length===1 && initialTree.tree[0].path==='README.md'
+        && initialTree.tree[0].type==='blob' && initialTree.tree[0].sha===blob,'Contenuti esterni presenti prima della inizializzazione');
+      j.repoHead=head;await this.checkpoint(j,'repository-created');await this.checkpoint(j,'cloning');
       await (this.options.clone??cloneRepository)(connections(),cfg.readerAccountId,j.floor.repo!,j.floor.dir,this.active.get(j.id)?.abort.signal);
       check(git(j.floor.dir,'rev-parse','HEAD')===j.repoHead,'Repository cambiato durante il clone');
       check(!existsSync(path.join(j.floor.dir,'.agent-office')),'Il checkout contiene una cartella riservata');
       j.workspaceTree=tree(j.floor.dir);j.workspaceReady=true;await this.checkpoint(j,'cloned');
       for(let i=0;i<j.workerIds.length;i++) {
         const a=j.definition.agents[i];
-        const access=await assignForge(j.workerIds[i],j.floor,{tenure:'permanent',role:a.role});
+        const access=await assignForge(j.workerIds[i],j.floor,{tenure:'permanent',role:a.role},undefined,{importCleanup:true});
         check(access.status==='ready' && !access.error,'Configurazione identita Forgejo non riuscita');
         await this.checkpoint(j,'agent-'+(i+1));
       }
       const local=path.join(j.floor.dir,'.agent-office'); privateDirectory(local);
-      const workers=j.definition.agents.map((a,i)=>({id:j.workerIds[i],name:a.name,deskId:a.deskId,kind:'agent',provider:'codex',runtime:'docker',
-        assignment:{tenure:'permanent',role:a.role},sharedCodexLogin:true,paused:true,
-        model:a.engine.model.value??undefined,effort:a.engine.effort.value??undefined,prompt:a.initialInstructions??undefined,
-        color:a.color??undefined,appearance:a.appearance??undefined,createdBy:j.floor.addedBy,createdAt:j.floor.addedAt}));
-      const labels=Object.fromEntries(Object.entries(j.definition.office.labels).map(([id,label])=>[id,{...label,by:j.floor.addedBy,at:j.floor.addedAt}]));
-      const seeds={'workers.json':Buffer.from(JSON.stringify(workers)),'floorplan.json':Buffer.from(JSON.stringify({wing:j.definition.office.wing,labels}))};
-      j.seedHashes=Object.fromEntries(Object.entries(seeds).map(([key,bytes])=>[key,packageSha256(bytes)]));this.save(j);
-      for(const [key,bytes] of Object.entries(seeds)) atomicConfigurationFile(path.join(local,key),bytes);
+      const contents=seeds(j);
+      j.seedHashes=Object.fromEntries(Object.entries(contents).map(([key,bytes])=>[key,packageSha256(bytes)]));this.save(j);
+      for(const [key,bytes] of Object.entries(contents)) atomicConfigurationFile(path.join(local,key),bytes,j.id);
       await this.checkpoint(j,'prepared');
       check(j.definition.agents.every(a=>!new Set(buildingWorkerNames(this.ctx).map(w=>workerNameKey(w.name))).has(workerNameKey(a.name))),'Nomi occupati dopo l’anteprima');
       this.ctx.building.attachImport(j.floor);
@@ -208,15 +235,19 @@ export class OfficeImporter {
     try {
       const cfg=this.environment(j);
       const def=this.ctx.building.list().find(d=>d.id===j.floor.id);
+      let expectedRows:string|undefined;
       if(def) {
         check(isDeepStrictEqual(def,j.floor),'Piano modificato esternamente');
-        const actual=readPortableOffice(this.ctx.cfg.dataDir,def.id,{provider:'codex'});
-        check(isDeepStrictEqual(actual,j.definition),'Configurazione del piano modificata esternamente');
         const db=openConfiguration(this.ctx.cfg.dataDir);
         try {
+          db.transaction(()=>{
+          const actual=readPortableOfficeSnapshot(db,def.id,{provider:'codex'});
+          check(isDeepStrictEqual(actual,j.definition),'Configurazione del piano modificata esternamente');
           const ids=(db.prepare('SELECT id FROM agents WHERE office_id=? ORDER BY position').all(def.id) as {id:string}[]).map(r=>r.id);
           check(isDeepStrictEqual(ids,j.workerIds),'Organico modificato esternamente');
           check((db.prepare("SELECT count(*) n FROM agent_containers WHERE agent_id IN (SELECT id FROM agents WHERE office_id=?) AND runtime='docker' AND template_ref='codex' AND shared_login=1 AND paused=1").get(def.id) as {n:number}).n===ids.length,'Profili agenti modificati esternamente');
+          expectedRows=officeImportRows(db,def.id);
+          }).deferred();
         } finally {db.close();}
       }
       check(!this.ctx.floors.has(j.floor.id),'Piano gia aperto: recupero manuale richiesto');
@@ -225,7 +256,9 @@ export class OfficeImporter {
         check(repo.private && repo.full_name===j.floor.repo && repo.description===j.repoDescription
           && (!j.floor.forgejoId || repo.id===j.floor.forgejoId),'Repository modificato esternamente');
         j.floor.forgejoId=repo.id;this.save(j);
-        if(j.repoHead) {
+        // Without the initial HEAD there is no evidence that the remote is still untouched.
+        check(j.repoHead,'Commit iniziale non registrato: conservare il repository per verifica');
+        {
           const branch=await floorForgeRequest(cfg,'/repos/'+j.floor.repo+'/branches/main');
           check(branch?.commit?.id===j.repoHead,'Repository aggiornato esternamente');
           const branches=await floorForgeRequest(cfg,'/repos/'+j.floor.repo+'/branches?limit=2');
@@ -253,15 +286,24 @@ export class OfficeImporter {
         }
         const local=path.join(j.floor.dir,'.agent-office');
         if(existsSync(local)) for(const n of readdirSync(local)) {
-          const file=path.join(local,n);
-          check(!lstatSync(file).isSymbolicLink() && lstatSync(file).isFile() && !!j.seedHashes?.[n]
-            && packageSha256(readFileSync(file))===j.seedHashes[n], 'Configurazione locale modificata esternamente');
+          const file=path.join(local,n),stat=lstatSync(file),expected=seeds(j);
+          const key=Object.keys(expected).find(key=>n===key||n.startsWith(key+'.')&&n.endsWith('.tmp')&&importId(n.slice(key.length+1,-4)));
+          check(key && !stat.isSymbolicLink() && stat.isFile() && stat.size<=expected[key].length,'Configurazione locale modificata esternamente');
+          const bytes=readFileSync(file);
+          if(j.seedHashes?.[n]) check(packageSha256(bytes)===j.seedHashes[n],'Configurazione locale modificata esternamente');
+          else {
+            check(j.seedHashes?.[key]===packageSha256(expected[key]),'Temporaneo configurazione non riconosciuto');
+            // New writes use the journal ID and may be partial. Older random-ID temporaries
+            // qualify only when their complete contents match the journal's expected seed.
+            check(n===key+'.'+j.id+'.tmp' ? bytes.length<=expected[key].length && expected[key].subarray(0,bytes.length).equals(bytes)
+              : packageSha256(bytes)===j.seedHashes[key],'Temporaneo configurazione modificato esternamente');
+          }
         }
       }
       for(const id of j.workerIds) await discardImportedAccount(id,j.floor,def?this.ctx.cfg.dataDir:undefined);
       if(repo) await discardImportedTeams(j.floor.repo!,repo.id);
       if(repo) await floorForgeRequest(cfg,'/repos/'+j.floor.repo,'DELETE');
-      if(def) this.ctx.building.discardImport(def);
+      if(def) this.ctx.building.discardImport(def,expectedRows!);
       connections().unbind(j.floor.dir);
       if(j.floor.forgejoId) forgetImportedRepository(this.ctx,cfg,{id:j.floor.forgejoId,full_name:j.floor.repo!,private:true});
       for(const id of j.workerIds) {
@@ -291,4 +333,9 @@ export class OfficeImporter {
   }
 }
 const importers=new WeakMap<Ctx,OfficeImporter>();
+const drains=new WeakMap<Ctx,number>();
+/** Short renewable lease: a failed updater cannot indefinitely lock office imports. */
+export function drainOfficeImports(ctx: Ctx, hold: boolean) { if(hold)drains.set(ctx,Date.now()+30000);else drains.delete(ctx); }
+export function officeImportDraining(ctx: Ctx) { return (drains.get(ctx)??0)>Date.now(); }
 export function officeImporter(ctx: Ctx) { let found=importers.get(ctx);if(!found){found=new OfficeImporter(ctx);importers.set(ctx,found);}return found; }
+export function officeImportActivity(ctx: Ctx) { return importers.get(ctx)?.activity()??0; }

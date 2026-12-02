@@ -160,8 +160,8 @@ export class Building {
     this.registry.attachImport(def);
     this.defs=this.registry.read();
   }
-  discardImport(def: FloorDef) {
-    this.registry.discardImport(def);
+  discardImport(def: FloorDef, expected: string) {
+    this.registry.discardImport(def,expected);
     this.defs=this.registry.read();
   }
 

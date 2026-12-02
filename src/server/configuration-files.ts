@@ -22,15 +22,18 @@ export function retireVerified(file: string, copy: string) {
 }
 
 /** Replace a private JSON snapshot without exposing a partial write. */
-export function atomicConfigurationFile(file: string,bytes: Buffer) {
+export function atomicConfigurationFile(file: string,bytes: Buffer, temporaryId: string = randomUUID()) {
+  if (!/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(temporaryId)) throw Error('Identificativo temporaneo non valido');
   if (existsSync(file) && (lstatSync(file).isSymbolicLink() || !lstatSync(file).isFile())) throw Error('File di configurazione non valido');
-  const temp=file+'.'+randomUUID()+'.tmp';
+  const temp=file+'.'+temporaryId+'.tmp';
+  let created=false;
   try {
     const fd=openSync(temp,'wx',0o600);
+    created=true;
     try { writeFileSync(fd,bytes);fsyncSync(fd); } finally { closeSync(fd); }
     renameSync(temp,file);
     syncConfigurationDirectory(file);
-  } finally { if (existsSync(temp)) unlinkSync(temp); }
+  } finally { if (created && existsSync(temp)) unlinkSync(temp); }
 }
 
 function syncConfigurationDirectory(file:string) {

@@ -182,12 +182,23 @@ def request(body):
         return {**result, 'job': job}
 
 
-def wait_idle():
+def activity(drain=None):
     secret = (ETC / 'activity.env').read_text().strip().partition('=')[2]
-    req = urllib.request.Request('http://127.0.0.1:4600/api/update-activity', headers={'X-Office-Probe': secret})
+    headers = {'X-Office-Probe': secret}
+    if drain is not None:
+        headers['X-Office-Import-Drain'] = 'hold' if drain else 'release'
+    req = urllib.request.Request('http://127.0.0.1:4600/api/update-activity', headers=headers, method='POST' if drain is not None else 'GET')
+    with urllib.request.urlopen(req, timeout=8) as response:
+        return json.load(response)
+
+
+def wait_idle(drain=False):
     while True:
-        with urllib.request.urlopen(req, timeout=8) as response:
-            count = json.load(response)['busy']
+        state = activity()
+        # Older installed releases only expose the GET busy probe. Keep that upgrade path.
+        if drain and state.get('importDrainSupported') is True:
+            state = activity(True)
+        count = state['busy']
         if type(count) is not int or count < 0:
             raise ValueError('Stato degli agenti non disponibile')
         if not count:
@@ -207,23 +218,29 @@ def apply():
     try:
         with open('/run/lock/agent-office-release.lock', 'a') as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
-            release.recover()
-            if installed() != tag:
-                if not release.PUBLIC_TAG.fullmatch(tag) or version(tag) <= version(installed()):
-                    raise ValueError('Versione obsoleta')
-                phase('waiting')
-                wait_idle()
-                phase('preparing')
-                package = release.Release(None, tag)
-                release.stage(package)
-                release.prepare_dashboard(package.target)
-                phase('waiting')
-                wait_idle()
-                phase('activating')
-                release.activate(package.target)
-            if not release.healthy() or installed() != tag:
-                raise ValueError('Versione attiva inattesa')
-            phase('done')
+            try:
+                release.recover()
+                if installed() != tag:
+                    if not release.PUBLIC_TAG.fullmatch(tag) or version(tag) <= version(installed()):
+                        raise ValueError('Versione obsoleta')
+                    phase('waiting')
+                    wait_idle()
+                    phase('preparing')
+                    package = release.Release(None, tag)
+                    release.stage(package)
+                    release.prepare_dashboard(package.target)
+                    phase('waiting')
+                    wait_idle(drain=True)
+                    phase('activating')
+                    release.activate(package.target)
+                if not release.healthy() or installed() != tag:
+                    raise ValueError('Versione attiva inattesa')
+                phase('done')
+            finally:
+                try:
+                    activity(False)
+                except (OSError, ValueError):
+                    pass  # The lease expires even if the old backend cannot be reached.
     except Exception:
         phase('failed')
         raise
