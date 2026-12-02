@@ -55,7 +55,6 @@ export function buildOffice(resources: OfficeResources = { group: new THREE.Grou
   return { ...resources, ...room, elevator, signs, fixtures: () => fixtures,
     setProjectName: name => elevator.setSign(name),
     setLevel(index, count, wings = []) {
-      room.setConnections(index, count);
       street.position.y = night.street = streetBelow(index);
       tower.set(index, count, wings);
     },

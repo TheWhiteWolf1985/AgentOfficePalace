@@ -2,6 +2,7 @@
 import argparse
 import json
 import math
+import re
 from pathlib import Path
 import shutil
 from industrial_glb import typescript_data, Asset, box, split_shaft, verify_inventory
@@ -25,7 +26,7 @@ fixed.append(board)
 fixed = [part for c in fixed for part in split_shaft(c, shaft)]
 wing_colliders = [[c for c in colliders if c['id'] in ['ingombro_032', 'ingombro_038']]]
 assets = {'office_base': asset}
-for name in ['ala_1', 'ala_2', 'posti_aggiuntivi', 'collegamenti_primo', 'collegamenti_intermedio', 'collegamenti_ultimo']:
+for name in ['ala_1', 'ala_2', 'posti_aggiuntivi']:
     module = Asset(source / ('geometria/varianti/' + name + '.glb'))
     assets[name] = module
     if name.startswith('ala_'):
@@ -51,6 +52,12 @@ for name, anchor in anchors.items():
 data = dict(version=layout['version'], sourceSha256=asset.sha256, surfaces=surfaces, rooms=layout['rooms'], doors=layout['doors'],
             seats=seats, colliders=fixed, wings=wing_colliders, elevatorReserved=shaft,
             sourceAssets={name: a.sha256 for name, a in assets.items()})
+# The alternative inter-floor connectors retain removed accesses. Export only the
+# closed base and furniture variants, and reject their return under a renamed node.
+for name, imported in assets.items():
+    for node in imported.nodes:
+        assert not re.fullmatch(r'(ladder|pole)(?:\.\d+)?', node['name'], re.I), (name, node['name'])
+        assert node.get('extras', {}).get('interazione', {}).get('kind') not in ['ladder', 'pole'], (name, node['name'])
 out = ROOT / 'src/client/models'
 for name, a in assets.items():
     shutil.copyfile(a.path, out / (name + '.glb'))

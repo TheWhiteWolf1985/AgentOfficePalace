@@ -4,7 +4,7 @@ L'integrazione usa le consegne approvate del 1 dicembre 2026: ufficio e atrio `2
 
 ## Ufficio
 
-Il modello base, le due ali, le sedute aggiuntive e le tre varianti di collegamento sostituiscono le rispettive geometrie precedenti. Le varianti sono alternative: una sola ala e un solo collegamento sono visibili per volta. Con un unico ufficio si conserva il collegamento della base. Le 16 scrivanie principali, le 4 di espansione, le 12 sedute aggiuntive, le 5 postazioni della saletta e la scrivania riservata al capo mantengono gli ID applicativi.
+Il modello base, le due ali e le sedute aggiuntive sostituiscono le rispettive geometrie precedenti. Una sola ala e visibile per volta. Ogni piano conserva il pavimento e il soffitto chiusi della configurazione base. Le tre varianti di collegamento della consegna contengono ancora scaletta, palo dei pompieri e le relative aperture: sono escluse dall'importazione e dal caricatore. L'ascensore resta il collegamento fra i piani. Le 16 scrivanie principali, le 4 di espansione, le 12 sedute aggiuntive, le 5 postazioni della saletta e la scrivania riservata al capo mantengono gli ID applicativi.
 
 Capo ufficio e saletta riunioni sono a quota pavimento, alle estremita opposte della parete dei Documenti. I percorsi, le sedute, le superfici della riunione e la configurazione dei quadri usano le posizioni attuali. Le scale e il soppalco precedenti non partecipano alla costruzione o alla navigazione. La porta del capo ruota sul proprio pivot; le due ante della saletta scorrono. I collider seguono le ante durante apertura e chiusura. I collider delle ali sono derivati dalle geometrie correnti; il tappo e la pianta della sola ala chiusa vengono disattivati all'espansione.
 

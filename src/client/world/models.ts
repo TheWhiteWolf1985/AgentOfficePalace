@@ -32,18 +32,12 @@ import officeBaseUrl from '../models/office_base.glb?url';
 import officeWingOneUrl from '../models/ala_1.glb?url';
 import officeWingTwoUrl from '../models/ala_2.glb?url';
 import officeOverflowUrl from '../models/posti_aggiuntivi.glb?url';
-import officeFirstUrl from '../models/collegamenti_primo.glb?url';
-import officeMiddleUrl from '../models/collegamenti_intermedio.glb?url';
-import officeLastUrl from '../models/collegamenti_ultimo.glb?url';
 
 const MODELS = {
   office_base: { url: officeBaseUrl },
   office_wing_one: { url: officeWingOneUrl },
   office_wing_two: { url: officeWingTwoUrl },
   office_overflow: { url: officeOverflowUrl },
-  office_first: { url: officeFirstUrl },
-  office_middle: { url: officeMiddleUrl },
-  office_last: { url: officeLastUrl },
   atrium: { url: atriumUrl },
   server_room: { url: serverRoomUrl },
   server_room_exterior: { url: serverRoomExteriorUrl },
@@ -138,7 +132,7 @@ export async function loadModel(name: ModelName): Promise<Model> {
 
 /** Shared spaces need their own geometry and the meeting-room exterior visible on the tower. */
 export const COMMON_MODELS: readonly ModelName[] = ['atrium', 'conference_room', 'server_room_exterior', 'reception_a', 'reception_b'];
-export const OFFICE_MODELS: readonly ModelName[] = [...COMMON_MODELS, 'office_base', 'office_wing_one', 'office_wing_two', 'office_overflow', 'office_first', 'office_middle', 'office_last'];
+export const OFFICE_MODELS: readonly ModelName[] = [...COMMON_MODELS, 'office_base', 'office_wing_one', 'office_wing_two', 'office_overflow'];
 export function avatarModels(look: Look): ModelName[] {
   const hair = avatarHairstyle(look);
   return [avatarModel(look) === 'female' ? 'human_female' : 'human_base', ...(hair === 'bald' ? [] : [`hair_${hair}` as ModelName])];

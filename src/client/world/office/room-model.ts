@@ -39,10 +39,9 @@ export function buildRoomModel({ group, desks, colliders, interactables }: Offic
   elevatorModel?.removeFromParent();
   const wings = [required(base, 'Ala_0'), load('office_wing_one'), load('office_wing_two')];
   const overflow = load('office_overflow');
-  const connections = [load('office_first'), load('office_middle'), load('office_last')];
-  group.add(base, wings[1], wings[2], overflow, ...connections);
+  group.add(base, wings[1], wings[2], overflow);
   const palette = new Map<THREE.MeshStandardMaterial, THREE.MeshStandardMaterial>();
-  for (const root of [base, wings[1], wings[2], overflow, ...connections]) {
+  for (const root of [base, wings[1], wings[2], overflow]) {
     prepareIndustrial(root);
     root.traverse(node => {
       if (!(node instanceof THREE.Mesh)) return;
@@ -170,14 +169,8 @@ export function buildRoomModel({ group, desks, colliders, interactables }: Offic
   syncDoors();
   const originalConnections = required(base, 'Collegamenti_ufficio_unico');
   const originalCeiling = required(base, 'Soffitto_amovibile');
-  const setConnections = (index: number, count: number) => {
-    const single = count <= 1;
-    originalConnections.visible = single;
-    originalCeiling.visible = single;
-    const active = index <= 0 ? 0 : index >= count - 1 ? 2 : 1;
-    connections.forEach((root, i) => root.visible = !single && i === active);
-  };
-  setConnections(0, 1);
+  // Every office uses the closed floor and ceiling. Alternative connector assets still
+  // contain the removed ladder, fire pole and their openings, so they are not loaded.
   const update = (t: number, dt: number, people: Iterable<{x: number; y: number; z: number}>) => {
     const previousOpen = openness, previousManager = managerOpen;
     let near = false, nearManager = false;
@@ -199,5 +192,5 @@ export function buildRoomModel({ group, desks, colliders, interactables }: Offic
   // Batch each independently switchable collection in its own coordinate frame.
   const protectedNames = new Set([...leaves, managerDoor, originalConnections, originalCeiling].map(node => node.name));
   for (const root of [...base.children, ...wings.slice(1)]) batchStaticMeshes(root, protectedNames);
-  return { elevatorModel, wing, setConnections, setWing: wing.set.bind(wing), setBeanbags, setLook, update, boardMeshes, meetingBoard, meetingSign, tvScreen, whiteboard };
+  return { elevatorModel, wing, setWing: wing.set.bind(wing), setBeanbags, setLook, update, boardMeshes, meetingBoard, meetingSign, tvScreen, whiteboard };
 }

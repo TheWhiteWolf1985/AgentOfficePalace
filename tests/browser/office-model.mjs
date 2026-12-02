@@ -161,6 +161,20 @@ test('Industrial office preserves PBR, moves the meeting surface and opens both 
       if (leaf.rotation.y!==closed) throw Error('Chief door did not close');
       for (const count of [1,2,3]) for (let index=0;index<count;index++) {
         office.setLevel(index,count);
+        const removed=[];
+        office.group.traverse(node=>{
+          if (/^(ladder|pole)(?:\.\d+)?$/i.test(node.name) || ['ladder','pole'].includes(node.userData.interazione?.kind)) removed.push(node.name);
+        });
+        if(removed.length || office.interactables.some(i=>['ladder','pole'].includes(i.kind))) throw Error('Removed accesses returned: '+removed.join(','));
+        const closedFloor=office.group.getObjectByName('Collegamenti_ufficio_unico');
+        const closedCeiling=office.group.getObjectByName('Soffitto_amovibile');
+        if(!closedFloor?.visible || !closedCeiling?.visible) throw Error('Closed office shell hidden for '+index+'/'+count);
+        office.group.updateMatrixWorld(true);
+        for(const [x,z] of [[-17.2,0],[6.8,1.6]]) {
+          const floorHit=new THREE.Raycaster(new THREE.Vector3(x,.5,z),new THREE.Vector3(0,-1,0),0,.6).intersectObject(closedFloor,true)[0];
+          const ceilingHit=new THREE.Raycaster(new THREE.Vector3(x,6.5,z),new THREE.Vector3(0,1,0),0,.4).intersectObject(closedCeiling,true)[0];
+          if(!floorHit || !ceilingHit) throw Error('Unclosed access opening at '+x+','+z+' on '+index+'/'+count);
+        }
         for (const wing of [0,1,2]) {
           office.setWing(wing);
           if (office.colliders.some(c => c.top>0 && c.bottom<6.8 && c.minX<9.5 && c.maxX>7.5 && c.minZ<-10.8 && c.maxZ>-12.8 && !office.elevator.colliders.includes(c))) throw Error('Fixed solid inside reserved elevator shaft');

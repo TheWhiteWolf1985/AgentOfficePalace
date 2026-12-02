@@ -119,8 +119,5 @@ export const OFFICE_MODEL_DATA = {
     "ala_1":"221a939b7d44ceb93b782d31c3c64db857332b0545f82f49a932213ff35a1c00",
     "ala_2":"56a57cc910ce5034ba86a4ce30a4bc28cdec189a2f89fe3e22e2aaea91cd152a",
     "posti_aggiuntivi":"2b54b361ffb61ba9046e2f63126422b4e9b828bc6f92ebaa41137a0df22603ed",
-    "collegamenti_primo":"f8cee3e91d46db6caeb5dbdfac2ead87ed12ca4d9963485e11afc8ee6fcd61db",
-    "collegamenti_intermedio":"6924f7ce6482617dacf40ddd43fa845d9f4a645ad93b004f99ad05ddbddc03ab",
-    "collegamenti_ultimo":"1391e20a8064b9fab63d4bc885c4fc66c0cc887068fd0d4eab7d7732102d81ea",
   },
 } as const;
