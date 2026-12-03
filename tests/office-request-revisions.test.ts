@@ -46,6 +46,24 @@ test('unsupported structured policy obligations are rejected instead of silently
   const f=requestFixture(t);(f.binding.policy as any).requiredAnalysts=2;assert.throws(()=>approvedPolicy(f.binding),/UNKNOWN_FIELD/);
 });
 
+test('staged revisions reject a changed remote head or an unexpected commit parent',async t=>{
+  const f=requestFixture(t),id='00000000-0000-4000-8000-000000000001',file='documents/'+id+'.md',previous={...f.artifact,path:file};
+  let changedHead=true,writes=0,body:any;
+  const fake=async(url:any,options:any)=>{
+    const path=new URL(url).pathname;
+    if(options.method!=='GET'){writes++;body=JSON.parse(options.body);return Response.json({commit:{sha:'c'.repeat(40)}});}
+    if(path.includes('/branches/'))return Response.json({commit:{id:changedHead?'b'.repeat(40):previous.sha}});
+    if(path.includes('/contents/'))return Response.json({sha:'d'.repeat(40)});
+    if(path.includes('/git/commits/'))return Response.json({parents:[{sha:'b'.repeat(40)}]});
+    return Response.json({id:1,private:true,default_branch:'main'});
+  };
+  const provider=new RequestForgejo(f.binding.server,()=>'',async()=>{},fake as any);
+  const stage=()=>withRequestEffect(f.binding,()=>{},()=>provider.stageArtifact(f.binding,id,1,file,'# Revision',previous));
+  await assert.rejects(stage(),/ARTIFACT_CHANGED/);assert.equal(writes,0);
+  changedHead=false;await assert.rejects(stage(),/ARTIFACT_CHANGED/);assert.equal(writes,1);
+  assert.equal(body.branch,'aop/'+id+'/attempt/1');assert.equal(body.new_branch,undefined);assert.equal(body.sha,'d'.repeat(40));
+});
+
 test('a clarification arriving during a provider wait prevents a new write using superseded approvals',async t=>{
   const f=requestFixture(t),submitted=await f.submit(),flow=f.service.workflow('documents'),chief=f.actor('chief','chief');
   let r=await flow.register(submitted.request,()=>{});r=await flow.take(r.id,r.sequence,chief);

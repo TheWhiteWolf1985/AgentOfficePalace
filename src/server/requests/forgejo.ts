@@ -79,14 +79,22 @@ export class RequestForgejo implements Provider {
     check(file.encoding==='base64'&&typeof file.content==='string','PUBLICATION_NOT_VERIFIED',409);
     return createHash('sha256').update(Buffer.from(file.content,'base64')).digest('hex')===artifact.digest;
   }
-  async stageArtifact(b:OfficeBinding,request:string,attempt:number,file:string,content:string) {
+  async stageArtifact(b:OfficeBinding,request:string,attempt:number,file:string,content:string,expected?:RequestRow['artifact']) {
     await this.assertOwner(b,b.owner.instance);
     check(/^[a-f0-9-]{36}$/.test(request)&&Number.isSafeInteger(attempt)&&attempt>0&&file==='documents/'+request+'.md'&&Buffer.byteLength(content)<=65_536,'INVALID_ARTIFACT');
     const repo=await this.api(b,''),branch='aop/'+request+'/attempt/'+attempt;
-    const previous=await this.api(b,'/contents/'+file+'?ref='+encodeURIComponent(repo.default_branch),'GET',undefined,true);
-    const result=await this.api(b,'/contents/'+file,previous?'PUT':'POST',{branch:repo.default_branch,new_branch:branch,
+    if(expected){
+      const current=await this.api(b,'/branches/'+encodeURIComponent(branch));
+      check(expected.path===file&&current.commit?.id===expected.sha,'ARTIFACT_CHANGED',409);
+    }
+    const previous=await this.api(b,'/contents/'+file+'?ref='+encodeURIComponent(expected?.sha??repo.default_branch),'GET',undefined,!expected);
+    const result=await this.api(b,'/contents/'+file,previous?'PUT':'POST',{branch:expected?branch:repo.default_branch,...(expected?{}:{new_branch:branch}),
       ...(previous?{sha:previous.sha}:{}),message:'Office request '+request+' attempt '+attempt,content:Buffer.from(content).toString('base64')});
     check(/^[a-f0-9]{40,64}$/.test(result.commit?.sha),'TRACKER_RESPONSE_INVALID',503);
+    if(expected){
+      const commit=await this.api(b,'/git/commits/'+result.commit.sha);
+      check(commit.parents?.length===1&&commit.parents[0].sha===expected.sha,'ARTIFACT_CHANGED',409);
+    }
     return {sha:result.commit.sha as string,path:file,digest:createHash('sha256').update(content).digest('hex')};
   }
   async mergePr(b:OfficeBinding,pr:NonNullable<RequestRow['pr']>) {

@@ -83,6 +83,12 @@ test('real Forgejo vertical: ten deterministic executors, authenticated hooks, M
     // Every actor reads through its authenticated hook. No LLM is called or impersonated.
     for(const person of people)assert.equal((await command(person.id,'read')).id,row.id);
     row=await command('executor-1','stage',{file:'documents/'+row.id+'.md',content:'# Fictional VM\n\nThis is a fictional example, not a real machine.\n'});
+    const firstArtifact=row.artifact!.sha;
+    row=await command('executor-4','attest',{evidence:'First draft checked before revision.'});
+    row=await command('executor-2','stage',{file:'documents/'+row.id+'.md',content:'# Fictional VM\n\nA second author revised this fictional example before the PR.\n'});
+    assert.notEqual(row.artifact!.sha,firstArtifact);assert.equal(row.approvals.length,0);assert.equal(row.attempt,2);
+    const revised=await f.api('/repos/'+f.full+'/git/commits/'+row.artifact!.sha);assert.equal(revised.parents[0].sha,firstArtifact);
+    await command('chief','final-pr',{},409);
     await command('executor-2','final-pr',{},403);
     for(const person of people.slice(4))row=await command(person.id,'attest',{evidence:'Deterministic fixture attests this exact synthetic revision.'});
     row=await command('chief','final-pr');const rejected=row.pr!.id;

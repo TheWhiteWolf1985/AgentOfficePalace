@@ -337,3 +337,18 @@ folder; no credentials or private backup were copied into the versioned report.
 Next adoption gates are explicit: real Codex desktop/client trust and requester provisioning,
 real agent/semantic acceptance, then a separately authorized RC and instance activation.
 Existing AGENTS/SECOND_BRAIN/office policies have not been edited or retired.
+
+
+## Follow-up before handoff: staged document revisions
+
+The closing review found that a second stage in the same attempt still tried to create the
+existing branch. The provider now updates the existing file on that branch only when its
+head matches the previously recorded artifact. The new commit must have that exact parent;
+a changed head or unexpected parent blocks success and leaves reconciliation visible.
+New staging invalidates prior attestations; final PR gates must be renewed. This extends the
+same single-file profile, without changing scope, contract1 or configuration/operational schemas.
+The real ten-executor test now includes a second author revising the staged document before
+the PR and verifies the new parent, invalidated attestations and refusal of an early PR.
+Follow-up qualification is recorded below after the run. The old blocked local transports
+and19 fixture directories have meanwhile been removed through the explicitly requested
+validated PS1 script:22targets,450,130,457bytes,zero failures; no ACL/account changes.

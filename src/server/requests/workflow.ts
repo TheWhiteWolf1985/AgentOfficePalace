@@ -162,7 +162,7 @@ export class RequestWorkflow {
     this.store.effectState(reserved.effect,'started');
     try {
       await this.provider.assertOwner(this.binding,this.instance);this.actor(actor);
-      const artifact=await withRequestEffect(this.binding,()=>this.effectActor(id,reserved.row.sequence,actor),()=>this.provider.stageArtifact!(this.binding,id,r.attempt,file,content));this.actor(actor);
+      const artifact=await withRequestEffect(this.binding,()=>this.effectActor(id,reserved.row.sequence,actor),()=>this.provider.stageArtifact!(this.binding,id,r.attempt,file,content,r.artifact));this.actor(actor);
       return this.store.db.transaction(()=>{
         const row=this.store.update(id,reserved.row.sequence,'artifact-staged',row=>{
           row.artifact=artifact;row.approvals=[];delete row.delivery;delete row.anomaly;row.execution='working';});
