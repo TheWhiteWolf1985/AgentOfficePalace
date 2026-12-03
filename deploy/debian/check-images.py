@@ -23,8 +23,12 @@ def check(archive):
                 with target.open('xb') as out:
                     shutil.copyfileobj(bundle.extractfile(item), out)
         entries = json.loads((root / 'manifest.json').read_text())
-        if len(entries) != 2:
-            raise ValueError('Attese le due immagini di base')
+        if len(entries) not in (2, 3):
+            raise ValueError('Attese due immagini di base e adattatore opzionale')
+        if len(entries) == 3:
+            adapters = [entry for entry in entries if any(tag.startswith('aop-requests:release-') for tag in entry.get('RepoTags', []))]
+            if len(adapters) != 1:
+                raise ValueError('Immagine adattatore mancante o ambigua')
         layers = set()
         for image in entries:
             parts = [PurePosixPath(p) for p in [image['Config'], *image['Layers']]]
@@ -43,7 +47,8 @@ def check(archive):
                     parts = PurePosixPath(item.name).parts
                     if (parts[:1] in [('workspace',), ('data',), ('office-drops',), ('office-bridge',)]
                             or parts[:2] in [('root', '.codex'), ('root', '.ssh'), ('root', '.git-credentials')]
-                            or parts[:3] == ('root', '.config', 'gh')):
+                            or parts[:3] == ('root', '.config', 'gh')
+                            or any(p in {'operations.sqlite3', 'operations.sqlite3-wal', 'operations.sqlite3-shm', 'grants.json', 'tracker-token'} for p in parts)):
                         raise ValueError('Stato utente in un layer: ' + item.name)
         print(f'{len(entries)} immagini e {len(layers)} layer controllati')
 

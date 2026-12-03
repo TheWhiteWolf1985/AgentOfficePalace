@@ -28,6 +28,7 @@ cp deploy/debian/agent-office-release.py "$work/package/distribution/"
 install -m644 deploy/debian/{office-updates.py,git-scratch.py,office-tunnel.py,configuration-state.py} "$work/package/distribution/"
 install -m755 deploy/debian/agent-office-proxy.py "$work/package/distribution/agent-office-proxy.py"
 install -m644 deploy/debian/{office-forgejo.py,register-reader.mjs} "$work/package/distribution/"
+install -m644 deploy/debian/request-adapter.py "$work/package/distribution/"
 forgejo=forgejo-17.0.2-linux-amd64
 curl --fail --silent --show-error --location --retry 3 --proto '=https' --proto-redir '=https' \
   "https://codeberg.org/forgejo/forgejo/releases/download/v17.0.2/$forgejo" -o "$work/package/distribution/forgejo"
@@ -49,13 +50,16 @@ docker run --rm --network=none --entrypoint /bin/sh "$image" -ec '
 plugin=$(node --input-type=module -e "import {pluginImageTag} from './dist/server/server/plugin-service.js'; console.log(await pluginImageTag('bin/plugin-skills'))")
 docker build --tag "$plugin" bin/plugin-skills
 docker run --rm --network=none --entrypoint /bin/sh "$plugin" -ec 'pdfinfo -v; tesseract --list-langs | grep -qx ita; tesseract --list-langs | grep -qx eng'
-docker save "$image" "$plugin" | gzip -1 > "$out/codex-agent-linux-amd64.tgz"
+adapter="aop-requests:release-$commit"
+docker build --tag "$adapter" bin/office-ingress
+docker run --rm --network=none --entrypoint node "$adapter" -e 'if(process.getuid()===0)process.exit(1);import("./server.mjs")'
+docker save "$image" "$plugin" "$adapter" | gzip -1 > "$out/codex-agent-linux-amd64.tgz"
 python3 deploy/debian/check-images.py "$out/codex-agent-linux-amd64.tgz"
 cp deploy/debian/{agent-office-release.py,install.sh} "$out/"
-python3 - "$out" "$version" "$commit" "$image" "$plugin" <<'PY'
+python3 - "$out" "$version" "$commit" "$image" "$plugin" "$adapter" <<'PY'
 import hashlib, json, os, sys, tarfile
 from pathlib import Path
-out, version, commit, image_tag, plugin = sys.argv[1:]
+out, version, commit, image_tag, plugin, adapter = sys.argv[1:]
 root = Path(out)
 # A containerd-backed builder can report the index digest as .Id. Debian Docker
 # identifies a loaded image by the digest of the config bytes inside docker save.
@@ -76,6 +80,7 @@ for name in ('agent-office-linux-amd64.tgz', 'codex-agent-linux-amd64.tgz', 'age
         assets[name] = hashlib.file_digest(f, 'sha256').hexdigest()
 manifest = dict(schema=1, version=version, commit=commit, platform='debian13-amd64', image=image, sha256=assets)
 manifest['pluginTag'] = plugin
+manifest['requestAdapterTag'] = adapter
 manifest['tag'] = os.environ.get('PREVIEW_TAG') or 'v' + version
 (root / 'release.json').write_text(json.dumps(manifest, indent=2) + '\n')
 PY

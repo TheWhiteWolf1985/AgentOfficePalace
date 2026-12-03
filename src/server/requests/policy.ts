@@ -1,0 +1,27 @@
+import { check, text, type Policy, type OfficeBinding } from './contract.js';
+import { canonical, fingerprint } from './security.js';
+
+export function policyHash(policy: Policy) { return fingerprint(canonical(policy)); }
+export function approvedPolicy(binding: OfficeBinding) {
+  const p = binding.policy;
+  check(binding.provider === 'forgejo' && Number.isSafeInteger(binding.repositoryId) && binding.repositoryId > 0, 'BINDING_UNSUPPORTED', 409);
+  text(p.id, 100); text(p.guidance);
+  check(p.approved === true && Number.isSafeInteger(p.revision) && p.revision > 0 &&
+    canonical(p.required) === canonical(['analysis', 'editing']) && p.publication === 'tracker-default-branch', 'POLICY_UNSUPPORTED', 409);
+  return { ...p, hash: policyHash(p), obligations: [
+    { id: 'chief-intake', enforcement: 'automatic' },
+    { id: 'analysis', enforcement: 'authorized-attestation' },
+    { id: 'editing', enforcement: 'authorized-attestation' },
+    { id: 'reject-close-and-rework', enforcement: 'automatic' },
+    { id: 'publication', enforcement: 'automatic-artifact-check' },
+    { id: 'semantic-quality', enforcement: 'authorized-attestation' },
+  ] };
+}
+/** Synthetic pilot data, explicitly installed only by a test/provisioning caller. No personal rules. */
+export function documentationPolicy(): Policy {
+  return { id: 'synthetic-documentation', revision: 1, approved: true, required: ['analysis','editing'],
+    publication: 'tracker-default-branch', guidance: 'The configured chief receives and coordinates each request. Preserve the issue. ' +
+      'Authorized analysts and editors attest the exact request, policy and artifact revision before a final PR. ' +
+      'Close a rejected PR; rework the same issue and renew the gates before a new PR. ' +
+      'The chief verifies publication and evidence for every agreed criterion. A finished turn is not a delivery.' };
+}

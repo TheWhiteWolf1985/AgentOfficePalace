@@ -114,6 +114,8 @@ class Release:
             raise ValueError('Manifest della release non valido')
         if 'pluginTag' in m and not re.fullmatch('aop-plugin-skills:[a-f0-9]{64}', m['pluginTag']):
             raise ValueError('Tag immagine plugin non valido')
+        if 'requestAdapterTag' in m and not re.fullmatch('aop-requests:release-[a-f0-9]{40}', m['requestAdapterTag']):
+            raise ValueError('Tag immagine richieste non valido')
         self.target = ROOT / 'releases' / ('v' + m['version'])
         if self.target.is_dir():
             installed = json.loads((self.target / 'release.json').read_text())
@@ -346,6 +348,7 @@ def stage(release):
         (app / 'distribution' / MANAGER).chmod(0o755)
         image = release.manifest['image']
         images = [image] + ([release.manifest['pluginTag']] if 'pluginTag' in release.manifest else [])
+        images += [release.manifest['requestAdapterTag']] if 'requestAdapterTag' in release.manifest else []
         if subprocess.run([*docker(), 'image', 'inspect', *images], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode:
             with release.asset(IMAGE, tmp).open('rb') as stream:
                 run(*docker(), 'load', stdin=stream)

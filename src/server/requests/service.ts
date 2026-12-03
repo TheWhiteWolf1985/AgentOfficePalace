@@ -1,0 +1,96 @@
+import { randomUUID } from 'node:crypto';
+import { CONTRACT, CLOSED_GATES, LIMITS, check, fields, object, text, type Gates, type OfficeBinding, type Operation, type Principal, type Provider, type RequestRow } from './contract.js';
+import { approvedPolicy, policyHash } from './policy.js';
+import { RequestAuthority, RequestLimits, canonical } from './security.js';
+import { RequestStore } from './store.js';
+import { RequestWorkflow } from './workflow.js';
+
+export interface Caller { token: string; instance: string; contract: string; signal?: AbortSignal }
+export class OfficeRequests {
+  private limits = new RequestLimits();
+  constructor(readonly instance: string, private authority: RequestAuthority, private bindings: OfficeBinding[],
+    private provider: Provider, private store?: RequestStore, private gates: Gates = CLOSED_GATES, private now = Date.now,
+    private software: {version:string;commit:string|null} = {version:'development-unqualified',commit:null}) {
+    check(new Set(bindings.map(b=>b.id)).size===bindings.length,'DUPLICATE_OFFICE');
+    for(const b of bindings){
+      check(/^[a-z0-9][a-z0-9_-]{0,99}$/.test(b.id),'INVALID_OFFICE');text(b.name,100);text(b.chief,100);
+      check(b.owner && b.owner.instance===instance && Number.isSafeInteger(b.owner.generation)&&b.owner.generation>0,'OWNER_UNVERIFIED',409);
+    }
+    check(new Set(bindings.map(b=>b.server+'/'+b.repositoryId)).size===bindings.length,'DUPLICATE_TRACKER_BINDING');
+  }
+  private binding(id: unknown, p: Principal, action: 'discover'|'read'|'submit'|'clarify') {
+    const b=this.bindings.find(b=>b.id===id);check(b,'NOT_FOUND',404);this.authority.allow(p,b.id,action);return b;
+  }
+  private mutable() { check(this.store && Object.values(this.gates).every(v=>v===true),'MUTATIONS_DISABLED',409); }
+  async call(operation: Operation, input: unknown, caller: Caller): Promise<unknown> {
+    const auth=()=>{check(!caller.signal?.aborted,'REQUEST_ABORTED',409);return this.authority.authenticate(caller.token,caller.instance,caller.contract);};
+    const principal=auth(), release=this.limits.enter(principal);
+    try { return await this.run(operation,object(input),principal,auth); } finally { release(); }
+  }
+  private async run(op: Operation, a: Record<string,unknown>, p: Principal, auth:()=>Principal) {
+    if(op==='identity') {
+      fields(a,[]);check(p.grant.actions.includes('discover'),'NOT_FOUND',404);
+      return {instance:this.instance,contract:CONTRACT,software:this.software,capabilities:{read:true,mutations:!!this.store&&Object.values(this.gates).every(v=>v===true)},
+        limits:LIMITS,unmetGates:Object.entries(this.gates).filter(([,v])=>!v).map(([k])=>k)};
+    }
+    if(op==='offices') {
+      fields(a,['after']);check(p.grant.actions.includes('discover'),'NOT_FOUND',404);
+      const after=a.after===undefined?'':text(a.after,100);
+      const all=this.bindings.filter(b=>p.grant.offices.includes(b.id)&&b.id>after).sort((a,b)=>a.id.localeCompare(b.id));
+      return {offices:all.slice(0,LIMITS.pageSize).map(b=>({id:b.id,name:b.name,policy:approvedPolicy(b).hash})),
+        next:all.length>LIMITS.pageSize?all[LIMITS.pageSize-1].id:null};
+    }
+    if(op==='policy') {
+      fields(a,['office']);const b=this.binding(a.office,p,'read');return {office:b.id,policy:approvedPolicy(b)};
+    }
+    if(op==='status'||op==='delivery') {
+      fields(a,['office','request']);const b=this.binding(a.office,p,'read');const r=this.store?.get(text(a.request,100));
+      check(r,'NOT_FOUND',404);this.authority.allow(p,b.id,'read',r);
+      let facts=r.issue, freshness='unobserved', anomaly=r.anomaly;
+      if(r.issue) {
+        try {
+          facts=await this.provider.issue(b,r.issue.number);
+          check(facts.issueId===r.issue.issueId && facts.repositoryId===b.repositoryId && facts.server===b.server,'TRACKER_BINDING_MISMATCH',409);
+          freshness='current';
+        } catch { freshness='unavailable';anomaly='TRACKER_UNAVAILABLE'; }
+      }
+      if(facts?.state==='closed'&&!r.delivery)anomaly='CLOSED_WITHOUT_ATTESTED_DELIVERY';
+      if(r.policyHash!==policyHash(b.policy))anomaly='POLICY_REVISION_CHANGED';
+      const current=auth();this.authority.allow(current,b.id,'read',r);
+      return {request:r.id,office:b.id,revision:r.revision,sequence:r.sequence,receipt:{receivedAt:r.receivedAt},
+        intake:r.acceptedBy?'taken':'awaiting',tracker:facts?{issueId:facts.issueId,number:facts.number,state:facts.state,observedAt:facts.observedAt,freshness}:null,
+        technical:r.execution,conformity:anomaly?'uncertain':r.delivery?'attested-as-of':'not-attested',anomaly:anomaly??null,
+        delivery:op==='delivery'&&r.delivery?{...r.delivery}:null};
+    }
+    if(op==='submit'||op==='link') {
+      fields(a,['office','title','criteria','key','policyHash',...(op==='link'?['issue']:[])]);
+      const b=this.binding(a.office,p,'submit');approvedPolicy(b);this.mutable();
+      check(a.policyHash===policyHash(b.policy),'POLICY_REVISION_CONFLICT',409);
+      check(Array.isArray(a.criteria)&&a.criteria.length>0&&a.criteria.length<=20,'CRITERIA_REQUIRED');
+      const title=text(a.title,200),criteria=a.criteria.map(c=>text(c,500)),key=text(a.key,100);
+      check(new Set(criteria).size===criteria.length,'DUPLICATE_CRITERION');
+      check(/^[A-Za-z0-9._:-]{1,100}$/.test(key),'INVALID_KEY');
+      if(op==='link')check(Number.isSafeInteger(a.issue)&&p.grant.linkableIssues?.[b.id]?.includes(a.issue as number),'NOT_FOUND',404);
+      const row:RequestRow={id:randomUUID(),office:b.id,requester:p.subject,assigned:[],revision:1,sequence:1,title,criteria,
+        policyHash:policyHash(b.policy),receivedAt:this.now(),execution:'received',attempt:1,approvals:[],clarifications:[]};
+      const command={op,office:b.id,title,criteria,policyHash:row.policyHash,...(op==='link'?{issue:a.issue}:{})};
+      const result=this.store!.receive(canonical([this.instance,b.id,p.subject,op]),key,command,row,'register');
+      // Registration is an independently recoverable command, never acknowledgement by the chief.
+      return {request:result.row.id,receipt:'received',replay:result.replay,intake:'not-yet-taken',registration:'pending'};
+    }
+    if(op==='clarify') {
+      fields(a,['office','request','text','sequence','key']);const b=this.binding(a.office,p,'clarify');this.mutable();
+      const r=this.store!.get(text(a.request,100));check(r,'NOT_FOUND',404);this.authority.allow(p,b.id,'clarify',r);
+      const note=text(a.text),key=text(a.key,100);check(Number.isSafeInteger(a.sequence),'REVISION_REQUIRED');
+      check(!r.delivery&&r.clarifications.length<100,'CLARIFICATION_NOT_AVAILABLE',409);
+      auth();const result=this.store!.amend(canonical([this.instance,b.id,p.subject,'clarify',r.id]),key,{note,sequence:a.sequence},r.id,a.sequence as number,
+        row=>{row.clarifications.push({by:p.subject,text:note,at:this.now()});});
+      return {request:r.id,sequence:result.row.sequence,receipt:'clarification-recorded',replay:result.replay,scopeChanged:false};
+    }
+    throw new Error('OPERATION_UNSUPPORTED');
+  }
+  workflow(office: string) {
+    this.mutable();const b=this.bindings.find(b=>b.id===office);check(b&&b.owner.instance===this.instance,'OWNER_UNVERIFIED',409);
+    return new RequestWorkflow(this.store!,this.provider,b,this.instance,this.now);
+  }
+}

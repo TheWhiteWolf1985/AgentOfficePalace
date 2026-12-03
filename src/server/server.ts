@@ -20,6 +20,7 @@ import { startPluginService } from './plugin-service.js';
 import { acceptWebSockets } from './ws/upgrade.js';
 import { stopServerRoom } from './http/routes/server-room.js';
 import { officeImporter } from './office-package-import.js';
+import { startRequestRuntime } from './requests/runtime.js';
 
 /** What a test can set about how the office starts: the client bundle it serves, instead of the built one. */
 export interface StartOptions {
@@ -39,6 +40,10 @@ export async function startServer(cfg: Config, opts: StartOptions = {}) {
   Object.assign(ctx, createServices(ctx));
   Object.assign(ctx, await openFloors(ctx, hookPort));
   Object.assign(ctx, createLateServices(ctx));
+  const requestRuntime = await startRequestRuntime(cfg.dataDir, b => {
+    const floor = ctx.floors.get(b.id);
+    return !!floor && floor.def.forgejoId === b.repositoryId && floor.def.repo === b.repository;
+  }).catch(() => { console.warn('Office requests disabled: configuration or runtime unavailable.'); return undefined; });
   if (dockerRoot()) void reconcileContainers(id => !!ctx.workerFloor(id)).catch(error => console.warn('Docker workers:', error.message));
   if (dockerRoot()) void startPluginService().catch(error => console.warn('Plugin & Skills:', error.message));
 
@@ -57,6 +62,7 @@ export async function startServer(cfg: Config, opts: StartOptions = {}) {
 
   /** With `keep` (a restart), workers' terminals keep running for the next office to pick up. */
   const shutdown = (keep = false) => {
+    requestRuntime?.stop();
     stopTimers();
     ctx.cancelFloorsChanged();
     services.stop();

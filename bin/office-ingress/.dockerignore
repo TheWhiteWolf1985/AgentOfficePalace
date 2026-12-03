@@ -1,0 +1,10 @@
+node_modules
+*.log
+.env*
+*.sqlite*
+*.db*
+accounts.json
+grants.json
+configuration.json
+*.key
+*.pem
