@@ -245,8 +245,7 @@ existing installations remain off by default. No real Office was activated by th
   Operational data/credentials were preserved. One real integration test includes those stages.
 - Real release images: 3 images / 16 layers scanned, no personal runtime state or configured
   credential environment. Existing base image identities were preserved.
-- Python: configuration state 64 PASS, release manager 24 PASS at the first checkpoint
-  (two additional operational-update ordering/downgrade cases added for final qualification),
+- Python: configuration state 64 PASS, release manager 26 PASS, including operational-update ordering/downgrade,
   adapter/state/package guards 9 PASS, Proxmox provisioning 5 PASS. Existing tunnel tests
   5 PASS when run as root, as required by their real file-owner fixture. Real Git scratch
   test PASS with the existing clean Codex image: disk limit, transfer above128MiB, hashing,
@@ -262,7 +261,79 @@ Development failures retained in the evidence include an archive without Git met
 Forgejo200 response, and stale CHIEF_UNAVAILABLE after chief adoption. Each was corrected
 and the relevant acceptance repeated; no earlier failed run is counted as a pass.
 
-Final commit metadata, complete rerun, compiled-package smoke and resource cleanup are
-recorded in the closing update of this same document. Actual Codex desktop, real LLM
+Final commit metadata, complete rerun, compiled-package smoke and resource cleanup follow. Actual Codex desktop, real LLM
 agents, semantic document quality, company activation and a public RC remain later gates
 outside this mandate. No assertion of those outcomes is made.
+
+
+## Closing qualification — 3 December 2026
+
+Runtime implementation: **833bb69a129ba4f22fa8b8e5a749b779c3ff7ae9 /0.1.351**.
+The following closing commit changes this record and makes the crash harness repeatable by
+removing its own stale barrier before starting a new child; no runtime behavior changes.
+The authoritative branch/closing commit is obtained with `git log -1` on
+`codex/office-request-ingress` (version0.1.352). No push, main merge, Git tag, RC or company
+deploy was performed.
+
+Final complete Linux run on the committed implementation: **1,020 Node PASS /0 FAIL /5 SKIP**;
+server/client types, Vite/server build and precompression PASS. The four new live Forgejo
+cases were exercised separately; the fifth skip is the pre-existing opt-in disposable
+Forgejo role-isolation integration, not silently counted as passed. Final Python suites:
+64 configuration +26 release +9 adapter/state/package +5 provisioning +5 existing tunnel
+=**109 PASS**. The disk-backed Git scratch integration and the real Docker/TLS/upgrade/crash
+integration also passed. All24 Windows failures remain classified against the unchanged
+baseline by exact test name, with the bounded/interrupted baseline limitation preserved.
+
+The full ten-executor cycle now starts the real `startRequestRuntime`, uses its durable
+outbox and compiled qualification flag, then actual MCP SDK and authenticated executor hook
+handlers. It includes a linked existing issue, clarifications, re-attestation, rejected PR
+closure/same issue/new PR, verified merge/digest/publication, backup inventory refusal after
+later effects, and live role revocation. No caller-provided qualification override exists.
+Personal and organization fencing, cold-copy denial and verified former-principal revocation
+also passed on real Forgejo17.0.2. These results remain synthetic executor evidence; no real
+LLM agent, customer document or company workflow was used.
+
+All67 files changed since the main baseline were compared byte-for-byte to the Git blobs;
+initial Windows CRLF-only differences were normalized in the QA copy before final proof.
+The final one-line test harness correction was transferred and exercised on Linux afterward.
+The adapter was rebuilt from the canonical context as
+`aop-requests:release-833bb69a129ba4f22fa8b8e5a749b779c3ff7ae9`, image
+`sha256:2ffdb4a8651635eb127cf761eb5c715d16cb5a33b090fa8fd5d9e3f86c127027`.
+The real three-image archive passed all16 layer scans. Its generated tag was a private Docker
+QA tag, not a published Git release. All task image tags were removed after qualification.
+
+The compiled npm package for0.1.351 passed first-party/private-data scanning and started with
+an empty schema7 database, no offices or agents and no operational database/listener/grants.
+It used the same locked QA dependency tree (including ABI-matched native modules already
+verified with Node22.23.5 on Debian13); this is compiled-package/new-data smoke evidence, not a new VM
+provisioning or a public release installation. The existing installer/updater integration,
+opt-in adapter lifecycle, contract/schema downgrade refusal and consistent private backup
+are covered by the component and release-manager tests. No existing deployment was upgraded.
+
+The last repeat exposed a test-harness residue: an old crash-barrier file made the new run
+observe a signal before its child wrote a journal. The test now removes only that own marker
+before spawning the child. The complete integration repeated successfully in210.749seconds,
+including forced interruption after rename and recovery of the previous healthy transport.
+No failure was reclassified as a pass without a new successful run.
+
+Cleanup removed the2,475,821,996-byte QA namespace, its private Forgejo accounts/repositories,
+credentials, Node/private Nginx processes and all task adapter image tags. Ports53112,53212,
+53213,53312 and53412 are closed. No task container remains. Shared Docker upstream/build
+cache is left intact; no global prune was run. The verified root-only pre-intervention backup
+is intentionally retained at `/var/backups/aop-request-ingress-20261203`.
+
+Postflight rechecks confirm existing Office0.1.348/8595d9c/PID9397, Forgejo5279, Nginx5412,
+original configuration database/hash/counts, three private-file fingerprints and the original
+shared plugin container unchanged. The main checkout's413 protected graphics/delivery paths
+also retain their original hashes. The working branch has no unrelated modifications.
+
+Local cleanup limitation: automatic approval review rejected deletion of three task transport
+archives before execution with `blocked by policy`, without a more specific reason. They are
+inventoried locally (about448.5MB), alongside the19 previously blocked small Windows fixtures;
+no alternative deletion method was attempted. Expired one-use upload credentials were removed
+from their separate helper metadata. Test evidence is retained under the ignored AI execution
+folder; no credentials or private backup were copied into the versioned report.
+
+Next adoption gates are explicit: real Codex desktop/client trust and requester provisioning,
+real agent/semantic acceptance, then a separately authorized RC and instance activation.
+Existing AGENTS/SECOND_BRAIN/office policies have not been edited or retired.

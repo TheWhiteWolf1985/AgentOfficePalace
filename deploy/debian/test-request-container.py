@@ -54,6 +54,7 @@ class ContainerAcceptance(unittest.TestCase):
             launcher['switch'](state, images[0])
             verify()
             barrier = root / 'crash-barrier'
+            barrier.unlink(missing_ok=True)
             script = """import runpy,subprocess,signal
 from pathlib import Path
 m=runpy.run_path(%r);original=subprocess.run
