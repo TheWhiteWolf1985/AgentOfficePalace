@@ -1,9 +1,10 @@
-import { check, text, type Policy, type OfficeBinding } from './contract.js';
+import { check, text,fields, type Policy, type OfficeBinding } from './contract.js';
 import { canonical, fingerprint } from './security.js';
 
 export function policyHash(policy: Policy) { return fingerprint(canonical(policy)); }
 export function approvedPolicy(binding: OfficeBinding) {
   const p = binding.policy;
+  fields(p as unknown as Record<string,unknown>,['id','revision','guidance','approved','required','publication']);
   check(binding.provider === 'forgejo' && Number.isSafeInteger(binding.repositoryId) && binding.repositoryId > 0, 'BINDING_UNSUPPORTED', 409);
   text(p.id, 100); text(p.guidance);
   check(p.approved === true && Number.isSafeInteger(p.revision) && p.revision > 0 &&

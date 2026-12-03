@@ -29,7 +29,7 @@ import { clockWork } from './clock.js';
 import { childEnv } from './env.js';
 import { midTurn } from './lifecycle.js';
 import { DockerWorkers } from './docker-lifecycle.js';
-import { dockerDrop, dockerHome, dockerRoot, serialWorker, stopContainer } from './docker.js';
+import { dockerDrop, dockerHome, dockerRoot, serialWorker, stopContainer,nativeWorkersForbidden } from './docker.js';
 import { codexAtEmptyPrompt } from '../codex.js';
 import { registerWorker, restoreWorkers, saveWorkers, unpauseWorker } from './persist.js';
 import { WorkerPrs } from './pr.js';
@@ -174,7 +174,7 @@ export class WorkerManager {
       [...this.workers.values()].map(async (w) => {
         const saved = w.saved;
         w.saved = undefined;
-        if (process.env.AGENT_OFFICE_FORGEJO_AGENT_ADMIN && w.info.runtime !== 'docker') return;
+        if (nativeWorkersForbidden() && w.info.runtime !== 'docker') return;
         const adopted = saved && (await this.host.attach(saved.ptyId));
         if (adopted) this.adopt(w, adopted, saved);
       }),
@@ -245,7 +245,7 @@ export class WorkerManager {
     if (kind === 'agent' && provider === undefined) ({ provider, model, effort } = this.officeDefault);
     const selectedProvider = kind === 'agent' ? provider : undefined;
     const container = selectedProvider === 'codex' && !!dockerRoot();
-    if (process.env.AGENT_OFFICE_FORGEJO_AGENT_ADMIN && !container)
+    if (nativeWorkersForbidden() && !container)
       return 'Con le identità Forgejo attive serve un container isolato per ogni agente';
     if (container && (worktree || meeting || repos.length)) return 'Codex Docker usa una copia privata del progetto. Per questa prova scegli una scrivania con worktree disattivato.';
     const modelError = validateWorkerModel(kind, selectedProvider, model);

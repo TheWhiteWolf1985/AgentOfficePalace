@@ -26,12 +26,26 @@ export class RequestAuthority {
     let rows: readonly Grant[];
     try { rows = this.grants(); } catch { throw new Error('AUTHORITY_UNAVAILABLE'); }
     const hash = Buffer.from(fingerprint(token), 'hex');
-    const matches = rows.filter(g => /^[a-f0-9]{64}$/.test(g.hash) && timingSafeEqual(hash, Buffer.from(g.hash, 'hex')));
+    const matches = rows.filter(g => !g.browserAccount&&/^[a-f0-9]{64}$/.test(g.hash) && timingSafeEqual(hash, Buffer.from(g.hash, 'hex')));
     check(matches.length === 1, 'UNAUTHORIZED', 401);
     const grant = matches[0];
     check(!grant.revoked && grant.instance === instance && Number.isFinite(grant.expires) && grant.expires > this.now(), 'UNAUTHORIZED', 401);
     check(typeof grant.subject === 'string' && Array.isArray(grant.offices) && Array.isArray(grant.actions) && Array.isArray(grant.assignedRequests), 'UNAUTHORIZED', 401);
     return { id: grant.id, subject: grant.subject, instance, grant };
+  }
+  browser(account:string):Principal {
+    const matches=this.grants().filter(g=>g.browserAccount===account&&!g.revoked&&g.instance===this.instance&&Number.isFinite(g.expires)&&g.expires>this.now());
+    check(matches.length===1,'UNAUTHORIZED',401);const grant=matches[0];return {id:grant.id,subject:grant.subject,instance:this.instance,grant};
+  }
+  receipt(row:RequestRow) {
+    const matches=this.grants().filter(g=>g.id===row.authorization&&g.subject===row.requester&&g.instance===this.instance&&
+      !g.revoked&&Number.isFinite(g.expires)&&g.expires>this.now()&&g.offices.includes(row.office)&&g.actions.includes('submit'));
+    check(matches.length===1,'UNAUTHORIZED',401);
+  }
+  clarification(row:RequestRow,id:string) {
+    const matches=this.grants().filter(g=>g.id===id&&!g.revoked&&g.instance===this.instance&&Number.isFinite(g.expires)&&g.expires>this.now());
+    check(matches.length===1,'UNAUTHORIZED',401);const grant=matches[0];
+    this.allow({id:grant.id,subject:grant.subject,instance:this.instance,grant},row.office,'clarify',row);
   }
   allow(p: Principal, office: string, action: Action, request?: RequestRow) {
     check(p.grant.offices.includes(office) && p.grant.actions.includes(action), 'NOT_FOUND', 404);

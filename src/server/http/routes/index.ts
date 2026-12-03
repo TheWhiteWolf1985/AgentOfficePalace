@@ -16,6 +16,7 @@ import { preferencesRoute } from './preferences.js';
 import { updateActivity, updatesRoute } from './updates.js';
 import { pluginsRoute } from './plugins.js';
 import { officePackagesRoute } from './office-packages.js';
+import { requestsRoute } from './requests.js';
 
 export const routes: readonly Route[] = [
   // Anyone.
@@ -35,6 +36,7 @@ export const routes: readonly Route[] = [
   pageRoutes.favicon,
   // Signed in.
   authRoutes.whoami,
+  requestsRoute,
   serverRoomRoute,
   preferencesRoute,
   connectionsRoute,

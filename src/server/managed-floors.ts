@@ -14,6 +14,7 @@ import type { Floor } from './floor.js';
 import { connections, repositoryName, serverUrl } from './connections/store.js';
 import { cloneRepository, verifyGit } from './connections/git.js';
 import { pendingImportFloors } from './office-import-journal.js';
+import { requireLegacyOffice,requireLegacyProvider } from './requests/guards.js';
 
 interface ForgeConfig { url: string; organization: string; token: string; readerAccountId: string }
 interface Repository { id: number; full_name: string; private: boolean }
@@ -40,6 +41,7 @@ function config(): ForgeConfig {
   return data;
 }
 async function forge(cfg: ForgeConfig, endpoint: string, method = 'GET', body?: object) {
+  requireLegacyProvider(cfg.url,endpoint,method);
   const response = await fetch(cfg.url + '/api/v1' + endpoint, { method, redirect: 'error', signal: AbortSignal.timeout(20000),
     headers: { Authorization: 'token ' + cfg.token, 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) });
   if (response.status === 404 && method === 'GET') return undefined;
@@ -277,6 +279,7 @@ async function remove(ctx: Ctx, body: Input, who: string) {
 }
 export function changeFloor(ctx: Ctx, action: 'floor-create' | 'floor-update' | 'floor-delete', body: Input, who: string) {
   return serializeForge(async () => {
+    if(body.floorId)requireLegacyOffice(ctx.cfg.dataDir,body.floorId);
     if (action === 'floor-create') return create(ctx, body, who);
     if (action === 'floor-update') return update(ctx, body);
     return remove(ctx, body, who);

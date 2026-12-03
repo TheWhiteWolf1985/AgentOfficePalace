@@ -1,0 +1,84 @@
+import { check, fields, object, text, type OfficeBinding, type RequestRow } from './contract.js';
+import type { RequestStore } from './store.js';
+import { RequestWorkflow, type Executor } from './workflow.js';
+import { approvedPolicy } from './policy.js';
+
+export interface ExecutionIdentity { id:string;office:string;role:Executor['role'];revoked?:boolean }
+/** Identity comes from an authenticated hook, never arguments or the language model. */
+export class RequestExecutors {
+  private active=new Set<Promise<unknown>>();
+  private stopped=false;
+  constructor(private store:RequestStore,private bindings:OfficeBinding[],private workflow:(office:string)=>RequestWorkflow,
+    private identities:()=>ExecutionIdentity[],private currentWorker:(id:string,office:string)=>boolean,private requestAuthorization:(row:RequestRow)=>void=()=>{throw Error('REQUEST_SCOPE_UNAVAILABLE');}) {}
+  private actor(worker:string,office:string):Executor {
+    const resolve=()=>this.stopped?[]:this.identities().filter(a=>a.id===worker&&a.office===office&&!a.revoked&&this.currentWorker(worker,office));
+    const rows=resolve();check(rows.length===1,'FORBIDDEN',403);const role=rows[0].role;
+    return {id:worker,office,role,authorized:()=>{const current=resolve();return current.length===1&&current[0].role===role;}};
+  }
+  async call(worker:string,office:string,input:unknown) {
+    check(!this.stopped,'STOPPING',503);const promise=this.run(worker,office,input);this.active.add(promise);
+    try{
+      const value=await promise;
+      if(value&&typeof value==='object'&&'office' in value&&'id' in value) {
+        const row=value as RequestRow,{authorization,requester,assigned,delivery,clarifications,...rest}=row;
+        const args=object(object(input).arguments??{}),after=typeof args.clarificationAfter==='number'?args.clarificationAfter:0;
+        check(Number.isSafeInteger(after)&&after>=0,'INVALID_CURSOR');
+        return {...rest,clarifications:clarifications.slice(after,after+1),clarificationsNext:after+1<clarifications.length?after+1:null,
+          delivery:delivery?{sha:delivery.sha,path:delivery.path,digest:delivery.digest,observedAt:delivery.observedAt}:undefined};
+      }
+      return value;
+    }finally{this.active.delete(promise);}
+  }
+  async stop(){this.stopped=true;await Promise.allSettled([...this.active]);}
+  async peer(office:string,request:string,from:string,to:string,revision?:number,reading=false) {
+    const source=this.actor(from,office),target=this.actor(to,office),row=this.store.get(request),binding=this.bindings.find(b=>b.id===office);
+    check(row&&binding&&row.office===office&&row.acceptedBy===binding.chief&&(reading||!row.anomaly&&!row.delivery&&row.execution==='working'),'NOT_FOUND',404);
+    const allowed=(a:Executor)=>a.id===binding.chief&&a.role==='chief'||row.delegates?.some(d=>d.id===a.id&&d.role===a.role&&d.revision===row.revision&&d.policyHash===row.policyHash);
+    check(allowed(source)&&allowed(target)&&(revision===undefined||revision===row.revision),'NOT_FOUND',404);
+    if(!reading)this.requestAuthorization(row);
+    if(!reading)await this.workflow(office).assertOwner();check(source.authorized()&&target.authorized(),'FORBIDDEN',403);
+    check(this.store.get(request)?.sequence===row.sequence,'REVISION_CONFLICT',409);if(!reading)this.requestAuthorization(row);
+    return {officeRequest:request,revision:row.revision};
+  }
+  private async run(worker:string,office:string,input:unknown) {
+    const a=object(input);fields(a,['operation','request','sequence','arguments']);
+    let actor=this.actor(worker,office);const binding=this.bindings.find(b=>b.id===office);check(binding,'NOT_FOUND',404);
+    if(a.operation==='policy'){fields(a,['operation']);return {office,policy:approvedPolicy(binding)};}
+    const chief=actor.role==='chief'&&binding.chief===worker;
+    if(a.operation==='list') {
+      fields(a,['operation','arguments']);const args=object(a.arguments??{});fields(args,['after']);
+      const after=args.after===undefined?'':text(args.after,100),rows=chief?this.store.list(office,after):this.store.delegated(office,worker,actor.role,after);
+      return {requests:rows.slice(0,50)
+        .map(r=>({id:r.id,title:r.title,sequence:r.sequence,technical:r.execution,anomaly:r.anomaly??null})),next:rows.length>50?rows[49].id:null};
+    }
+    const id=text(a.request,100),row=this.store.get(id);check(row&&row.office===office,'NOT_FOUND',404);
+    check(chief||row.delegates?.some(d=>d.id===worker&&d.role===actor.role&&d.revision===row.revision&&d.policyHash===row.policyHash),'NOT_FOUND',404);
+    if(a.operation==='read'){const args=object(a.arguments??{});fields(args,['clarificationAfter']);return row;}
+    const identity=actor;actor={...identity,authorized:()=>{try{this.requestAuthorization(row);return identity.authorized();}catch{return false;}}};
+    check(actor.authorized(),'FORBIDDEN',403);
+    check(Number.isSafeInteger(a.sequence)&&a.sequence===row.sequence,'REVISION_CONFLICT',409);
+    const args=object(a.arguments??{}),flow=this.workflow(office),sequence=a.sequence as number;
+    if(a.operation==='take'){fields(args,[]);return flow.take(id,sequence,actor);}
+    if(a.operation==='delegate') {
+      fields(args,['worker']);check(chief&&row.acceptedBy===worker&&row.execution==='working'&&!row.anomaly,'FORBIDDEN',403);
+      await flow.assertOwner();check(actor.authorized(),'FORBIDDEN',403);
+      const target=this.actor(text(args.worker,100),office);check(target.role!=='chief','FORBIDDEN',403);
+      return this.store.update(id,sequence,'delegated',r=>{
+        r.delegates=(r.delegates??[]).filter(d=>d.id!==target.id);
+        r.delegates.push({id:target.id,role:target.role as 'writer'|'analyst'|'editor',revision:r.revision,policyHash:r.policyHash});
+      });
+    }
+    if(a.operation==='stage'){fields(args,['file','content']);return flow.stage(id,sequence,actor,text(args.file,200),text(args.content));}
+    if(a.operation==='attest'){fields(args,['evidence']);return flow.attest(id,sequence,actor,text(args.evidence,2000));}
+    if(a.operation==='final-pr'){fields(args,[]);return flow.finalPr(id,sequence,actor);}
+    if(a.operation==='reject'){fields(args,[]);return flow.reject(id,sequence,actor);}
+    if(a.operation==='revise'){fields(args,[]);return flow.revise(id,sequence,actor);}
+    if(a.operation==='merge'){fields(args,[]);return flow.merge(id,sequence,actor);}
+    if(a.operation==='deliver'){
+      fields(args,['evidence']);const evidence=object(args.evidence);check(Object.values(evidence).every(v=>typeof v==='string'&&v.length<=2000),'INVALID_EVIDENCE');
+      return flow.deliver(id,sequence,actor,evidence as Record<string,string>);
+    }
+    if(a.operation==='complete'){fields(args,[]);return flow.complete(id,sequence,actor);}
+    throw Error('EXECUTION_OPERATION_UNSUPPORTED');
+  }
+}

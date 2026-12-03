@@ -48,7 +48,8 @@ def check(archive):
                     if (parts[:1] in [('workspace',), ('data',), ('office-drops',), ('office-bridge',)]
                             or parts[:2] in [('root', '.codex'), ('root', '.ssh'), ('root', '.git-credentials')]
                             or parts[:3] == ('root', '.config', 'gh')
-                            or any(p in {'operations.sqlite3', 'operations.sqlite3-wal', 'operations.sqlite3-shm', 'grants.json', 'tracker-token'} for p in parts)):
+                            or any(p in {'operations.sqlite3', 'operations.sqlite3-wal', 'operations.sqlite3-shm', 'grants.json', 'tracker-token',
+                                         'audit-token','requester.json','executors.json','configuration.json'} for p in parts)):
                         raise ValueError('Stato utente in un layer: ' + item.name)
         print(f'{len(entries)} immagini e {len(layers)} layer controllati')
 

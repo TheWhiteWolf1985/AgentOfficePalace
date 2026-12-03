@@ -3,6 +3,7 @@ import { promisify } from 'node:util';
 import type { GhCheck, GhCloseReason, GhComment, GhIssue, GhIssueDetail, GhLabel, GhMergeMethod, GhPull, GhPullDetail, GhRepoInfo, GhReviewComment, GhState } from '../shared/protocol.js';
 import type { GhAs } from './signins.js';
 import { connectedRepository } from './connections/repository.js';
+import { requireLegacyDirectory } from './requests/guards.js';
 
 const REFRESH_MS = 90_000;
 const runFile = promisify(execFile);
@@ -31,6 +32,7 @@ export function friendlyGhError(raw: string): string {
 
 /** Runs gh as the office, or with `env` as someone signed in to their own GitHub (see signins.ts). */
 export function gh(args: string[], cwd: string, timeout = 30_000, env?: Record<string, string>): Promise<string> {
+  requireLegacyDirectory(cwd);
   return new Promise((resolve, reject) => {
     execFile('gh', args, { cwd, maxBuffer: 32 * 1024 * 1024, timeout, env }, (err, stdout, stderr) => {
       if (err) {

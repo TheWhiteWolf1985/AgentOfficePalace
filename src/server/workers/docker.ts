@@ -7,10 +7,12 @@ import { existsSync, mkdirSync, realpathSync, statSync } from 'node:fs';
 import { mkdtemp, readdir, rename, rm } from 'node:fs/promises';
 import path from 'node:path';
 import type { WorkerInfo } from '../../shared/protocol.js';
+import { managedDirectory,controlledRequestsActive } from '../requests/guards.js';
 
 const exec = promisify(execFile);
 export const AGENT_IMAGE = 'aop-codex:0.171.0';
 export const dockerRoot = () => process.env.AGENT_OFFICE_CODEX_RUNTIME;
+export const nativeWorkersForbidden=()=>!!process.env.AGENT_OFFICE_FORGEJO_AGENT_ADMIN||controlledRequestsActive();
 const socket = () => process.env.AGENT_OFFICE_DOCKER_SOCKET;
 const jobs = new Map<string, Promise<unknown>>();
 const label = 'io.agentoffice.worker';
@@ -114,6 +116,7 @@ export async function prepareContainer(info: WorkerInfo, project: string, token:
   // A container created before RC16 cannot gain a bind mount through docker start.
   const scratchPath = '/var/lib/agent-office-git/' + info.id;
   const compatible = existing && ['running', 'created'].includes(existing.status) &&
+    (!managedDirectory(project)||JSON.parse(await docker(['inspect','--format','{{json .Config.Env}}',existing.cid])).includes('AGENT_OFFICE_CONTROLLED_REQUESTS=1')) &&
     existsSync(scratchPath) && statSync(scratchPath).dev !== statSync(path.dirname(scratchPath)).dev &&
     await docker(['inspect', '--format', '{{range .Mounts}}{{if eq .Destination "/tmp/office-git"}}{{.Source}}{{end}}{{end}}', existing.cid]) === scratchPath;
   if (existing && !compatible) {
@@ -142,6 +145,7 @@ export async function prepareContainer(info: WorkerInfo, project: string, token:
         '--env', 'HOME=' + p.home, '--env', 'CODEX_HOME=' + dockerHome(info.id),
         '--env', 'TERM=xterm-256color', '--env', 'AGENT_OFFICE_WORKER_ID=' + info.id,
         '--env', 'AGENT_OFFICE_HOOK_TOKEN=' + token, '--env', 'AGENT_OFFICE_HOOK_SOCKET=/office-bridge/hooks.sock',
+        ...(managedDirectory(project)?['--env','AGENT_OFFICE_CONTROLLED_REQUESTS=1']:[]),
         ...(info.sharedCodexLogin ? ['--entrypoint=/bin/sh','--env','CODEX_REFRESH_TOKEN_URL_OVERRIDE=http://127.0.0.1:19463/refresh',
           '--env','CODEX_REVOKE_TOKEN_URL_OVERRIDE=http://127.0.0.1:19463/revoke'] : []),
         process.env.AGENT_OFFICE_CODEX_IMAGE || AGENT_IMAGE,

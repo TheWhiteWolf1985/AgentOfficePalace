@@ -1,5 +1,7 @@
 import { createHash } from 'node:crypto';
 import { check, LIMITS, type OfficeBinding, type Provider, type RequestRow, type TrackerFacts } from './contract.js';
+import { authorizeRequestEffect } from './effects.js';
+import type { RequestStore } from './store.js';
 
 /** Pinned destination, redirects forbidden. Read token belongs to this backend, never to the adapter. */
 export class RequestForgejo implements Provider {
@@ -7,22 +9,26 @@ export class RequestForgejo implements Provider {
     private fetcher: typeof fetch = fetch) {
     const url=new URL(server);check(url.protocol==='https:'&&!url.username&&!url.password&&!url.search&&!url.hash&&url.pathname==='/','INVALID_TRACKER_SERVER');
   }
-  private async api(b: OfficeBinding, suffix: string, method='GET', body?:object):Promise<any> {
+  private async api(b: OfficeBinding, suffix: string, method='GET', body?:object,missing=false):Promise<any> {
     check(b.server===this.server&&/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(b.repository),'TRACKER_BINDING_MISMATCH');
+    if(method!=='GET')authorizeRequestEffect(b);
     const response=await this.fetcher(new URL('/api/v1/repos/'+b.repository+suffix,this.server),{
       method,headers:{Authorization:'token '+this.token(),'Content-Type':'application/json'},redirect:'error',
       signal:AbortSignal.timeout(LIMITS.timeoutMs),...(body?{body:JSON.stringify(body)}:{})});
+    if(missing&&method==='GET'&&response.status===404){await response.body?.cancel();return undefined;}
     check(response.ok,'TRACKER_UNAVAILABLE',503);
+    if(response.status===204)return undefined;
     const reader=response.body?.getReader();check(reader,'TRACKER_UNAVAILABLE',503);
     const chunks:Uint8Array[]=[];let size=0;
     try { for(;;){const r=await reader.read();if(r.done)break;size+=r.value.length;check(size<=1_048_576,'TRACKER_RESPONSE_LIMIT',503);chunks.push(r.value);} }
     finally { await reader.cancel(); }
-    return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    const raw=Buffer.concat(chunks).toString('utf8');return raw.trim()?JSON.parse(raw):undefined;
   }
   private facts(b:OfficeBinding,i:any):TrackerFacts {
     check(Number.isSafeInteger(i.id)&&Number.isSafeInteger(i.number)&&['open','closed'].includes(i.state),'TRACKER_RESPONSE_INVALID',503);
     return {issueId:i.id,number:i.number,state:i.state,observedAt:Date.now(),repositoryId:b.repositoryId,server:b.server,
-      marker:/<!-- aop-request:([a-f0-9-]{36}) -->/.exec(String(i.body??''))?.[1]??''};
+      marker:/^<!-- aop-request:([a-f0-9-]{36}) -->/.exec(String(i.body??''))?.[1]??'',
+      contentHash:createHash('sha256').update(JSON.stringify([String(i.title??''),String(i.body??'')])).digest('hex')};
   }
   async assertOwner(b:OfficeBinding,instance:string) {
     check(b.owner.instance===instance&&this.owner,'PROVIDER_FENCING_NOT_ATTESTED',409);
@@ -39,14 +45,15 @@ export class RequestForgejo implements Provider {
     const found:TrackerFacts[]=[];
     for(let page=1;page<=20;page++) {
       const rows=await this.api(b,'/issues?state=all&type=issues&limit=50&page='+page);check(Array.isArray(rows),'TRACKER_RESPONSE_INVALID',503);
-      found.push(...rows.filter(i=>String(i.body??'').includes('<!-- aop-request:'+marker+' -->')).map(i=>this.facts(b,i)));
+      found.push(...rows.map(i=>this.facts(b,i)).filter(i=>i.marker===marker));
       if(rows.length<50)return found;
     }
     throw new Error('RECONCILIATION_LIMIT');
   }
-  async createIssue(b:OfficeBinding,marker:string,title:string) {
+  async createIssue(b:OfficeBinding,marker:string,title:string,details?:{criteria:string[];policyHash:string}) {
     await this.assertOwner(b,b.owner.instance);
-    return this.facts(b,await this.api(b,'/issues','POST',{title,body:'<!-- aop-request:'+marker+' -->'}));
+    const body='<!-- aop-request:'+marker+' -->'+(details?'\n\nPolicy: `'+details.policyHash+'`\n\nSuccess criteria:\n'+details.criteria.map(c=>'- '+c).join('\n'):'');
+    return this.facts(b,await this.api(b,'/issues','POST',{title,body}));
   }
   async openPr(b:OfficeBinding,sha:string,marker:string):Promise<{id:number;sha:string;state:'open'}> {
     await this.assertOwner(b,b.owner.instance);
@@ -62,7 +69,7 @@ export class RequestForgejo implements Provider {
   async closePr(b:OfficeBinding,number:number,sha:string) {
     await this.assertOwner(b,b.owner.instance);const pr=await this.api(b,'/pulls/'+number);
     check(pr.state==='open'&&pr.head?.sha===sha,'ARTIFACT_CHANGED',409);await this.api(b,'/pulls/'+number,'PATCH',{state:'closed'});
-    check((await this.api(b,'/pulls/'+number)).state==='closed','CLOSE_NOT_VERIFIED',409);
+    const closed=await this.api(b,'/pulls/'+number);check(closed.state==='closed'&&closed.head?.sha===sha,'CLOSE_NOT_VERIFIED',409);
   }
   async verifyPublication(b:OfficeBinding,artifact:NonNullable<RequestRow['artifact']>,pr:NonNullable<RequestRow['pr']>) {
     const p=await this.api(b,'/pulls/'+pr.id);if(!p.merged||p.head?.sha!==artifact.sha||pr.sha!==artifact.sha)return false;
@@ -71,5 +78,87 @@ export class RequestForgejo implements Provider {
     const file=await this.api(b,'/contents/'+artifact.path.split('/').map(encodeURIComponent).join('/')+'?ref='+encodeURIComponent(p.merge_commit_sha));
     check(file.encoding==='base64'&&typeof file.content==='string','PUBLICATION_NOT_VERIFIED',409);
     return createHash('sha256').update(Buffer.from(file.content,'base64')).digest('hex')===artifact.digest;
+  }
+  async stageArtifact(b:OfficeBinding,request:string,attempt:number,file:string,content:string) {
+    await this.assertOwner(b,b.owner.instance);
+    check(/^[a-f0-9-]{36}$/.test(request)&&Number.isSafeInteger(attempt)&&attempt>0&&file==='documents/'+request+'.md'&&Buffer.byteLength(content)<=65_536,'INVALID_ARTIFACT');
+    const repo=await this.api(b,''),branch='aop/'+request+'/attempt/'+attempt;
+    const previous=await this.api(b,'/contents/'+file+'?ref='+encodeURIComponent(repo.default_branch),'GET',undefined,true);
+    const result=await this.api(b,'/contents/'+file,previous?'PUT':'POST',{branch:repo.default_branch,new_branch:branch,
+      ...(previous?{sha:previous.sha}:{}),message:'Office request '+request+' attempt '+attempt,content:Buffer.from(content).toString('base64')});
+    check(/^[a-f0-9]{40,64}$/.test(result.commit?.sha),'TRACKER_RESPONSE_INVALID',503);
+    return {sha:result.commit.sha as string,path:file,digest:createHash('sha256').update(content).digest('hex')};
+  }
+  async mergePr(b:OfficeBinding,pr:NonNullable<RequestRow['pr']>) {
+    await this.assertOwner(b,b.owner.instance);const p=await this.api(b,'/pulls/'+pr.id);
+    check(p.state==='open'&&p.head?.sha===pr.sha&&!p.merged,'ARTIFACT_CHANGED',409);
+    await this.api(b,'/pulls/'+pr.id+'/merge','POST',{Do:'merge',head_commit_id:pr.sha});
+    const after=await this.api(b,'/pulls/'+pr.id);check(after.merged&&after.head?.sha===pr.sha,'MERGE_NOT_VERIFIED',409);
+  }
+  async closeIssue(b:OfficeBinding,issue:TrackerFacts) {
+    await this.assertOwner(b,b.owner.instance);const current=await this.issue(b,issue.number);
+    check(current.issueId===issue.issueId&&current.state==='open','TRACKER_BINDING_MISMATCH',409);
+    await this.api(b,'/issues/'+issue.number,'PATCH',{state:'closed'});const after=await this.issue(b,issue.number);
+    check(!issue.contentHash||issue.contentHash===after.contentHash,'TRACKER_CONTENT_CHANGED',409);return after;
+  }
+  async recordNote(b:OfficeBinding,number:number,marker:string,note:string,mayCreate:boolean,kind:'clarification'|'link'='clarification') {
+    check(/^[a-f0-9-]{36}$/.test(marker)&&note.length<=20_000,'INVALID_NOTE');
+    const prefix='<!-- aop-'+kind+':'+marker+' -->\n',body=prefix+note;
+    const found:{body:string}[]=[];
+    for(let page=1;page<=20;page++) {
+      const comments=await this.api(b,'/issues/'+number+'/comments?limit=50&page='+page);check(Array.isArray(comments),'TRACKER_RESPONSE_INVALID',503);
+      found.push(...comments.filter(c=>String(c.body??'').startsWith(prefix)));
+      if(comments.length<50){
+        if(found.length){check(found.length===1&&found[0].body===body,'REMOTE_OUTCOME_UNCERTAIN',409);return;}
+        check(mayCreate,'REMOTE_OUTCOME_UNCERTAIN',409);await this.assertOwner(b,b.owner.instance);
+        const created=await this.api(b,'/issues/'+number+'/comments','POST',{body});check(created.body===body,'TRACKER_RESPONSE_INVALID',503);return;
+      }
+    }
+    throw Error('RECONCILIATION_LIMIT');
+  }
+  /** Startup/restore is read-only until remote effects are accounted for by the retained ledger. */
+  async auditLedger(b:OfficeBinding,store:RequestStore) {
+    const known=store.audit(b.id),byId=new Map(known.map(item=>[item.row.id,item]));
+    check(known.every(item=>item.effects.every(e=>e.operation==='notify-chief'||e.state!=='started'&&e.state!=='uncertain')),'RECOVERY_REQUIRED',409);
+    const pages=async(suffix:string)=>{
+      const result:any[]=[];
+      for(let page=1;page<=3;page++) {
+        const rows=await this.api(b,suffix+(suffix.includes('?')?'&':'?')+'limit=50&page='+page);
+        check(Array.isArray(rows),'TRACKER_RESPONSE_INVALID',503);result.push(...rows);
+        check(result.length<=100,'RECOVERY_INVENTORY_LIMIT',409);if(rows.length<50)return result;
+      }
+      throw Error('RECOVERY_INVENTORY_LIMIT');
+    };
+    const issues=(await pages('/issues?state=all&type=issues')).filter(i=>!i.pull_request),remote=new Map<string,TrackerFacts>();
+    for(const issue of issues) {
+      const facts=this.facts(b,issue),notes=await pages('/issues/'+facts.number+'/comments');
+      const links=notes.map(n=>/^<!-- aop-link:([a-f0-9-]{36}) -->/.exec(String(n.body??''))?.[1]).filter(Boolean);
+      check(links.length<=1,'REMOTE_OUTCOME_UNCERTAIN',409);const request=links[0]??facts.marker;if(!request)continue;
+      const item=byId.get(request);check(item&&!remote.has(request),'RESTORE_WOULD_FORGET_REQUEST',409);remote.set(request,facts);
+      if(links.length)check(item.row.linkedIssue===facts.number,'TRACKER_BINDING_MISMATCH',409);
+      check(!item.row.issue||item.row.issue.issueId===facts.issueId,'TRACKER_BINDING_MISMATCH',409);
+      check(!item.row.issue?.contentHash||item.row.issue.contentHash===facts.contentHash,'TRACKER_CONTENT_CHANGED',409);
+      check(facts.state!=='closed'||item.row.delivery,'CLOSED_WITHOUT_ATTESTED_DELIVERY',409);
+      for(const note of notes) {
+        const marker=/^<!-- aop-clarification:([a-f0-9-]{36}) -->/.exec(String(note.body??''))?.[1];
+        if(marker)check(item.effects.some(e=>e.id===marker&&e.operation==='clarify'),'RESTORE_WOULD_FORGET_CLARIFICATION',409);
+      }
+    }
+    for(const item of known)if(item.row.issue)check(remote.has(item.row.id),'TRACKER_REQUEST_MISSING',409);
+    const pulls=await pages('/pulls?state=all');
+    for(const pull of pulls) {
+      const match=/^aop\/([a-f0-9-]{36})\/attempt\/([1-9][0-9]*)$/.exec(pull.head?.ref??'');if(!match)continue;
+      const item=byId.get(match[1]);check(item&&Number(match[2])<=item.row.attempt,'RESTORE_WOULD_FORGET_PR',409);
+      if(item.row.pr&&item.row.pr.id===pull.number)check(item.row.pr.sha===pull.head.sha&&
+        (item.row.pr.state==='merged'?pull.merged:!pull.merged&&item.row.pr.state===pull.state),'RECOVERY_REQUIRED',409);
+      else if(pull.merged)check(item.effects.some(e=>e.operation==='merge-pr'&&e.state==='done'&&JSON.parse(e.payload).number===pull.number&&JSON.parse(e.payload).sha===pull.head.sha),'RESTORE_WOULD_FORGET_MERGE',409);
+      else check(pull.state==='closed'&&Number(match[2])<item.row.attempt,'RESTORE_WOULD_FORGET_PR',409);
+    }
+    for(const branch of await pages('/branches')) {
+      const match=/^aop\/([a-f0-9-]{36})\/attempt\/([1-9][0-9]*)$/.exec(branch.name??'');if(!match)continue;
+      const item=byId.get(match[1]);check(item&&Number(match[2])<=item.row.attempt,'RESTORE_WOULD_FORGET_ARTIFACT',409);
+      if(Number(match[2])===item.row.attempt)check(item.row.artifact?.sha===branch.commit?.id,'RESTORE_WOULD_FORGET_ARTIFACT',409);
+    }
+    return {requests:known.length,verifiedAt:Date.now()};
   }
 }

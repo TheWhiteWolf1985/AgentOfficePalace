@@ -10,6 +10,7 @@ from pathlib import Path
 import pwd
 import re
 import secrets
+import shlex
 import shutil
 import sqlite3
 import subprocess
@@ -398,6 +399,27 @@ def prepare_configuration(target):
         helper = active / 'distribution/configuration-state.py'
         helper_schema=configuration_schema(active)
     data = HOME / 'office/.agent-office'
+    if (HOME / '.local/state/agent-office-requests/state.json').is_file():
+        metadata = json.loads((target / 'package.json').read_text())
+        manifest = json.loads((target / 'release.json').read_text())
+        if metadata.get('agentOfficeRequestContract') != 1 or 'requestAdapterTag' not in manifest or not (target / 'distribution/request-adapter.py').is_file():
+            raise ValueError('Adapter MCP abilitato: downgrade non supportato')
+    request_state = target / 'distribution/request-state.py'
+    if (data / 'requests/operations.sqlite3').exists():
+        if not request_state.is_file():
+            raise ValueError('La release non supporta gli incarichi: downgrade bloccato')
+        controlled = False
+        environment = Path('/etc/agent-office-palace.env')
+        for line in environment.read_text().splitlines() if environment.exists() else []:
+            if line.startswith('AGENT_OFFICE_REQUESTS_CONFIG='):
+                values = shlex.split(line.split('=', 1)[1])
+                if len(values) != 1 or not Path(values[0]).is_absolute():
+                    raise ValueError('Configurazione incarichi non valida')
+                controlled = json.loads(Path(values[0]).read_text()).get('mode') == 'controlled'
+        check_args = ['runuser', '-u', USER, '--', sys.executable, '-I', request_state, data, target, *(['--controlled'] if controlled else [])]
+        run(*check_args, '--check-only')
+        run('systemctl', 'stop', SERVICE)
+        run(*check_args)
     if helper.is_file():
         # Quiesce only Office. Docker containers, credentials and workspaces keep their identities.
         run('systemctl', 'stop', SERVICE)
@@ -416,6 +438,15 @@ def start(target):
     run('systemctl', 'restart', SERVICE)
     if not healthy():
         raise RuntimeError('Servizio non pronto dopo 30 secondi')
+    adapter_state = HOME / '.local/state/agent-office-requests'
+    if (adapter_state / 'state.json').is_file():
+        helper = target / 'distribution/request-adapter.py'
+        manifest = target / 'release.json'
+        if not helper.is_file() or 'requestAdapterTag' not in json.loads(manifest.read_text()):
+            raise ValueError('La release non supporta adapter MCP abilitato: downgrade bloccato')
+        uid = pwd.getpwnam(USER).pw_uid
+        run('runuser', '-u', USER, '--', 'env', f'DOCKER_HOST=unix:///run/user/{uid}/aop-docker.sock',
+            f'XDG_RUNTIME_DIR=/run/user/{uid}', sys.executable, '-I', helper, '--sync', manifest, '--state-dir', adapter_state)
 
 
 def activate(target):

@@ -18,6 +18,7 @@ import { DESK_BY_ID, deskBuilt } from '../../../shared/layout.js';
 import { readBody, sameOrigin, send } from '../util.js';
 import type { Route } from '../router.js';
 import type { AgentProvider } from '../../../shared/protocol.js';
+import { requireLegacyOffice } from '../../requests/guards.js';
 
 /** An installation may limit management to the engines it supports. */
 export function managedProviders(available: AgentProvider[]): AgentProvider[] {
@@ -99,6 +100,7 @@ export const connectionsRoute: Route = {
           if (!dockerRoot()) throw Error('Docker non configurato');
           const floor = ctx.floors.get(checkedId(body.floorId));
           if (!floor) throw Error('Ufficio non trovato');
+          requireLegacyOffice(ctx.cfg.dataDir,floor.id);
           if (body.prompt !== undefined && (typeof body.prompt !== 'string' || body.prompt.length > 20000)) throw Error('Istruzioni non valide');
           const assignment = agentAssignment(body.assignment ?? {tenure:'temporary',role:'operator'});
           return await serializeForge(async () => {
@@ -112,6 +114,7 @@ export const connectionsRoute: Route = {
         }
         case 'agent-forge': {
           const id = checkedId(body.workerId), floorId = checkedId(body.floorId), assignment = agentAssignment(body.assignment);
+          requireLegacyOffice(ctx.cfg.dataDir,floorId);
           const access = await serializeForge(async () => {
             const floor = ctx.floors.get(floorId);
             if (!floor || floor.workers.get(id)?.runtime !== 'docker') throw Error('Agente Docker non trovato');

@@ -9,5 +9,5 @@ COPY --from=dependencies /opt/adapter/node_modules ./node_modules
 COPY package.json server.mjs ./
 USER node
 EXPOSE 4620
-HEALTHCHECK --interval=30s --timeout=3s CMD ["node", "-e", "fetch('http://127.0.0.1:4620/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+HEALTHCHECK --interval=10s --timeout=3s --start-period=3s --retries=2 CMD ["node", "-e", "fetch('http://127.0.0.1:4620/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
 ENTRYPOINT ["node", "/opt/adapter/server.mjs"]

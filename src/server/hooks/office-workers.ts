@@ -13,6 +13,8 @@ import path from 'node:path';
 import { dockerDrops, dockerWorkspace } from '../workers/docker.js';
 import { pluginCall, pluginFile, PluginError } from '../plugin-service.js';
 import { SharedLoginExpired, workerCredential } from '../workers/shared-codex.js';
+import { RequestError } from '../requests/contract.js';
+import { managedOffice } from '../requests/guards.js';
 
 /**
  * Pull request `n` on a floor, for a worker to have as its own: one that's open, or merged and still
@@ -51,7 +53,14 @@ export async function officeWorkers(ctx: Ctx, req: http.IncomingMessage, res: ht
   if (!floor || !me) return send(res, 401, { error: 'Send your own AGENT_OFFICE_WORKER_ID as ?worker= and AGENT_OFFICE_HOOK_TOKEN as the bearer token' });
   if (socket && me.runtime !== 'docker') return send(res, 403, { error: 'Container identity required' });
   const restricted = me.runtime === 'docker';
+  const controlled=!!ctx.cfg&&managedOffice(ctx.cfg.dataDir,floor.id);
   const action = url.pathname.slice('/office/workers'.length);
+  if(action==='/requests') {
+    if(!socket||!restricted||req.method!=='POST'||!ctx.requestServices?.executors)return send(res,403,{error:'REQUEST_EXECUTION_UNAVAILABLE'});
+    try {const output=await ctx.requestServices.executors.call(me.id,floor.id,JSON.parse(await readBody(req,32768)));
+      if(Buffer.byteLength(JSON.stringify(output))>65536)throw new RequestError('RESPONSE_LIMIT',503);return send(res,200,output);}
+    catch(error){return send(res,error instanceof RequestError?error.status:503,{error:error instanceof RequestError?error.code:'REQUEST_EXECUTION_UNAVAILABLE'});}
+  }
   if (action === '/codex-auth') {
     if (!socket || !restricted || !me.sharedCodexLogin || req.method !== 'POST') return send(res,403,{});
     res.setHeader('Cache-Control','no-store');
@@ -74,6 +83,7 @@ export async function officeWorkers(ctx: Ctx, req: http.IncomingMessage, res: ht
     return w && workerRow(w, view, me.id);
   };
   if (req.method === 'POST' && (action === '/tools' || action === '/use')) {
+    if(controlled)return send(res,403,{error:'CONTROLLED_PROFILE_TOOL_UNSUPPORTED'});
     let input;
     try { input = JSON.parse(await readBody(req, 32_768)); }
     catch { return send(res, 400, { error: 'Invalid request.' }); }
@@ -106,7 +116,7 @@ export async function officeWorkers(ctx: Ctx, req: http.IncomingMessage, res: ht
       defaultProvider: floor.workers.officeDefault.provider,
       freeDesk: free?.id ?? null,
       ...(ctx.ledger.hiringPaused ? { hiringPaused: ctx.ledger.hiringPaused } : {}),
-      workers: list.map((w) => workerRow(w, view, me.id)),
+      workers: list.map((w) => controlled?{id:w.id,name:w.name,kind:w.kind,provider:w.provider,model:w.model,desk:w.deskId,status:w.status}:workerRow(w, view, me.id)),
     });
   }
   const peerAction = action === '/result' || action === '/reply';
@@ -124,6 +134,12 @@ export async function officeWorkers(ctx: Ctx, req: http.IncomingMessage, res: ht
     const b = (body ?? {}) as { requestId?: unknown; reply?: unknown };
     const id = str(b.requestId, 64);
     const owner = floor.workers.ownerOf(me.id);
+    if(controlled) {
+      const scope=floor.peerRequests.scope(id,me.id,owner);
+      if(!scope||!ctx.requestServices?.executors)return send(res,404,{error:'Unknown controlled request'});
+      try{await ctx.requestServices.executors.peer(floor.id,scope.officeRequest,scope.from,scope.to,scope.revision,true);}
+      catch{return send(res,403,{error:'CONTROLLED_REQUEST_SCOPE_REQUIRED'});}
+    }
     if (action === '/reply') {
       if (typeof b.reply !== 'string' || b.reply.length > 20_000) return send(res, 400, { error: 'Expected a reply of up to 20000 characters' });
       return floor.peerRequests.answer(id, me.id, owner, b.reply.trim())
@@ -183,7 +199,7 @@ export async function officeWorkers(ctx: Ctx, req: http.IncomingMessage, res: ht
   }
 
   if (action === '/tell') {
-    const b = (body ?? {}) as { worker?: unknown; prompt?: unknown; expectReply?: unknown };
+    const b = (body ?? {}) as { worker?: unknown; prompt?: unknown; expectReply?: unknown;officeRequest?:unknown };
     const w = findWorker(peers(), str(b.worker, 64));
     if (typeof w === 'string') return send(res, 404, { error: w });
     if (w.id === me.id) return send(res, 400, { error: "That's you" });
@@ -194,11 +210,17 @@ export async function officeWorkers(ctx: Ctx, req: http.IncomingMessage, res: ht
     if (!text) return send(res, 400, { error: 'Say what to tell it: prompt' });
     if (restricted) {
       const owner = floor.workers.ownerOf(me.id);
+      let scope:{officeRequest:string;revision:number}|undefined;
+      if(controlled) {
+        if(!ctx.requestServices?.executors||typeof b.officeRequest!=='string')return send(res,403,{error:'CONTROLLED_REQUEST_SCOPE_REQUIRED'});
+        try{scope=await ctx.requestServices.executors.peer(floor.id,b.officeRequest,me.id,w.id);}
+        catch{return send(res,403,{error:'CONTROLLED_REQUEST_SCOPE_REQUIRED'});}
+      }
       let requestId: string | undefined;
       if (b.expectReply === true) {
         const prefix = (id: string) => '[Office request ' + id + '] From ' + who + '. Answer normally in your final message, including any reason you cannot complete the task. The office returns it to the sender automatically.\n\n';
         if (prefix('x'.repeat(36)).length + text.length > 20_000) return send(res, 400, { error: 'Delegation prompt too long' });
-        requestId = floor.peerRequests.start(me.id, w.id, owner, id => floor.workers.assignTask(w.id, prefix(id) + text, who, owner));
+        requestId = floor.peerRequests.start(me.id, w.id, owner, id => floor.workers.assignTask(w.id, prefix(id) + text, who, owner),scope);
       }
       const delivered = b.expectReply === true ? !!requestId : floor.workers.assignTask(w.id, text, who, owner);
       if (!delivered) return send(res, 409, { error: w.name + ' is unavailable. Check list_workers before retrying.' });

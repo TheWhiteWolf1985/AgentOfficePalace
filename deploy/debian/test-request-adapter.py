@@ -5,11 +5,61 @@ import runpy
 import tarfile
 import tempfile
 import unittest
+import sqlite3
+import os
 
 HERE = Path(__file__).parent
 launcher = runpy.run_path(str(HERE / 'request-adapter.py'))
 images = runpy.run_path(str(HERE / 'check-images.py'))
 delivery = runpy.run_path(str(HERE / 'check-delivery.py'))
+state = runpy.run_path(str(HERE / 'request-state.py'))
+
+
+@unittest.skipIf(os.name != 'posix', 'Private Linux operational state')
+class RequestStateTest(unittest.TestCase):
+    def fixture(self, root):
+        data, target = root / 'data', root / 'target'
+        (data / 'requests').mkdir(parents=True, mode=0o700)
+        target.mkdir()
+        (target / 'package.json').write_text(json.dumps(dict(agentOfficeRequestContract=1, agentOfficeOperationalSchema=1, agentOfficeControlledRequests=True)))
+        file = data / 'requests/operations.sqlite3'
+        with sqlite3.connect(file) as db:
+            db.executescript("pragma user_version=1; create table effects(id text,state text); insert into effects values('receipt','done');")
+        return data, target, file
+
+    def test_backup_is_consistent_private_and_does_not_restore_later_receipts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data, target, file = self.fixture(Path(tmp))
+            backup = state['prepare'](data, target, True)
+            self.assertEqual(backup.stat().st_mode & 0o077, 0)
+            with sqlite3.connect(file) as db:
+                db.execute("insert into effects values('later','done')")
+            with sqlite3.connect(backup) as db:
+                self.assertEqual(db.execute('select count(*) from effects').fetchone()[0], 1)
+            with sqlite3.connect(file) as db:
+                self.assertEqual(db.execute('select count(*) from effects').fetchone()[0], 2)
+
+    def test_uncertain_effects_and_unsupported_downgrades_are_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data, target, file = self.fixture(Path(tmp))
+            with sqlite3.connect(file) as db:
+                db.execute("update effects set state='uncertain'")
+            with self.assertRaises(ValueError):
+                state['prepare'](data, target, True)
+            with sqlite3.connect(file) as db:
+                db.execute("update effects set state='done';")
+                db.execute('pragma user_version=2')
+            with self.assertRaises(ValueError):
+                state['prepare'](data, target, True)
+            (target / 'package.json').write_text('{}')
+            with self.assertRaises(ValueError):
+                state['prepare'](data, target)
+
+    def test_clean_installation_never_creates_operational_state(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp);target = root / 'target';target.mkdir();(target / 'package.json').write_text('{}')
+            self.assertIsNone(state['prepare'](root / 'absent', target))
+            self.assertFalse((root / 'absent').exists())
 
 
 class RequestAdapterTest(unittest.TestCase):
@@ -39,7 +89,7 @@ class RequestAdapterTest(unittest.TestCase):
         layer = io.BytesIO()
         with tarfile.open(fileobj=layer, mode='w') as t:
             if private:
-                add(t, 'runtime/operations.sqlite3-wal', b'private-fixture')
+                add(t, 'runtime/'+(private if isinstance(private,str) else 'operations.sqlite3-wal'), b'private-fixture')
             else:
                 add(t, 'opt/adapter/server.mjs', b'export {}')
         count = 2 if third is None else 3
@@ -60,9 +110,10 @@ class RequestAdapterTest(unittest.TestCase):
                 images['check'](self.archive(Path(tmp), third))
 
     def test_third_image_cannot_hide_operational_state(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            with self.assertRaises(ValueError):
-                images['check'](self.archive(Path(tmp), 'aop-requests:release-' + 'a' * 40, True))
+        for name in ('operations.sqlite3-wal','audit-token','requester.json','executors.json','configuration.json'):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as tmp:
+                with self.assertRaises(ValueError):
+                    images['check'](self.archive(Path(tmp), 'aop-requests:release-' + 'a' * 40, name))
 
     def test_unidentified_third_image_is_not_accepted(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -70,7 +121,7 @@ class RequestAdapterTest(unittest.TestCase):
                 images['check'](self.archive(Path(tmp), 'unrelated:latest'))
 
     def test_private_request_files_cannot_enter_application_package(self):
-        for name in ('operations.sqlite3', 'operations.sqlite3-wal', 'operations.sqlite3-shm', 'grants.json', 'tracker-token'):
+        for name in ('operations.sqlite3', 'operations.sqlite3-wal', 'operations.sqlite3-shm', 'grants.json', 'tracker-token','audit-token','requester.json','executors.json','configuration.json'):
             with self.subTest(name=name), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 for item in delivery['TOP'] - {'bin', 'dist'}:

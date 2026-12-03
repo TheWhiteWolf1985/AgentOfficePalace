@@ -29,6 +29,7 @@ install -m644 deploy/debian/{office-updates.py,git-scratch.py,office-tunnel.py,c
 install -m755 deploy/debian/agent-office-proxy.py "$work/package/distribution/agent-office-proxy.py"
 install -m644 deploy/debian/{office-forgejo.py,register-reader.mjs} "$work/package/distribution/"
 install -m644 deploy/debian/request-adapter.py "$work/package/distribution/"
+install -m644 deploy/debian/request-state.py "$work/package/distribution/"
 forgejo=forgejo-17.0.2-linux-amd64
 curl --fail --silent --show-error --location --retry 3 --proto '=https' --proto-redir '=https' \
   "https://codeberg.org/forgejo/forgejo/releases/download/v17.0.2/$forgejo" -o "$work/package/distribution/forgejo"

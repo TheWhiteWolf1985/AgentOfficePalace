@@ -5,6 +5,7 @@ import path from 'node:path';
 type Ticket = {
   id: string; from: string; to: string; owner?: string; created: number;
   session?: string; turn?: string; reply?: string; error?: string;
+  officeRequest?:string; revision?:number;
 };
 
 const lifetime = 24 * 60 * 60 * 1000;
@@ -25,14 +26,14 @@ export class PeerRequests {
     renameSync(this.file + '.tmp', this.file);
   }
 
-  start(from: string, to: string, owner: string | undefined, deliver: (id: string) => boolean) {
+  start(from: string, to: string, owner: string | undefined, deliver: (id: string) => boolean,scope?:{officeRequest:string;revision:number}) {
     this.rows = this.rows.filter(r => Date.now() - r.created < lifetime);
     if (this.rows.length >= 1024) {
       const old = this.rows.findIndex(r => !pending(r));
       if (old < 0) throw Error('Too many outstanding requests on this floor');
       this.rows.splice(old, 1);
     }
-    const r: Ticket = { id: randomUUID(), from, to, owner, created: Date.now() };
+    const r: Ticket = { id: randomUUID(), from, to, owner, created: Date.now(),...scope };
     this.rows.push(r);
     this.save();
     let accepted = false;
@@ -42,6 +43,10 @@ export class PeerRequests {
     } finally {
       if (!accepted) { this.rows.pop(); this.save(); }
     }
+  }
+  scope(id:string,worker:string,owner:string|undefined) {
+    const row=this.rows.find(r=>r.id===id&&(r.from===worker||r.to===worker)&&r.owner===owner);
+    return row?.officeRequest&&row.revision?{officeRequest:row.officeRequest,revision:row.revision,from:row.from,to:row.to}:undefined;
   }
 
   result(id: string, from: string, owner?: string, endedAt?: (workerId: string) => number | undefined) {

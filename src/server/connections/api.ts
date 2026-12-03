@@ -1,5 +1,6 @@
 import type { GitRepository, GitServer } from '../../shared/connections.js';
 import { type ConnectionsStore, repositoryName } from './store.js';
+import { requireLegacyProvider } from '../requests/guards.js';
 
 export function apiBase(server: GitServer): string {
   const url = new URL(server.url);
@@ -13,6 +14,7 @@ export class RemoteApi {
     this.credential = store.token(accountId);
   }
   async request(endpoint: string, method = 'GET', body?: unknown, text = false): Promise<any> {
+    requireLegacyProvider(this.server.url,endpoint,method);
     if (!endpoint.startsWith('/') || endpoint.startsWith('//') || endpoint.includes('://')) throw Error('Percorso API non valido');
     const response = await this.fetcher(apiBase(this.server) + endpoint, {
       method, redirect: 'error', signal: AbortSignal.timeout(20000),

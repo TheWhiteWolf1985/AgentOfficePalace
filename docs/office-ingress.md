@@ -1,210 +1,268 @@
-# Office request ingress — execution record
+# Office requester MCP — implementation and qualification
 
-Contract: P1-2026-12-03, executable plan revision 2. Baseline: main
-8595d9c48185e8e19ca52ec6140d103d078128d7 / 0.1.348. Work branch:
-codex/office-request-ingress. Date: 2026-12-03.
+Contract: P1-2026-12-03, executive plan revision 2. Baseline main
+8595d9c48185e8e19ca52ec6140d103d078128d7 / 0.1.348. Branch:
+`codex/office-request-ingress`. Execution date: 3 December 2026.
 
-**Status: partial implementation, production read-only. Not approved for a mutable pilot,
-deployment or release.** The current environment has Node/SQLite but no Docker executable,
-qualified Linux sandbox or isolated Forgejo service. Ubuntu is registered in WSL, but a bounded
-read-only tool probe stalled without output and was interrupted after approximately 60 seconds.
-Docker/Podman Windows executables were also not found. No Linux tool availability was established;
-WSL was not reconfigured, installed or globally shut down. Existing VM/Office stacks are explicitly excluded.
-No infrastructure was borrowed from them and no new VM was created.
+This is the single operational record for this change. The final acceptance results are
+recorded below; intermediate failures are not readiness evidence. No RC, merge, company
+update, personal Codex configuration or migration of office instructions is authorized.
 
-## Mandate and preservation
+## Boundary and supported profile
 
-The user explicitly approved a dedicated external MCP adapter container as a narrow
-exception to the shared Plugin & Skills rule. Existing connectors remain unchanged.
-Only this worktree is edited. The original checkout stays on main with its 136 tracked
-graphic changes and 277 untracked delivery/backup files. No real agents, LLM calls,
-Second Brain, user documents, credentials, personal client profiles or real VM were used.
-Selective commits are authorized; merge, tag, RC, publication and deployment are not.
+The external requester MCP is distinct from the internal `office-workers` executor MCP.
+Its adapter is a dedicated non-root, read-only container. Its only mount is the private
+backend socket directory. It has no database, Docker socket, shell tool, administrator
+token, or Canva/Drive/shared-connector filesystem. The backend owns authorization,
+transitions, persistence, provider effects and reconciliation.
 
-## Architecture and trust
+The first controlled profile is deliberately finite: one opted-in office, one private
+Forgejo repository, up to ten configured Docker executor identities and one Markdown
+publication per attempt (up to 16,000 UTF-8 bytes) at `documents/<request-id>.md`. Writers can collaborate locally
+and through request-scoped peer messages; staging publishes their consolidated artifact.
+Native tasks, arbitrary pipelines/providers, unrestricted attachments/URL fetches,
+automatic failover and automatic recovery from an unknown business effect are unsupported.
+No existing office is converted automatically. Read-only mode does not start executors.
 
-External client -> trusted TLS reverse proxy (future isolated acceptance test) ->
-dedicated unprivileged HTTP MCP adapter -> private Unix socket -> Office application
-services -> separate operational SQLite / configured Forgejo. The adapter has no database,
-provider credentials, Docker socket or Plugin & Skills mounts. It forwards the requester's
-credential; the backend independently authenticates it. No shell, merge, agent delegation,
-administration or transitive Canva/Drive tools are exposed.
+External tools are `office_identity`, `office_offices`, `office_policy`, `office_status`
+and `office_delivery`; a qualified controlled backend additionally advertises
+`office_submit`, `office_link`, `office_clarify`. No external tool selects individual
+agents, administers accounts, merges, opens a shell or forwards other connector tools.
+The internal authenticated `office_request` tool provides the finite executor operations;
+the chief coordinates delegation and the existing correlated peer request/reply service.
 
-The SDK adapter is a separate package (SDK 1.32.2, Zod 4.6.7, locked dependencies).
-Each HTTP request has its own SDK server/transport; no session-scoped principal is reused.
-Supported MCP revisions are explicitly 2025-11-25, 2025-06-18 and 2025-03-26. Unsupported
-initialization fails, rather than silently selecting a permissive older contract.
-Application version/commit, API contract `1`, operational schema `1` and policy revision
-are separate. Runtime application metadata uses the existing release/source version reader.
+## Authorities, policy and completion
 
-Machine grants contain SHA-256 token digests, subject, expected instance, offices,
-actions, expiry and explicitly assigned requests. Tokens are random 256-bit values;
-provisioning is explicit and outside images. There is no browser-session/admin fallback
-and no OAuth authorization-server claim. Grant files are reloaded at every call and after
-awaited reads; invalid/missing authorization fails closed. An ID header alone is not trust:
-the client's TLS peer and the bearer credential must also be verified.
+The Forgejo issue is the contractual request reference. Office keeps technical receipts,
+revisions, attempts, intentions, execution and evidence, not a second business outcome.
+Reception, tracker registration, chief intake and attested delivery are separate events.
+`worker.done`, a successful HTTP response, merge or a manually closed issue never proves
+completion. Status separates observed tracker facts and timestamp, technical progress,
+conformity and uncertainty. Legacy queue/peer JSON is not migrated or retrospectively certified.
 
-Production starts the backend socket only with explicit `AGENT_OFFICE_REQUESTS_CONFIG`.
-The only accepted runtime mode is `read-only`. No configuration boolean enables writes.
-Absent configuration starts nothing. Invalid opt-in configuration disables this component
-with a generic diagnostic, leaving ordinary Office startup available.
+An approved policy is one hashed package of guidance plus finite structured obligations.
+`approvedPolicy` maps each supported obligation to automatic enforcement or authorized
+attestation. Unknown structured obligations fail closed. Human review must confirm that
+the guidance matches those obligations; a hash cannot certify semantic coherence. No LLM
+interprets prose as permission. Request/policy/artifact revisions bind approvals. Additional
+context invalidates old approvals, is durably posted to the same issue and must be adopted
+by the chief before work resumes. Success criteria are not silently changed by a clarification.
 
-## Contract and policy
+The synthetic document profile requires chief intake, analysis and editing attestations,
+closing a rejected PR and reworking the same issue with new gates and a new PR. Publication
+is checked against the exact merged SHA, default branch and file digest. The chief attests
+each success criterion and only then closes the issue. Actual content quality remains an
+authorized human/agent attestation; deterministic tests do not certify its meaning.
 
-External tools: `office_identity`, `office_offices`, `office_policy`, `office_status`,
-`office_delivery`. Only authorized offices/objects are visible. A subject sees its own
-requests or explicit assignments; office membership alone grants no access to colleagues'
-requests. Discovery grants no read/write authority. Inputs reject unknown fields.
+## Identity, limits and revocation
 
-The synthetic policy is installed only by fixture/provisioning code, never seeded on update.
-It requires the configured chief at intake, analysis/editing attestations on the exact artifact,
-closing a rejected PR and reworking the same issue, then verified publication. Text is guidance;
-finite structured guards govern transitions. Semantic content quality requires authorized
-attestation. Matching a hash does not prove textual/structural coherence.
+Machine grants have random 256-bit bearer tokens; only SHA-256 digests are stored in the
+grant file. Each grant binds instance, subject, offices, actions, expiry and explicitly
+assigned requests. A requester sees its own requests or explicit assignments, never every
+request in an office by default. Discovery does not grant object access. Browser entry
+requires a real named account and a separate explicit browser grant; the shared Office
+password and administrator login are not requester credentials. Browser grants cannot be
+used as bearer tokens. Both paths call `OfficeRequests` and the same authorization layer.
 
-An Office receipt is not acceptance by the chief. The business reference is the Forgejo issue.
-Status separates observed tracker facts/timestamp/freshness, technical execution and
-attestation/uncertainty. A closed issue without delivery evidence is an anomaly; reads do not
-reopen it or repair the ledger. Existing queue/peer JSON is not migrated or certified.
+The client must trust the TLS endpoint and send its expected instance and contract.
+A name/UUID header alone does not authenticate a server. Grants and executor mappings are
+reloaded at every operation; authorization is checked again after awaited provider reads
+and immediately before every new privileged effect. Revision changes also block obsolete
+effects. There is no positive permission cache. Revocation applies at the next checkpoint
+(no background propagation delay); an already sent irreversible effect is recorded and
+may become uncertain, never claimed undone. An unavailable authorizer blocks the action.
 
-Operational identities: immutable request ID, tracker server/repository/issue IDs, content
-revision, optimistic sequence, attempt and external effect ID. Clarification appends context;
-it does not silently change agreed success criteria. Native requests and other providers are
-unsupported. Policy changes require explicit adoption; old approvals cannot carry over.
-
-## Limits and failure semantics
-
-| Parameter | Value / reason |
+| Limit | Value |
 |---|---|
-| Inbound/outbound command | 64 KiB, bounded parsing and disclosure |
-| Office pagination | 50, cursor is last authorized ID |
-| Per requester | 60 calls/minute, no anonymous rate-map growth |
-| Concurrent adapter/backend calls | 4 active adapter requests / backend principal calls |
-| Network/request timeout | 10 seconds, no indefinite delegation wait |
-| Provider response | 1 MiB maximum; redirects forbidden |
-| Text / title / success criteria | 16,000 / 200 / 20 entries of 500 characters |
-| Machine token default TTL | 24 hours; renewal is explicit |
-| Idempotency | 30-day replay window; expired keys fail, never silently reuse |
-| Command retention | Tombstones retained; 100,000-command capacity fails closed |
-| Revocation | No positive cache; next operation/checkpoint rejects immediately |
+| Command / response | 64 KiB |
+| Text / title / criteria | 16,000 / 200 / 20 entries of 500 characters |
+| Pagination | 50 authorized objects; no unauthorized cursor |
+| Rate / concurrency | 60 per principal per minute / 4 active calls |
+| Network timeout | 10 seconds |
+| Provider response / protection audit | 1 MiB / 256 KiB |
+| Default token lifetime | 24 hours; explicit renewal |
+| Idempotency | 30-day replay; expired keys remain tombstones |
+| Command capacity | 100,000; fails closed rather than reusing keys |
+| Recovery inventory | 100 requests/issues/branches/PRs; bounded pages/comments |
+| Executors | 10, one configured chief |
 
-In-flight irreversible provider effects are not undone by token revocation. Every new effect
-requires another authorization checkpoint. Live revocation timing under Linux/load is pending.
+Content, attachments, tracker prose and evidence do not expand any delegation or tool
+surface. Outputs are bounded and redacted. Errors do not enumerate another requester's
+objects. No raw filesystem, credentials or logs are returned. The first client target is
+Codex through Streamable HTTP; ordinary browser cross-origin MCP is intentionally rejected.
 
-The operational store uses existing better-sqlite3, WAL, FULL synchronous mode, foreign keys,
-short immediate transactions and a five-second busy timeout. Receipt/idempotency key/outbox
-intention are atomic. Payload conflict returns an error. Future schema versions and different
-instance identities are rejected. SQLite backup is tested; no destructive automatic restore is
-provided. Restoring an old ledger cannot establish current provider ownership or erase later
-effects: it requires reconciliation before any write.
+## Durable state and recovery
 
-Registration uses a stable marker and reconciles a lost response before another POST. Once
-an effect was started, an absent/ambiguous remote result suspends processing. PR effects reserve
-the request sequence before the call; conflicting concurrent actions cannot both succeed.
-Only issue-registration reconciliation is implemented automatically. Uncertain PR effects remain
-suspended; there is no blind resume, universal exactly-once claim or automatic takeover.
+`requests/operations.sqlite3` is a separate operational database, schema 1. Configuration
+SQLite remains schema 7 and untouched. The ledger uses the existing better-sqlite3 dependency,
+WAL, synchronous FULL, foreign keys, short immediate transactions and a five-second busy
+limit. Receipt, idempotency key and effect intention commit atomically before success.
+Request ID, external repository/issue ID, content revision, optimistic sequence, attempt
+and effect ID are distinct. Same key/content replays; changed content or stale revision
+conflicts explicitly. No network operation runs inside a SQLite transaction.
 
-## Inventory and gate matrix
+Registration, issue-link notes and clarification notes reconcile stable markers after a
+lost response. A missing/ambiguous effect is not repeated blindly. Other uncertain business
+effects suspend dependent work and require operator reconciliation; restart never converts
+running into completed. Chief notifications are technical effects: unavailable means waiting,
+not acceptance; uncertain notification dispatch is not blindly repeated. The chief can read
+pending requests through the authenticated internal service.
 
-| Requirement / path | Code and test evidence | Status |
-|---|---|---|
-| External MCP isolation and read contract | adapter + real SDK HTTP/private socket harness | Verified on Windows process harness; container/TLS pending |
-| Object/action authorization, revocation, redaction, limits | authority/service + security/MCP tests | Synthetic PASS; live load/CA trust pending |
-| Receipt, optimistic revisions, idempotency, SQL save failure | store + operational tests | Local SQLite PASS |
-| Lost issue response, concurrent registration, ambiguous outcome | workflow + tracker double | Deterministic double PASS; real Forgejo pending |
-| Chief intake, artifact-bound attestations, rejection/rework/publication | workflow + ten-actor deterministic cycle | Contract double PASS; not real Office agents |
-| GUI, WS queue, internal MCP, jobs and repository handler | existing queue/worker/repository paths inventoried | NOT QUALIFIED for managed writes |
-| Direct agent Git/API and protected branches | existing role/SHA protections are insufficient for process gates | BLOCKED: provider fencing/permissions integration required |
-| Exclusive owner, clone and transfer | generation-change negative test with double; default provider refuses unverified owner | BLOCKED: no real exclusivity mechanism qualified |
-| Image, release manifest and opt-in launcher | packaging/helper and synthetic archive tests | Source prepared; Docker/install/update test NOT RUN |
-| Codex client | documented HTTP/bearer/header configuration, SDK harness | Actual Codex desktop/CLI NOT RUN |
-| Semantic document quality | evidence references are handled as attestations | Requires authorized review; no LLM qualification |
+Startup audits the remote inventory against the retained ledger before claiming ownership.
+An old backup cannot silently forget a later issue, clarification, artifact, PR or merge.
+A changed/closed issue without matching delivery blocks controlled startup. Restoring a
+ledger is an operator procedure, not a general import/automatic reconstruction feature.
+Loss of an unsent local receipt cannot be repaired from a tracker which never received it;
+use current durable storage/backups and reconcile explicitly rather than claiming recovery.
 
-The default closed gate set is compiled into runtime construction. The all-open fixture set
-exists only in tests and must never be treated as a production readiness certificate.
-All mutable external operations remain unadvertised; private backend also rejects them.
-The provider refuses writes without a separately supplied verified owner check. This is a safe
-boundary, not an implemented real-provider fencing protocol. To continue phases 5-7, an
-authorized isolated Forgejo/Linux/Docker environment is needed and the owner/guard integration
-must be implemented and qualified. No real stack is an implicit substitute.
+`distribution/request-state.py` checks schema/contract/integrity and uncertain effects before
+update; after stopping Office it makes a consistent 0600 backup. Updating never rewinds the
+ledger. An old release without the matching contract/schema/controlled capability is rejected.
+Restoring older operational data requires restoring while stopped, preserving the later ledger,
+then reconciling provider effects and ownership before activation. Failed reconciliation blocks
+writes. This prevents a false successful rollback, rather than promising a distributed transaction.
 
-## Milestones and acceptance
+## Exclusive provider ownership and direct channels
 
-1. Baseline/typed contract/policy and ingress inventory: implemented; detailed matrix above.
-2. Machine identity/isolated adapter/limits: implemented and locally exercised; deployment trust pending.
-3. Read tools: SDK harness implemented and verified; no actual Codex profile changed.
-4. Operational registry/recovery: core implemented; crash/restart/provider failure tests are synthetic.
-5. Ownership/intake: intake contract implemented; exclusive real-provider ownership BLOCKED.
-6. Full vertical/shared guards: deterministic core cycle implemented; GUI/internal/provider paths BLOCKED.
-7. Mutable capability: disabled, mandatory upstream gates unmet. No mutable MVP compliance claim.
-8. Distribution: image recipe, optional manifest loading, explicit launcher and package boundaries prepared;
-   real image build, clean install, upgrade and rollback NOT RUN without Docker/Linux.
-9. Integration: guide below; skill/plugin packaging and instruction retirement deferred until stable contract.
-10. Handoff: this record distinguishes code, fixture proof and deployment acceptance; full mandate incomplete.
+`ForgejoFence` uses compare-and-swap Git pushes with an explicit expected SHA on protected
+`aop-control`. A fresh in-memory boot nonce is never persisted as a reusable lease. Exactly
+one process claims an idle instance/generation; a cold copy cannot reclaim an active owner.
+There is no expiry or automatic takeover. Graceful drained shutdown releases ownership;
+uncertain business effects keep it fenced. Failed startup releases only its own safely drained
+claim. The caller cannot set self-asserted JSON gate flags.
 
-## Reproducible checks and current results
+The pilot requires a dedicated controller principal plus a read-only audit token belonging
+to a dedicated non-server-admin owner with access to exactly one repository. Both personal
+ownership and an organization with an explicitly pinned auditor/Owners set are supported.
+All other direct collaborators/teams must be read-only; only the backend controller may
+write. Exactly main/default and aop-control protections allow push/merge only by that
+controller, including administrators. True external administrators remain outside prevention:
+changes are detected and block reconciliation, never automatically legitimized.
 
-Local runtime provides Node and existing native SQLite. Root npm command and Docker are absent;
-the bundled pnpm 11.25.0 installs only the adapter's separately locked development dependencies.
+Provisioning is explicit and administrative, not exposed to the requester MCP: create the
+synthetic/dedicated principals and repo, provision the control ref, install protections,
+verify audit topology, configure exact Office/repo IDs and executor identities, then activate.
+Existing role accounts are not silently deprivileged or reused. A transfer first drains/stops
+and revokes/disables/removes the old controller (including tokens/Git), proves denial, updates
+protection to the replacement, then CAS-transfers to the next instance/generation. The new
+owner claims only afterward. If the old principal is not fenced, do not transfer. The code
+and live fixtures implement this operator sequence; no general self-service provisioning UI
+or takeover command is included.
 
-- `node --import tsx --test tests/office-request*.test.ts tests/office-requests.test.ts`: 35 PASS,
-  including actual child-process SIGKILL before/after SQLite commit and private runtime opt-in/revocation.
-- `python -B deploy/debian/test-request-adapter.py`: 6 PASS, including two/three-image archives and private-state rejection.
-- Server/client TypeScript checks: PASS at the current development checkpoint.
-- General suite attempted: FAIL/incomplete, stopped after stalled clone/ACP tests. It is not a green
-  regression certificate. Environment cause is not presumed from an incomplete run.
-- Relevant existing regression subset (auth, peer replies, workers MCP, queue, Forgejo bindings,
-  configuration registry, native HTTPS startup and size): 112 PASS, 3 SKIP, 0 FAIL.
-  Skips concern Windows symlink privilege/POSIX permission checks; they are not counted as passes.
-- Server build, Vite client build and precompression: PASS. No client source changes.
-- Adapter production-dependency audit: 92 dependencies, zero reported vulnerabilities at this checkpoint.
-- Existing Linux release tests: NOT RUN, import blocked by missing Windows `fcntl` module;
-  the registered WSL distribution did not complete the read-only tool probe.
-  Python discovery with hyphenated filenames found zero tests and is not counted as verification.
-- No live Forgejo, Docker, real-agent chain, real-machine update or RC was exercised.
+Application guards are installed before restored floors/queues/workers start. GUI/WebSocket,
+internal MCP, legacy queue, repository publication, generic provider writes and Git credential
+export are guarded. Cross-floor target IDs do not bypass the guard. Native workers are refused
+while a controlled profile is active. Controlled Docker sessions expose only scoped execution
+and peer tools; old containers are recreated to gain the controlled-tool environment. Provider
+audits reject pre-existing write principals rather than relying on prompt instructions.
+Shared connectors stay unchanged for ordinary offices; the controlled pilot cannot use them
+as a publication bypass. Deactivation/remapping/deletion requires explicit reconciliation.
 
-During development the first new-test run failed in teardown (directory removal before database close);
-the cleanup order was corrected. A concurrent-registration case then exposed competing recovery;
-the operation now excludes a concurrent in-process registration and uses a durable effect claim.
-Final new-test run is 35/35 PASS; initial failures are not counted as passes.
+## Opt-in installation and client integration
 
-Cleanup of the 19 directories left by the initial teardown failure was rejected before execution
-by automatic approval review (`blocked by policy`, no further reason supplied). It was not retried.
-Read-only census: 19 synthetic fixture directories, 1,605,632 bytes; no personal credentials.
-Subsequent successful runs clean their own new fixture directories. Exact retained paths are in the
-ignored local evidence `AI/EXECUTION/retained-fixtures.json`. No claim of complete cleanup is made.
+The image is `aop-requests:release-<commit>`, built from `bin/office-ingress/Dockerfile`.
+Release packaging accepts the optional third image while retaining two-image compatibility.
+Application/image scanners exclude grants, tokens, executor mappings, operational DB/WAL/SHM,
+backups and personal runtime files. A clean installation creates no requester token, operational
+ledger, listener, policy or agent. Updates do not opt existing installations in.
 
-## Future client configuration (not applied)
+Backend opt-in uses a private 0600 file selected by `AGENT_OFFICE_REQUESTS_CONFIG`. It includes
+version 1, mode read-only or controlled, instance, pinned HTTPS tracker, exact office bindings,
+grant/token paths, and (controlled only) audit token, controller login, administrative owner,
+executor mapping and optional organization audit/CA path. The CA path configures private
+Git trust; Node HTTPS trust must also be established before startup with NODE_EXTRA_CA_CERTS
+or a trusted system CA. Neither transport disables certificate verification. The current binding must match
+Office configuration. Do not copy fixture credentials or enable on a live office by editing
+flags. Controlled activation requires the compiled qualification gate as well as all runtime
+identity, isolation, provider, policy, storage and ownership checks.
 
-After separately authorizing and verifying the TLS endpoint and provisioning a read-only requester,
-Codex configuration can use the following shape. Values are placeholders, not installed credentials.
+Run the launcher as the dedicated rootless service user, with that user's Docker socket:
 
-```toml
-[mcp_servers.office_requests]
-url = "https://office.example.invalid/mcp"
-bearer_token_env_var = "AOP_REQUEST_TOKEN"
-http_headers = { "X-AOP-Instance" = "PROVISIONED-INSTANCE-UUID", "X-AOP-Contract" = "1" }
-enabled_tools = ["office_identity", "office_offices", "office_policy", "office_status", "office_delivery"]
+```sh
+python3 distribution/request-adapter.py --image aop-requests:release-<commit> \
+  --socket-dir <office-data>/request-gateway --start
 ```
 
-Use the configured trusted CA; never disable TLS verification. The local process harness uses
-loopback HTTP strictly as a test transport. Provisioning/configuration and actual Codex client testing
-are still required. No proxy configuration or client profile is installed by this branch.
+Without `--start`, it only prints the bounded launch arguments. The mount must contain only
+requests.sock. The container runs with no capabilities, no-new-privileges, read-only root,
+256 MiB/0.5 CPU/64 PIDs and loopback port 4620. A trusted TLS proxy must expose only `/mcp`,
+rewrite Host to `127.0.0.1:4620`, preserve Authorization/instance/contract headers and Origin,
+and limit bodies/timeouts. Never strip Origin to make an untrusted browser work. Configure
+TLS trust on the selected client; this task creates no DNS or certificate-policy change.
 
-Primary references consulted: [MCP SDK](https://ts.sdk.modelcontextprotocol.io/server),
-[MCP authorization](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization),
-[Codex configuration](https://learn.chatgpt.com/docs/config-file/config-reference).
-The static bearer mode is explicit provisioning, not an OAuth server implementation.
+Updater `--sync` acts only on an already enabled adapter. A locked fsynced journal and exact
+container IDs preserve the old transport through failed-image/crash recovery. The healthcheck
+verifies private backend readiness. Adapter rollback never restores old business state.
 
-## Recovery and next authorized action
+Codex configuration template (not installed into any personal profile):
 
-Without opt-in configuration there is no new listener, database migration or agent startup.
-The launcher is explicit, publishes only loopback, uses a non-root identity with read-only rootfs,
-and mounts only the backend socket directory. It does not create tokens, proxy routes or settings.
-Release installation can load the optional image but never starts/enables the adapter automatically.
+```toml
+[mcp_servers.agent_office_requests]
+url = "https://<trusted-office-endpoint>/mcp"
+bearer_token_env_var = "AOP_REQUEST_TOKEN"
+http_headers = { "X-AOP-Instance" = "<expected-instance-uuid>", "X-AOP-Contract" = "1" }
+enabled_tools = ["office_identity", "office_offices", "office_policy", "office_status", "office_delivery", "office_submit", "office_link", "office_clarify"]
+```
 
-Stop only this optional component to withdraw the ingress. Keep its registry and provider evidence;
-do not remove outstanding intents or copy an active identity into another installation. Any future
-restore or ownership transfer must fence the old provider principal and reconcile remote effects.
-Until those gates are implemented and proven, keep production read-only and do not publish a mutable
-feature as compliant. No merge, push, tag, release, real deployment or instruction cleanup is implied.
+The optional source-distributed skill is
+`integrations/codex/skills/office-request/SKILL.md`. It contains no office rules or credentials;
+it discovers the live policy. Installing it into a client is a later explicit adoption step.
+MCP works without that packaging. Do not delete AGENTS, AI, SECOND_BRAIN or company policies.
+Future retirement requires a coverage/precedence/history review; there is no automatic cleanup
+of instruction documents in this change.
+
+## Test environment, recovery and preservation
+
+Only the explicitly authorized VM112 was used. Its identity was rechecked through pinned
+SSH006/QGA: agent-office-palace, UUID c8ef6d26-1abd-4ac6-8723-82266fb8f7e8, IP192.168.1.52.
+Existing Office main0.1.348/PID9397, Forgejo/Nginx and the shared plugin container were preserved.
+No snapshot was created: the storage rejected snapshots. Verified consistent SQLite copies
+and private configuration archive are retained at `/var/backups/aop-request-ingress-20261203`.
+
+All synthetic services, private credentials, Forgejo repos/accounts and containers are scoped
+to `/var/lib/agent-office-palace/mcp-qa-20261203`. Linux uses Node22.23.5, Docker26.1.5 rootless
+as agentoffice UID1001, Forgejo17.0.2 on private TLS53112 and private MCP TLS53212. There are
+no real Office agents or paid LLM calls: ten executor identities invoke actual service/hook
+handlers deterministically. SDK harness evidence is not a Codex desktop acceptance test.
+The QA archive's source history is imported as a blob-filtered bundle; source files are
+separately hash-verified. No checkout/reset or network blob fallback is used.
+
+## Acceptance results
+
+The finite controlled profile has passed the mandatory synthetic acceptance gates. The
+compiled qualification flag and distribution metadata now allow explicit opt-in; fresh and
+existing installations remain off by default. No real Office was activated by these tests.
+
+- General Linux suite: 1,020 PASS, 0 FAIL, 5 SKIP. Four skips are the explicitly opt-in
+  real-Forgejo cases exercised separately; the remaining skip is an existing optional case.
+- Real Forgejo: personal and organization CAS/permissions/transfer PASS; complete ten-executor
+  cycle through the compiled-gate runtime, durable outbox, actual MCP SDK/private hooks,
+  clarification, rejection/rework, merge, publication, backup inventory and revocation PASS.
+  Controlled startup/unavailable chief/revocation/drained restart PASS. No fixture gate override
+  remains in runtime. These are deterministic executors, not paid LLM/real agent acceptance.
+- Rootless Docker adapter: clean explicit install, pinned TLS SDK request, isolation inspection,
+  upgrade, bad-image rollback, SIGKILL after container rename and journal recovery PASS.
+  Operational data/credentials were preserved. One real integration test includes those stages.
+- Real release images: 3 images / 16 layers scanned, no personal runtime state or configured
+  credential environment. Existing base image identities were preserved.
+- Python: configuration state 64 PASS, release manager 24 PASS at the first checkpoint
+  (two additional operational-update ordering/downgrade cases added for final qualification),
+  adapter/state/package guards 9 PASS, Proxmox provisioning 5 PASS. Existing tunnel tests
+  5 PASS when run as root, as required by their real file-owner fixture. Real Git scratch
+  test PASS with the existing clean Codex image: disk limit, transfer above128MiB, hashing,
+  interruption/failure cleanup. Its initial missing-argument invocation was not a test result.
+- Server/client types and build/precompression PASS. Thin optional skill validates.
+- Windows: all24 original failures reproduced by exact name on unchanged main8595d9c;
+  the baseline run was interrupted after those failures and is not a full baseline PASS.
+  The same cases pass Linux. Classified as pre-existing Windows/runtime harness behavior,
+  not silently repaired or attributed to a specific OS/native cause without further evidence.
+
+Development failures retained in the evidence include an archive without Git metadata
+(two source-version/size harness failures), an overly short Docker crash barrier, an empty
+Forgejo200 response, and stale CHIEF_UNAVAILABLE after chief adoption. Each was corrected
+and the relevant acceptance repeated; no earlier failed run is counted as a pass.
+
+Final commit metadata, complete rerun, compiled-package smoke and resource cleanup are
+recorded in the closing update of this same document. Actual Codex desktop, real LLM
+agents, semantic document quality, company activation and a public RC remain later gates
+outside this mandate. No assertion of those outcomes is made.

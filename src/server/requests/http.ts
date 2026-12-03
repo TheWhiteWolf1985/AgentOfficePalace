@@ -14,6 +14,9 @@ export function redact(value: unknown, token = ''): unknown {
 /** Private backend listener. Gateway is a transport, never an authority. */
 export function requestHandler(service: OfficeRequests): http.RequestListener {
   return async(req,res)=>{
+    if(req.method==='GET'&&req.url==='/health') {
+      res.writeHead(service.healthy()?200:503,{'Content-Type':'application/json','Cache-Control':'no-store'}).end(JSON.stringify({ready:service.healthy(),contract:'1'}));return;
+    }
     const controller=new AbortController();let token='';
     const timer=setTimeout(()=>{controller.abort();if(!res.headersSent)res.writeHead(504,{'Content-Type':'application/json'}).end('{"error":"TIMEOUT"}');},LIMITS.timeoutMs);
     res.once('close',()=>controller.abort());

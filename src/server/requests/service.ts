@@ -8,6 +8,11 @@ import { RequestWorkflow } from './workflow.js';
 export interface Caller { token: string; instance: string; contract: string; signal?: AbortSignal }
 export class OfficeRequests {
   private limits = new RequestLimits();
+  private active=new Set<Promise<unknown>>();
+  private stopped=false;
+  private failure?:string;
+  healthy(){return !this.stopped&&!this.failure;}
+  failClosed(){this.failure='PERSISTENCE_UNAVAILABLE';}
   constructor(readonly instance: string, private authority: RequestAuthority, private bindings: OfficeBinding[],
     private provider: Provider, private store?: RequestStore, private gates: Gates = CLOSED_GATES, private now = Date.now,
     private software: {version:string;commit:string|null} = {version:'development-unqualified',commit:null}) {
@@ -21,16 +26,25 @@ export class OfficeRequests {
   private binding(id: unknown, p: Principal, action: 'discover'|'read'|'submit'|'clarify') {
     const b=this.bindings.find(b=>b.id===id);check(b,'NOT_FOUND',404);this.authority.allow(p,b.id,action);return b;
   }
-  private mutable() { check(this.store && Object.values(this.gates).every(v=>v===true),'MUTATIONS_DISABLED',409); }
+  private mutable() { check(!this.stopped&&!this.failure&&this.store && Object.values(this.gates).every(v=>v===true),'MUTATIONS_DISABLED',409); }
+  async stop(){this.stopped=true;await Promise.allSettled([...this.active]);}
+  async browser(operation:Operation,input:unknown,account:string) {
+    const auth=()=>{check(!this.stopped,'STOPPING',503);return this.authority.browser(account);},p=auth(),release=this.limits.enter(p);
+    const promise=this.run(operation,object(input),p,auth);this.active.add(promise);
+    try{return await promise;}finally{release();this.active.delete(promise);}
+  }
   async call(operation: Operation, input: unknown, caller: Caller): Promise<unknown> {
-    const auth=()=>{check(!caller.signal?.aborted,'REQUEST_ABORTED',409);return this.authority.authenticate(caller.token,caller.instance,caller.contract);};
+    const auth=()=>{check(!this.stopped,'STOPPING',503);check(!caller.signal?.aborted,'REQUEST_ABORTED',409);return this.authority.authenticate(caller.token,caller.instance,caller.contract);};
     const principal=auth(), release=this.limits.enter(principal);
-    try { return await this.run(operation,object(input),principal,auth); } finally { release(); }
+    const promise=this.run(operation,object(input),principal,auth);this.active.add(promise);
+    try { return await promise; } finally { release();this.active.delete(promise); }
   }
   private async run(op: Operation, a: Record<string,unknown>, p: Principal, auth:()=>Principal) {
     if(op==='identity') {
       fields(a,[]);check(p.grant.actions.includes('discover'),'NOT_FOUND',404);
-      return {instance:this.instance,contract:CONTRACT,software:this.software,capabilities:{read:true,mutations:!!this.store&&Object.values(this.gates).every(v=>v===true)},
+      return {instance:this.instance,contract:CONTRACT,software:this.software,runtimeFailure:this.failure??null,capabilities:{read:true,mutations:!this.failure&&!!this.store&&Object.values(this.gates).every(v=>v===true)},
+        profiles:['tracker-documentation-v1'],providers:['forgejo'],nativeRequests:false,allowedActions:p.grant.actions,
+        artifact:{format:'markdown',path:'documents/<request-id>.md',maxBytes:LIMITS.maxText},recoveryInventoryLimit:100,
         limits:LIMITS,unmetGates:Object.entries(this.gates).filter(([,v])=>!v).map(([k])=>k)};
     }
     if(op==='offices') {
@@ -44,7 +58,7 @@ export class OfficeRequests {
       fields(a,['office']);const b=this.binding(a.office,p,'read');return {office:b.id,policy:approvedPolicy(b)};
     }
     if(op==='status'||op==='delivery') {
-      fields(a,['office','request']);const b=this.binding(a.office,p,'read');const r=this.store?.get(text(a.request,100));
+      fields(a,['office','request']);const b=this.binding(a.office,p,'read');let r=this.store?.get(text(a.request,100));
       check(r,'NOT_FOUND',404);this.authority.allow(p,b.id,'read',r);
       let facts=r.issue, freshness='unobserved', anomaly=r.anomaly;
       if(r.issue) {
@@ -54,12 +68,14 @@ export class OfficeRequests {
           freshness='current';
         } catch { freshness='unavailable';anomaly='TRACKER_UNAVAILABLE'; }
       }
+      const current=auth(),latest=this.store?.get(r.id);check(latest,'NOT_FOUND',404);this.authority.allow(current,b.id,'read',latest);r=latest;
+      anomaly=freshness==='unavailable'?'TRACKER_UNAVAILABLE':r.anomaly;
       if(facts?.state==='closed'&&!r.delivery)anomaly='CLOSED_WITHOUT_ATTESTED_DELIVERY';
+      if(r.issue?.contentHash&&facts?.contentHash!==r.issue.contentHash)anomaly='TRACKER_CONTENT_CHANGED';
       if(r.policyHash!==policyHash(b.policy))anomaly='POLICY_REVISION_CHANGED';
-      const current=auth();this.authority.allow(current,b.id,'read',r);
       return {request:r.id,office:b.id,revision:r.revision,sequence:r.sequence,receipt:{receivedAt:r.receivedAt},
         intake:r.acceptedBy?'taken':'awaiting',tracker:facts?{issueId:facts.issueId,number:facts.number,state:facts.state,observedAt:facts.observedAt,freshness}:null,
-        technical:r.execution,conformity:anomaly?'uncertain':r.delivery?'attested-as-of':'not-attested',anomaly:anomaly??null,
+        technical:r.execution,conformity:anomaly||r.blocked||this.failure?'uncertain':r.delivery?'attested-as-of':'not-attested',anomaly:anomaly??null,blocked:r.blocked??null,runtimeFailure:this.failure??null,
         delivery:op==='delivery'&&r.delivery?{...r.delivery}:null};
     }
     if(op==='submit'||op==='link') {
@@ -72,7 +88,8 @@ export class OfficeRequests {
       check(/^[A-Za-z0-9._:-]{1,100}$/.test(key),'INVALID_KEY');
       if(op==='link')check(Number.isSafeInteger(a.issue)&&p.grant.linkableIssues?.[b.id]?.includes(a.issue as number),'NOT_FOUND',404);
       const row:RequestRow={id:randomUUID(),office:b.id,requester:p.subject,assigned:[],revision:1,sequence:1,title,criteria,
-        policyHash:policyHash(b.policy),receivedAt:this.now(),execution:'received',attempt:1,approvals:[],clarifications:[]};
+        policyHash:policyHash(b.policy),receivedAt:this.now(),execution:'received',attempt:1,approvals:[],clarifications:[],authorization:p.id,
+        ...(op==='link'?{linkedIssue:a.issue as number}:{})};
       const command={op,office:b.id,title,criteria,policyHash:row.policyHash,...(op==='link'?{issue:a.issue}:{})};
       const result=this.store!.receive(canonical([this.instance,b.id,p.subject,op]),key,command,row,'register');
       // Registration is an independently recoverable command, never acknowledgement by the chief.
@@ -84,7 +101,12 @@ export class OfficeRequests {
       const note=text(a.text),key=text(a.key,100);check(Number.isSafeInteger(a.sequence),'REVISION_REQUIRED');
       check(!r.delivery&&r.clarifications.length<100,'CLARIFICATION_NOT_AVAILABLE',409);
       auth();const result=this.store!.amend(canonical([this.instance,b.id,p.subject,'clarify',r.id]),key,{note,sequence:a.sequence},r.id,a.sequence as number,
-        row=>{row.clarifications.push({by:p.subject,text:note,at:this.now()});});
+        row=>{
+          row.clarifications.push({by:p.subject,text:note,at:this.now()});row.revision++;row.approvals=[];
+          if(row.acceptedBy){row.execution='stopped';row.anomaly='CLARIFICATION_REQUIRES_REVIEW';}
+          this.store!.enqueue(row.id,'clarify',{authorization:p.id,subject:p.subject,note,revision:row.revision});
+          this.store!.enqueue(row.id,'notify-chief',{authorization:p.id,action:'clarify',revision:row.revision});
+        });
       return {request:r.id,sequence:result.row.sequence,receipt:'clarification-recorded',replay:result.replay,scopeChanged:false};
     }
     throw new Error('OPERATION_UNSUPPORTED');

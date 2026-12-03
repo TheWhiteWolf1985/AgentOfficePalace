@@ -408,6 +408,7 @@ const INSTRUCTIONS =
 /** Runs a tool; resolves to its text, and whether nothing it was asked came off, or throws with why it failed. */
 async function runTool(name, args, io) {
   const a = args && typeof args === 'object' ? args : {};
+  if(name==='office_request'&&io.env.AGENT_OFFICE_CONTROLLED_REQUESTS==='1')return {text:JSON.stringify(await call('requests',a,io))};
   if (name === 'list_office_tools') return { text: JSON.stringify(await call('tools', {}, io)) };
   if (name === 'office_repository' && io.env.AGENT_OFFICE_HOOK_SOCKET) {
     if (a.operation === 'checkout' || a.operation === 'push') {
@@ -468,23 +469,27 @@ export async function handleMcp(msg, io) {
   }
   if (!('id' in msg)) return undefined;
   const ok = (result) => ({ jsonrpc: '2.0', id: msg.id, result });
+  const controlled=io.env.AGENT_OFFICE_CONTROLLED_REQUESTS==='1';
   const workerTools = io.env.AGENT_OFFICE_HOOK_SOCKET ? [
     { ...TOOLS[0], description: TOOLS[0].description + ' With requestId, wait for the final answer to your delegated request.',
       inputSchema: { type: 'object', properties: { requestId: requestIdField }, additionalProperties: false } },
     { ...TOOLS.find(t => t.name === 'tell_worker'), description: 'Delegate a task to a colleague on this floor and receive their final answer. If pending, use list_workers with its requestId.' },
   ] : TOOLS;
-  if (io.env.AGENT_OFFICE_HOOK_SOCKET) workerTools.push({
+  if (io.env.AGENT_OFFICE_HOOK_SOCKET&&!controlled) workerTools.push({
     name:'office_repository', description:'Use checkout for a local Git bundle of main or the requested head branch. Clone or fetch this bundle locally. To publish, commit on a work branch, run git bundle create /workspace/NAME.bundle BRANCH and call push with bundle (basename), head (branch), sha (exact commit). Use this tool for remote transfers. Leads and chiefs can open and review PRs; only chiefs merge an approved SHA.',
     inputSchema:{type:'object',properties:{operation:{enum:['info','checkout','push','read','open','approve','reject','merge']},number:{type:'integer'},sha:{type:'string'},title:{type:'string'},body:{type:'string'},head:{type:'string'},bundle:{type:'string'}},required:['operation'],additionalProperties:false}
   });
-  const tools = [...workerTools, {
+  if(io.env.AGENT_OFFICE_HOOK_SOCKET&&io.env.AGENT_OFFICE_CONTROLLED_REQUESTS==='1')workerTools.push({name:'office_request',description:'Operate only a controlled Office request assigned to your authenticated worker. Read/list first; use exact sequence. The configured chief takes and delegates requests. Artifact staging and attestations never substitute for publication.',
+    inputSchema:{type:'object',properties:{operation:{enum:['list','policy','read','take','delegate','stage','attest','final-pr','reject','revise','merge','deliver','complete']},request:{type:'string'},sequence:{type:'integer'},arguments:{type:'object'}},required:['operation'],additionalProperties:false}});
+  if(controlled){const tell=workerTools.find(t=>t.name==='tell_worker');tell.inputSchema={...tell.inputSchema,properties:{...tell.inputSchema.properties,officeRequest:{type:'string',minLength:36,maxLength:36}},required:[...tell.inputSchema.required,'officeRequest']};}
+  const tools = [...workerTools, ...(controlled?[]:[{
     name: 'list_office_tools', description: 'Start here for PDF attachments, OCR, document skills or connected services. List the tools enabled for the whole office and their arguments.',
     annotations: { readOnlyHint: true, openWorldHint: false },
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
   }, {
     name: 'use_office_tool', description: 'Call an operation from list_office_tools by its exact name, or retrieve the instructions for a listed skill.',
     inputSchema: { type: 'object', properties: { name: { type: 'string' }, arguments: { type: 'object' } }, required: ['name'], additionalProperties: false },
-  }];
+  }])];
   switch (msg.method) {
     case 'initialize': {
       const asked = msg.params?.protocolVersion;
@@ -493,7 +498,7 @@ export async function handleMcp(msg, io) {
         capabilities: { tools: { listChanged: false } },
         serverInfo: { name: 'agent-office', title: 'Agent Office', version: '1.0.0' },
         instructions: (io.env.AGENT_OFFICE_HOOK_SOCKET ? 'Named office colleagues are real agents on this floor. Use list_workers then tell_worker with the exact colleague ID. Never substitute an internal subagent. If pending, use list_workers with the returned requestId until answered. For incoming office requests simply give your final answer normally and the office returns it to the sender. Each colleague writes to a separate /workspace visible in the floor bookshelf. For remote Git use office_repository checkout to obtain a local bundle and clone or fetch it in the sandbox. Commit on a work branch, create /workspace/NAME.bundle from the named branch, then publish with office_repository push and the exact SHA. For review use checkout with the PR head branch and check the SHA. Repeat review after changes.' : INSTRUCTIONS) +
-          ' For a task involving a connected service or a shared skill, discover the current catalogue with list_office_tools, then use_office_tool.',
+          (controlled?' Use office_request policy for the approved rules and office_request read for the exact request revision. The configured chief takes and delegates; tell_worker requires officeRequest and only assigned colleagues. Peer answers and finished turns are never business completion. Other tools are unavailable in this controlled profile.':' For a task involving a connected service or a shared skill, discover the current catalogue with list_office_tools, then use_office_tool.'),
       });
     }
     case 'ping':

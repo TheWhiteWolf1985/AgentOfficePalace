@@ -53,7 +53,7 @@ test('requester cannot enumerate another requester, even on the same office',asy
 test('clarification is idempotent, revision checked and does not change agreed scope',async t=>{
   const f=requestFixture(t),r=await f.submit();const a={office:'documents',request:r.request,text:'Additional context',sequence:1,key:'note-1'};
   await f.service.call('clarify',a,f.caller);await f.service.call('clarify',a,f.caller);
-  assert.equal(f.store.get(r.request)?.clarifications.length,1);assert.equal(f.store.get(r.request)?.revision,1);
+  assert.equal(f.store.get(r.request)?.clarifications.length,1);assert.equal(f.store.get(r.request)?.revision,2);
   await assert.rejects(f.service.call('clarify',{...a,key:'note-2'},f.caller),/REVISION_CONFLICT/);
 });
 test('linking existing issues needs object-specific authorization',async t=>{
@@ -82,15 +82,15 @@ test('synthetic ten-person document cycle rejects PR then reworks the same issue
     f.actor('editing-lead','editor'),f.actor('editor-1','editor'),f.actor('editor-2','editor')];
   assert.equal(new Set(people.map(p=>p.id)).size,10);
   let row=await flow.register(r.request,()=>{});row=await flow.take(row.id,row.sequence,chief);const issueId=row.issue!.issueId;
-  for(const person of people.slice(1,4))row=flow.artifact(row.id,row.sequence,person,f.artifact);
+  for(const person of people.slice(1,4))row=await flow.artifact(row.id,row.sequence,person,f.artifact);
   await assert.rejects(flow.finalPr(row.id,row.sequence,chief),/REVIEWS_REQUIRED/);
-  for(const person of people.slice(4))row=flow.attest(row.id,row.sequence,person,'Reviewed exact artifact with synthetic sources');
+  for(const person of people.slice(4))row=await flow.attest(row.id,row.sequence,person,'Reviewed exact artifact with synthetic sources');
   const firstSequence=row.sequence;
   const attempts=await Promise.allSettled([flow.finalPr(row.id,firstSequence,chief),flow.finalPr(row.id,firstSequence,chief)]);
   assert.equal(attempts.filter(a=>a.status==='fulfilled').length,1);assert.equal(f.provider.prs.length,1);row=f.store.get(row.id)!;
   row=await flow.reject(row.id,row.sequence,chief);assert.equal(f.provider.prs[0].state,'closed');assert.equal(row.issue!.issueId,issueId);assert.equal(row.approvals.length,0);
-  row=flow.artifact(row.id,row.sequence,people[1],{...f.artifact,sha:'b'.repeat(40)});
-  for(const person of people.slice(4))row=flow.attest(row.id,row.sequence,person,'Re-reviewed new revision');
+  row=await flow.artifact(row.id,row.sequence,people[1],{...f.artifact,sha:'b'.repeat(40)});
+  for(const person of people.slice(4))row=await flow.attest(row.id,row.sequence,person,'Re-reviewed new revision');
   row=await flow.finalPr(row.id,row.sequence,chief);assert.equal(row.pr!.id,2);
   await assert.rejects(flow.deliver(row.id,row.sequence,chief,{'valid Markdown':'verified'}),/PUBLICATION_NOT_VERIFIED/);
   f.provider.published=true;row=await flow.deliver(row.id,row.sequence,chief,{'valid Markdown':'verified at exact artifact'});
@@ -98,11 +98,11 @@ test('synthetic ten-person document cycle rejects PR then reworks the same issue
 });
 test('changed artifact invalidates attestations and rejects old optimistic revisions',async t=>{
   const f=requestFixture(t),r=await f.submit(),flow=f.service.workflow('documents'),chief=f.actor('chief','chief');let row=await flow.register(r.request,()=>{});
-  row=await flow.take(row.id,row.sequence,chief);row=flow.artifact(row.id,row.sequence,f.actor('writer','writer'),f.artifact);
-  row=flow.attest(row.id,row.sequence,f.actor('analyst','analyst'),'sources checked');const old=row.sequence;
-  row=flow.artifact(row.id,row.sequence,f.actor('writer','writer'),{...f.artifact,sha:'c'.repeat(40)});assert.equal(row.approvals.length,0);
-  assert.throws(()=>flow.attest(row.id,old,f.actor('editor','editor'),'stale'),/REVISION_CONFLICT/);
-  f.binding.policy={...documentationPolicy(),revision:2};assert.throws(()=>flow.attest(row.id,row.sequence,f.actor('editor','editor'),'stale policy'),/RECONCILIATION_REQUIRED/);
+  row=await flow.take(row.id,row.sequence,chief);row=await flow.artifact(row.id,row.sequence,f.actor('writer','writer'),f.artifact);
+  row=await flow.attest(row.id,row.sequence,f.actor('analyst','analyst'),'sources checked');const old=row.sequence;
+  row=await flow.artifact(row.id,row.sequence,f.actor('writer','writer'),{...f.artifact,sha:'c'.repeat(40)});assert.equal(row.approvals.length,0);
+  await assert.rejects(flow.attest(row.id,old,f.actor('editor','editor'),'stale'),/REVISION_CONFLICT/);
+  f.binding.policy={...documentationPolicy(),revision:2};await assert.rejects(flow.attest(row.id,row.sequence,f.actor('editor','editor'),'stale policy'),/RECONCILIATION_REQUIRED/);
 });
 test('external issue closure is shown as an anomaly and never repaired by reads',async t=>{
   const f=requestFixture(t),r=await f.submit(),flow=f.service.workflow('documents');await flow.register(r.request,()=>{});f.provider.issues[0].state='closed';

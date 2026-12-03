@@ -14,7 +14,8 @@ PRIVATE = re.compile(rb'-----BEGIN (?:RSA |EC |OPENSSH |DSA |ENCRYPTED )?PRIVATE
 FORBIDDEN = {'.git', '.ssh', '.codex', '.agent-office', '.config', 'auth.json', 'accounts.json', 'shared-codex',
              'connections.json', 'forgejo-identities', 'agent-admin-token', 'workers.json', 'floors.json', 'floor.json', 'sessions', 'authorized_keys',
              'configuration.sqlite3', 'configuration.sqlite3-wal', 'configuration.sqlite3-shm', 'configuration-backups', 'workers.pending.json',
-             'operations.sqlite3', 'operations.sqlite3-wal', 'operations.sqlite3-shm', 'grants.json', 'tracker-token',
+             'operations.sqlite3', 'operations.sqlite3-wal', 'operations.sqlite3-shm', 'grants.json', 'tracker-token', 'audit-token',
+             'requester.json', 'executors.json', 'configuration.json',
              'known_hosts', '.git-credentials', '.npmrc', '.netrc', '.docker', 'id_ed25519', 'id_rsa'}
 PERSONAL_PATH = re.compile(rb'(?:[A-Z]:[\\/]+Users[\\/]+(?!Public\b|Default\b)[\w.-]+[\\/]+(?:Documents|AppData)|'
                            rb'192\.168\.1\.(?:6|8|144)(?:[:/]\d|/[\w-]))', re.I)

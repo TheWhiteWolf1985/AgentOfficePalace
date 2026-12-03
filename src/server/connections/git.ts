@@ -1,11 +1,13 @@
 import { execFile, execFileSync } from 'node:child_process';
 import { promisify } from 'node:util';
 import { connections, type ConnectionsStore } from './store.js';
+import { managedDirectory,requireLegacyProvider } from '../requests/guards.js';
 
 const exec = promisify(execFile);
 /** Only this process gets this account's credentials. No URL or Git config file contains a token. */
 export function gitEnvironment(store: ConnectionsStore, accountId: string, repository: string): Record<string, string> {
   const account = store.account(accountId), server = store.server(account.serverId);
+  requireLegacyProvider(server.url,'/repos/'+repository,'CREDENTIAL_EXPORT');
   if (!account.verifiedAt) throw Error('Verificare prima l’account');
   const token = store.token(accountId);
   const header = 'Authorization: Basic ' + Buffer.from(account.username + ':' + token).toString('base64');
@@ -21,6 +23,10 @@ export function gitEnvironment(store: ConnectionsStore, accountId: string, repos
   return env;
 }
 export function workerConnections(dir: string, workerId: string, env: Record<string, string>): void {
+  if(managedDirectory(dir)) {
+    for(const key of Object.keys(env))if(/^(GH_|GITHUB_|AGENT_OFFICE_REMOTE_|GIT_CONFIG_)/.test(key))delete env[key];
+    return;
+  }
   const store = connections(), selected = store.selected(dir, workerId);
   if (!selected) return;
   if (selected.account.id === process.env.AGENT_OFFICE_FLOOR_READER) return;

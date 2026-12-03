@@ -26,11 +26,14 @@ import type { ChatLog } from '../history.js';
 import type { AgentProvider, FloorInfo, Me, ServerMsg, ServiceInfo, ServicesState, SignInKind } from '../../shared/protocol.js';
 import type { Client } from './client.js';
 import type { Spot } from './input.js';
+import type { OfficeRequests } from '../requests/service.js';
+import type { RequestExecutors } from '../requests/executors.js';
 
 export type ToastLevel = Extract<ServerMsg, { t: 'toast' }>['level'];
 
 /** Made first (office/core.ts). */
 export interface Core {
+  requestServices?: {service:OfficeRequests;executors?:RequestExecutors};
   cfg: Config;
   /** The client bundle the office serves. */
   publicDir: string;

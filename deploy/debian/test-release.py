@@ -342,5 +342,33 @@ class ConfigurationUpdateTest(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError,'conversione richiesta'):manager.prepare_configuration(target)
 
 
+class RequestUpdateTest(unittest.TestCase):
+    def test_operational_preflight_precedes_stop_and_backup_follows_stop(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp); target = root / 'target'; (target / 'distribution').mkdir(parents=True)
+            (target / 'package.json').write_text('{}'); (target / 'distribution/request-state.py').touch()
+            data = root / 'home/office/.agent-office/requests'; data.mkdir(parents=True); (data / 'operations.sqlite3').touch()
+            exists = Path.exists
+            def isolated_exists(path):
+                return False if str(path) == '/etc/agent-office-palace.env' else exists(path)
+            with patch.object(manager, 'HOME', root / 'home'), patch.object(manager, 'current', return_value=None), patch.object(manager, 'run') as run, patch.object(Path, 'exists', isolated_exists):
+                manager.prepare_configuration(target)
+            calls = [c.args for c in run.call_args_list]
+            self.assertEqual(len(calls), 3)
+            self.assertEqual(calls[0][-1], '--check-only')
+            self.assertEqual(calls[1], ('systemctl', 'stop', manager.SERVICE))
+            self.assertEqual(calls[2], calls[0][:-1])
+
+    def test_enabled_adapter_rejects_an_unaware_downgrade_before_stopping(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp); target = root / 'target'; target.mkdir()
+            (target / 'package.json').write_text('{}'); (target / 'release.json').write_text('{}')
+            state = root / 'home/.local/state/agent-office-requests'; state.mkdir(parents=True); (state / 'state.json').write_text('{}')
+            with patch.object(manager, 'HOME', root / 'home'), patch.object(manager, 'current', return_value=None), patch.object(manager, 'run') as run:
+                with self.assertRaisesRegex(ValueError, 'downgrade'):
+                    manager.prepare_configuration(target)
+                run.assert_not_called()
+
+
 if __name__ == '__main__':
     unittest.main()

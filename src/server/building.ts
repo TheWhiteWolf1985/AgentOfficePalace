@@ -6,6 +6,7 @@ import { FLOOR_PALETTES, MAX_FLOORS, normalizeRepo, sameRepo } from '../shared/f
 import type { CloneProgress, ProjectsDirState, RepoChoice } from '../shared/protocol.js';
 import { CloneRun, dropLog, whyCloneFailed, type CloneEnd, type CloneRunOptions } from './clone.js';
 import { gh } from './github.js';
+import { managedOffice } from './requests/guards.js';
 
 import { FloorRegistry, openConfiguration, type FloorDef } from './floor-registry.js';
 export type { FloorDef } from './floor-registry.js';
@@ -290,6 +291,7 @@ export class Building {
    * in). Returns the floor, or why it can't.
    */
   remove(id: string, by = '?'): FloorDef | string {
+    if(managedOffice(this.dataDir,id))return 'Disattivare e riconciliare gli incarichi controllati prima di rimuovere il piano';
     const def = this.defs.find((d) => d.id === id);
     if (!def) return this.pendingFloor(id) ? "That floor is still being cloned — stop it, or take it off once it's there" : 'No such floor';
     this.saveDefinitions(this.defs.filter((d) => d !== def));

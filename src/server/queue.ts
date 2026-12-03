@@ -6,6 +6,7 @@ import { DESK_BY_ID, SEATS, nextFreeSeat } from '../shared/layout.js';
 import { validateWorkerEffort, validateWorkerModel } from './agents.js';
 import { savedEffort, savedModel, takesEffort, takesModel } from '../shared/providers.js';
 import { PROMPTS } from '../shared/prompts.js';
+import { managedDirectory } from './requests/guards.js';
 
 /** What the queue needs from the worker manager. Narrow on purpose, so a smoke test can fake it. */
 export interface QueueWorkers {
@@ -225,6 +226,7 @@ export class TaskQueue {
 
   /** Finishes tasks whose worker stopped, then seats queued tasks while there's room. */
   pump() {
+    if(managedDirectory(path.dirname(this.statePath)))return;
     if (this.stopped) return;
     if (this.pumping) {
       this.again = true;

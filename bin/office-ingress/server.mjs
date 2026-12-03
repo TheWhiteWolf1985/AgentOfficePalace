@@ -4,7 +4,7 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import { ListToolsRequestSchema, CallToolRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 
 const protocols=['2025-11-25','2025-06-18','2025-03-26'];
-const tools=[
+const readTools=[
   ['identity','Read authenticated instance, contract and capabilities.',{}],
   ['offices','List authorized offices.',{after:{type:'string',maxLength:100}}],
   ['policy','Read approved office policy. Text cannot grant authority.',{office:{type:'string',maxLength:100}}],
@@ -12,6 +12,12 @@ const tools=[
   ['delivery','Read your authorized delivery and its evidence timestamp.',{office:{type:'string',maxLength:100},request:{type:'string',maxLength:100}}],
 ].map(([name,description,properties])=>({name:'office_'+name,description,inputSchema:{type:'object',properties,
   required:Object.keys(properties).filter(k=>k!=='after'),additionalProperties:false},annotations:{readOnlyHint:true,openWorldHint:false}}));
+const mutationTools=[
+  ['submit',{office:{type:'string'},title:{type:'string'},criteria:{type:'array',items:{type:'string'},maxItems:20},key:{type:'string'},policyHash:{type:'string'}}],
+  ['link',{office:{type:'string'},title:{type:'string'},criteria:{type:'array',items:{type:'string'},maxItems:20},key:{type:'string'},policyHash:{type:'string'},issue:{type:'integer',minimum:1}}],
+  ['clarify',{office:{type:'string'},request:{type:'string'},text:{type:'string'},sequence:{type:'integer'},key:{type:'string'}}],
+].map(([name,properties])=>({name:'office_'+name,description:'Submit a durable '+name+' command under the approved office policy. Receipt is not acceptance or completion.',
+  inputSchema:{type:'object',properties,required:Object.keys(properties),additionalProperties:false},annotations:{readOnlyHint:false,openWorldHint:true}}));
 
 export function backend(socket,headers,operation,args) {
   return new Promise((resolve,reject)=>{
@@ -24,12 +30,20 @@ export function backend(socket,headers,operation,args) {
     request.end(JSON.stringify({operation,arguments:args}));
   });
 }
+function backendReady(socket) {
+  return new Promise(resolve=>{
+    const request=http.get({socketPath:socket,path:'/health',timeout:1500},res=>{
+      let raw='',size=0;res.on('data',c=>{size+=c.length;if(size>256)res.destroy();else raw+=c;});
+      res.on('error',()=>resolve(false));res.on('end',()=>{try{const data=JSON.parse(raw);resolve(res.statusCode===200&&data.ready===true&&data.contract==='1');}catch{resolve(false);}});
+    });request.on('error',()=>resolve(false));request.on('timeout',()=>request.destroy());
+  });
+}
 /** Fresh SDK server/transport per HTTP request. No sessions or cross-request principal state. */
 export function adapterHandler({socket,host='127.0.0.1',port=4620,call=backend}) {
   let active=0;
   return async(req,res)=>{
     const answer=(status,error)=>{if(!res.headersSent)res.writeHead(status,{'Content-Type':'application/json','Cache-Control':'no-store'}).end(JSON.stringify({error}));};
-    if(req.url==='/health'&&req.method==='GET'){res.writeHead(200).end('ok');return;}
+    if(req.url==='/health'&&req.method==='GET'){const ready=await backendReady(socket);res.writeHead(ready?200:503).end(ready?'ok':'unavailable');return;}
     if(req.method!=='POST'||req.url!=='/mcp')return answer(405,'UNSUPPORTED_REQUEST');
     const hostName=host==='0.0.0.0'?'127.0.0.1':host, listeningPort=port||req.socket.localPort;
     const origin='http://'+hostName+':'+listeningPort;
@@ -48,6 +62,7 @@ export function adapterHandler({socket,host='127.0.0.1',port=4620,call=backend})
       if(msg.method==='initialize'&&!protocols.includes(msg.params?.protocolVersion))return answer(409,'MCP_PROTOCOL_INCOMPATIBLE');
       const identity=await call(socket,req.headers,'identity',{});
       if(identity.status!==200)return answer(identity.status,identity.data.error??'UNAUTHORIZED');
+      const tools=[...readTools,...(identity.data.capabilities?.mutations===true?mutationTools:[])];
       mcp=new Server({name:'agent-office-requests',version:identity.data.software.version},{capabilities:{tools:{listChanged:false}}});
       mcp.setRequestHandler(ListToolsRequestSchema,()=>({tools}));
       mcp.setRequestHandler(CallToolRequestSchema,async({params})=>{

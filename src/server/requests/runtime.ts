@@ -1,13 +1,36 @@
 import { existsSync, lstatSync, readFileSync, mkdirSync, chmodSync } from 'node:fs';
 import path from 'node:path';
 import type { OfficeBinding } from './contract.js';
-import { check, CLOSED_GATES } from './contract.js';
+import { check, CLOSED_GATES,LIMITS,RequestError } from './contract.js';
+import { approvedPolicy } from './policy.js';
 import { RequestAuthority, grantFile } from './security.js';
 import { RequestStore } from './store.js';
 import { RequestForgejo } from './forgejo.js';
 import { OfficeRequests } from './service.js';
 import { listenRequests } from './http.js';
 import { officePackageSource } from '../office-package-export.js';
+import { guardOffice } from './guards.js';
+import { CONTROLLED_BUILD_QUALIFIED } from './qualification.js';
+import { ForgejoFence } from './fence.js';
+import { ForgejoProtection } from './protection.js';
+import { RequestExecutors, type ExecutionIdentity } from './executors.js';
+import { RequestNotifications,type ChiefNotification } from './notifications.js';
+
+const prepared=new Map<string,(()=>void)[]>();
+/** Fail-closed restrictions are installed before any restored queue or worker starts. */
+export function prepareRequestGuards(dataDir:string,floors:{id:string;dir:string;repo?:string;forgejoId?:number}[]) {
+  const file=process.env.AGENT_OFFICE_REQUESTS_CONFIG;if(!file)return ()=>{};
+  let config:any;try{config=JSON.parse(privateFile(file));}catch{throw new RequestError('INVALID_REQUEST_CONFIGURATION',409);}
+  check(config.version===1&&['read-only','controlled'].includes(config.mode),'INVALID_REQUEST_CONFIGURATION',409);
+  if(config.mode!=='controlled')return ()=>{};
+  check(config.version===1&&Array.isArray(config.offices)&&config.offices.length===1,'INVALID_REQUEST_CONFIGURATION');
+  check(!prepared.has(dataDir),'REQUEST_GUARDS_ALREADY_INSTALLED',409);
+  const releases=config.offices.map((binding:OfficeBinding)=>{
+    const floor=floors.find(f=>f.id===binding.id&&f.repo===binding.repository&&f.forgejoId===binding.repositoryId);
+    check(floor,'OFFICE_BINDING_NOT_CURRENT',409);return guardOffice(dataDir,floor.id,floor.dir,binding.server,binding.repository);
+  });prepared.set(dataDir,releases);
+  return ()=>{for(const release of releases)release();prepared.delete(dataDir);};
+}
 
 function privateFile(file:string) {
   check(path.isAbsolute(file),'INVALID_PRIVATE_FILE');const s=lstatSync(file);
@@ -16,23 +39,86 @@ function privateFile(file:string) {
   return readFileSync(file,'utf8');
 }
 /** Opt-in only. Production mutations cannot be enabled by editing configuration booleans. */
-export async function startRequestRuntime(dataDir:string, officeExists:(b:OfficeBinding)=>boolean) {
+export async function startRequestRuntime(dataDir:string, officeExists:(b:OfficeBinding)=>boolean,currentWorker?:(id:string,office:string)=>boolean,isolation?:()=>boolean,notification?:ChiefNotification) {
   const file=process.env.AGENT_OFFICE_REQUESTS_CONFIG;if(!file)return;
   const config=JSON.parse(privateFile(file));
-  check(config.version===1&&config.mode==='read-only'&&typeof config.instance==='string'&&
+  check(config.version===1&&['read-only','controlled'].includes(config.mode)&&typeof config.instance==='string'&&
     /^[a-f0-9-]{36}$/.test(config.instance)&&Array.isArray(config.offices),'INVALID_REQUEST_CONFIGURATION');
   const bindings=config.offices as OfficeBinding[];
   check(bindings.every(b=>officeExists(b)),'OFFICE_BINDING_NOT_CURRENT',409);
   const authority=new RequestAuthority(config.instance,()=>grantFile(config.grantsFile));
-  const provider=new RequestForgejo(config.server,()=>privateFile(config.trackerTokenFile).trim());
+  const controlled=config.mode==='controlled';
+  if(controlled){check(CONTROLLED_BUILD_QUALIFIED&&prepared.has(dataDir)&&currentWorker&&isolation?.()&&notification,'CONTROLLED_RUNTIME_NOT_QUALIFIED',409);bindings.forEach(approvedPolicy);}
+  const binding=bindings[0];
+  const fence=controlled?new ForgejoFence(path.join(dataDir,'requests','owner.git'),{
+    server:config.server,repository:binding.repository,login:config.controllerLogin,token:()=>privateFile(config.trackerTokenFile).trim(),ca:config.caFile
+  },config.instance,binding.repositoryId,binding.owner.generation):undefined;
+  const protection=controlled?new ForgejoProtection(config.server,()=>privateFile(config.auditTokenFile).trim(),config.controllerLogin,config.administrativeOwner,undefined,config.organizationAudit):undefined;
+  const provider=new RequestForgejo(config.server,()=>privateFile(config.trackerTokenFile).trim(),fence?async b=>{
+    await protection!.assert(b);await fence.assert();
+  }:undefined);
   const ledger=path.join(dataDir,'requests','operations.sqlite3');
-  const store=existsSync(ledger)?new RequestStore(ledger,config.instance,true):undefined;
+  const store=controlled||existsSync(ledger)?new RequestStore(ledger,config.instance,!controlled):undefined;
   const directory=path.join(dataDir,'request-gateway');mkdirSync(directory,{recursive:true,mode:0o755});
   if(process.platform!=='win32')chmodSync(directory,0o755);
+  let claimed=false;
   try {
-    const service=new OfficeRequests(config.instance,authority,bindings,provider,store,CLOSED_GATES,Date.now,officePackageSource());
+    const identities=()=>{
+      const entries=JSON.parse(privateFile(config.executionFile));check(Array.isArray(entries)&&entries.length<=LIMITS.executors,'EXECUTION_IDENTITIES_INVALID');
+      for(const row of entries)check(row&&typeof row.id==='string'&&row.id.length<=100&&bindings.some(b=>b.id===row.office)&&['chief','writer','analyst','editor'].includes(row.role),'EXECUTION_IDENTITIES_INVALID');
+      check(new Set(entries.map(r=>r.id)).size===entries.length&&entries.filter(r=>r.role==='chief'&&r.id===binding.chief).length===1,'EXECUTION_IDENTITIES_INVALID');
+      return entries as ExecutionIdentity[];
+    };
+    if(controlled)identities();
+    if(fence){await protection!.assert(binding);await provider.auditLedger(binding,store!);await fence.claim();claimed=true;}
+    const gates=controlled?{providerFence:true,providerGuards:true,allIngresses:true,recovery:true,policyMapping:true,distribution:true}:CLOSED_GATES;
+    const service=new OfficeRequests(config.instance,authority,bindings,provider,store,gates,Date.now,officePackageSource());
+    const executors=controlled?new RequestExecutors(store!,bindings,id=>service.workflow(id),identities,currentWorker!,row=>authority.receipt(row)):undefined;
+    let running=false,stopped=false,pumping:Promise<void>|undefined;
+    const failed=(id:string,error:unknown)=>{
+      try{
+        const current=store!.get(id),code=error instanceof RequestError?error.code:'OPERATION_UNAVAILABLE';
+        if(current&&current.blocked?.code!==code)store!.update(id,current.sequence,'operation-blocked',row=>{row.blocked={code,at:Date.now()};});
+      }catch{service.failClosed();console.warn('Office request persistence unavailable; mutations suspended.');}
+    };
+    const pump=async()=>{
+      if(running||stopped||!controlled||!service.healthy())return;running=true;
+      try{for(const b of bindings)for(const row of store!.pending(b.id)) {
+        if(stopped)break;
+        if(store!.effects(row.id).some(e=>e.operation==='register'&&e.state!=='done'))
+          await service.workflow(b.id).register(row.id,()=>{check(!stopped,'STOPPING',503);authority.receipt(row);}).catch(error=>failed(row.id,error));
+        if(store!.get(row.id)?.issue)for(const effect of store!.effects(row.id).filter(e=>e.operation==='clarify'&&e.state!=='done')) {
+          const payload=JSON.parse(effect.payload);
+          await service.workflow(b.id).syncClarification(row.id,effect.id,()=>{check(!stopped,'STOPPING',503);authority.clarification(row,payload.authorization);}).catch(error=>failed(row.id,error));
+        }
+        for(const effect of store!.effects(row.id).filter(e=>e.operation==='notify-chief'&&e.state==='prepared')) {
+          const current=store!.get(row.id)!,payload=JSON.parse(effect.payload);
+          try{new RequestNotifications(store!,b,notification!).deliver(current,effect,()=>{
+            check(!stopped,'STOPPING',503);payload.action==='clarify'?authority.clarification(current,payload.authorization):authority.receipt(current);
+          });}catch(error){failed(row.id,error);}
+        }
+      }}catch{service.failClosed();console.warn('Office request recovery unavailable; mutations suspended.');}finally{running=false;}
+    };
     const socket=process.platform==='win32'?'\\\\.\\pipe\\aop-requests-'+config.instance:path.join(directory,'requests.sock');
     const server=await listenRequests(service,socket);
-    return {stop:()=>{server.close();store?.close();},socket};
-  }catch(e){store?.close();throw e;}
+    const timer=controlled?setInterval(()=>{if(!running)pumping=pump();},2000):undefined;
+    let stopPromise:Promise<void>|undefined;
+    return {service,executors,socket,stop:()=>{
+      if(stopPromise)return stopPromise;
+      stopped=true;if(timer)clearInterval(timer);server.close();
+      const stoppingExecutors=executors?.stop(),stoppingService=service.stop();
+      const finish=async()=>{
+        await pumping;await stoppingExecutors;await stoppingService;
+        // An uncertain effect keeps the lease fenced. Recovery is an explicit operator action.
+        try{
+          const drained=store&&!store.db.prepare("SELECT id FROM effects WHERE operation!='notify-chief' AND state IN ('started','uncertain') LIMIT 1").get();
+          if(fence&&drained)await fence.release(true);
+        }finally{if(store?.db.open)store.close();}
+      };
+      stopPromise=finish();return stopPromise;
+    }};
+  }catch(e){
+    try{if(claimed&&fence&&store&&!store.db.prepare("SELECT id FROM effects WHERE operation!='notify-chief' AND state IN ('started','uncertain') LIMIT 1").get())await fence.release(true);}
+    finally{store?.close();}throw e;
+  }
 }

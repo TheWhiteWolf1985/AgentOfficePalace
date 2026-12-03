@@ -2,7 +2,7 @@ export const CONTRACT = '1';
 export const OPERATIONS = ['identity', 'offices', 'policy', 'status', 'delivery', 'submit', 'link', 'clarify'] as const;
 export type Operation = typeof OPERATIONS[number];
 export const LIMITS = Object.freeze({ bodyBytes: 65_536, responseBytes: 65_536, pageSize: 50, perMinute: 60,
-  concurrency: 4, timeoutMs: 10_000, tokenTtlMs: 86_400_000, idempotencyMs: 30 * 86_400_000, maxText: 16_000 });
+  concurrency: 4, timeoutMs: 10_000, tokenTtlMs: 86_400_000, idempotencyMs: 30 * 86_400_000, maxText: 16_000,executors:10 });
 export class RequestError extends Error {
   constructor(readonly code: string, readonly status = 400) { super(code); }
 }
@@ -33,6 +33,7 @@ export interface Grant {
   id: string; hash: string; subject: string; instance: string; expires: number; revoked: boolean;
   offices: string[]; actions: Action[]; assignedRequests: string[];
   linkableIssues?: Record<string, number[]>;
+  browserAccount?: string;
 }
 export interface Principal { id: string; subject: string; instance: string; grant: Grant }
 export interface Gates {
@@ -44,6 +45,7 @@ export const CLOSED_GATES: Gates = Object.freeze({ providerFence: false, provide
 export interface TrackerFacts {
   issueId: number; number: number; state: 'open' | 'closed'; observedAt: number;
   repositoryId: number; server: string; marker: string;
+  contentHash?:string;
 }
 export interface RequestRow {
   id: string; office: string; requester: string; assigned: string[]; revision: number; sequence: number; title: string; criteria: string[];
@@ -54,13 +56,21 @@ export interface RequestRow {
   pr?: { id: number; sha: string; state: 'open' | 'closed' | 'merged' };
   delivery?: { sha: string; path: string; digest: string; evidence: Record<string, string>; observedAt: number };
   anomaly?: string;
+  delegates?: {id:string;role:'writer'|'analyst'|'editor';revision:number;policyHash:string}[];
+  authorization?:string;
+  blocked?:{code:string;at:number};
+  linkedIssue?:number;
 }
 export interface Provider {
   assertOwner(binding: OfficeBinding, instance: string): Promise<void>;
   findIssue(binding: OfficeBinding, marker: string): Promise<TrackerFacts[]>;
-  createIssue(binding: OfficeBinding, marker: string, title: string): Promise<TrackerFacts>;
+  createIssue(binding: OfficeBinding, marker: string, title: string,details?:{criteria:string[];policyHash:string}): Promise<TrackerFacts>;
   issue(binding: OfficeBinding, number: number): Promise<TrackerFacts>;
   openPr(binding: OfficeBinding, sha: string, marker: string): Promise<{ id: number; sha: string; state: 'open' }>;
   closePr(binding: OfficeBinding, number: number, sha: string): Promise<void>;
   verifyPublication(binding: OfficeBinding, artifact: NonNullable<RequestRow['artifact']>, pr: NonNullable<RequestRow['pr']>): Promise<boolean>;
+  stageArtifact?(binding:OfficeBinding,request:string,attempt:number,file:string,content:string):Promise<NonNullable<RequestRow['artifact']>>;
+  mergePr?(binding:OfficeBinding,pr:NonNullable<RequestRow['pr']>):Promise<void>;
+  closeIssue?(binding:OfficeBinding,issue:TrackerFacts):Promise<TrackerFacts>;
+  recordNote?(binding:OfficeBinding,number:number,marker:string,note:string,mayCreate:boolean,kind?:'clarification'|'link'):Promise<void>;
 }

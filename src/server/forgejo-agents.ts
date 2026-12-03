@@ -3,6 +3,7 @@ import { randomBytes } from 'node:crypto';
 import type { AgentAssignment, AgentForgeView, ForgeRole } from '../shared/forgejo-agent.js';
 import type { FloorDef } from './building.js';
 import { repositoryName, serverUrl } from './connections/store.js';
+import { requireLegacyProvider, requireLegacyOffice } from './requests/guards.js';
 
 type Target = Pick<FloorDef, 'id' | 'repo' | 'forgejoId'>;
 interface Config { url: string; organization: string; token: string }
@@ -32,6 +33,7 @@ function adminAuth() {
 }
 export class ForgejoMergePending extends Error {}
 async function api(cfg: Config, endpoint: string, method = 'GET', body?: object, auth = 'token ' + cfg.token, missing = false) {
+  requireLegacyProvider(cfg.url,endpoint,method);
   const res = await fetch(cfg.url + '/api/v1' + endpoint, { method, redirect: 'error', signal: AbortSignal.timeout(15000),
     headers: { Authorization: auth, 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) });
   if (missing && res.status === 404) return;
@@ -110,6 +112,7 @@ async function revoke(cfg: Config, row: Identity, dataDir?:string, disableLogin 
   write(row,dataDir);
 }
 export async function assignForge(id: string, floor: Target, desired: AgentAssignment, dataDir?:string, options: { importCleanup?: boolean } = {}): Promise<AgentForgeView> {
+  if(dataDir)requireLegacyOffice(dataDir,floor.id);
   const existing = read(id,dataDir);
   if (existing && existing.floor !== floor.id) throw Error('Agente associato a un altro piano');
   if (existing && existing.role === desired.role && existing.tenure === desired.tenure &&
@@ -206,6 +209,7 @@ export async function discardImportedTeams(repository: string, repositoryId: num
   }
 }
 export function workerForge(id: string, floor: Target, dataDir?:string) {
+  if(dataDir)requireLegacyOffice(dataDir,floor.id);
   const row = read(id,dataDir), cfg = config();
   if (!row || row.status !== 'ready' || row.tenure !== 'permanent' || row.floor !== floor.id || !row.secret ||
     row.issuer !== cfg.url || !floor.forgejoId || row.repositoryId !== floor.forgejoId || row.repository !== floor.repo)

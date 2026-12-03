@@ -48,6 +48,25 @@ export class RequestStore {
     const row = this.db.prepare('SELECT payload FROM requests WHERE id=?').get(id) as {payload:string}|undefined;
     return row && JSON.parse(row.payload);
   }
+  list(office:string,after=''):RequestRow[] {
+    return (this.db.prepare('SELECT payload FROM requests WHERE office=? AND id>? ORDER BY id LIMIT 51').all(office,after) as {payload:string}[]).map(r=>JSON.parse(r.payload));
+  }
+  pending(office:string):RequestRow[] {
+    return (this.db.prepare("SELECT payload FROM requests WHERE office=? AND EXISTS (SELECT 1 FROM effects WHERE request_id=requests.id AND state!='done') ORDER BY rowid LIMIT 100").all(office) as {payload:string}[]).map(r=>JSON.parse(r.payload));
+  }
+  delegated(office:string,actor:string,role:string,after=''):RequestRow[] {
+    const sql=`SELECT payload FROM requests WHERE office=? AND id>? AND EXISTS (
+      SELECT 1 FROM json_each(json_extract(requests.payload,'$.delegates')) d
+      WHERE json_extract(d.value,'$.id')=? AND json_extract(d.value,'$.role')=?
+      AND json_extract(d.value,'$.revision')=json_extract(requests.payload,'$.revision')
+      AND json_extract(d.value,'$.policyHash')=json_extract(requests.payload,'$.policyHash')) ORDER BY id LIMIT 51`;
+    return (this.db.prepare(sql).all(office,after,actor,role) as {payload:string}[]).map(r=>JSON.parse(r.payload));
+  }
+  audit(office:string) {
+    const rows=(this.db.prepare('SELECT payload FROM requests WHERE office=? ORDER BY id LIMIT 101').all(office) as {payload:string}[]).map(r=>JSON.parse(r.payload) as RequestRow);
+    check(rows.length<=100,'RECOVERY_INVENTORY_LIMIT',409);
+    return rows.map(row=>({row,effects:this.effects(row.id)}));
+  }
   receive(scope: string, key: string, command: object, row: RequestRow, operation: string) {
     return this.db.transaction(() => {
       const old = this.db.prepare('SELECT * FROM commands WHERE scope=? AND key=?').get(scope,key) as {fingerprint:string;request_id:string;created:number}|undefined;
@@ -89,9 +108,9 @@ export class RequestStore {
       this.db.prepare('INSERT INTO commands VALUES(?,?,?,?,?)').run(scope,key,hash,id,this.now());return {row,replay:false};
     }).immediate();
   }
-  reserve(id: string, sequence: number, operation: string, payload: object) {
+  reserve(id: string, sequence: number, operation: string, payload: object,expectedAnomaly?:string) {
     return this.db.transaction(()=>{
-      const row=this.update(id,sequence,'effect-reserved',r=>{check(!r.anomaly,'RECONCILIATION_REQUIRED',409);r.execution='uncertain';r.anomaly='EFFECT_IN_PROGRESS';});
+      const row=this.update(id,sequence,'effect-reserved',r=>{check(!r.anomaly||r.anomaly===expectedAnomaly,'RECONCILIATION_REQUIRED',409);r.execution='uncertain';r.anomaly='EFFECT_IN_PROGRESS';});
       return {row,effect:this.enqueue(id,operation,payload)};
     }).immediate();
   }
@@ -100,6 +119,8 @@ export class RequestStore {
     this.db.prepare('INSERT INTO events(request_id,kind,at,payload) VALUES(?,?,?,?)').run(id,kind,this.now(),JSON.stringify(payload));
   }
   link(id: string, binding: string, issueId: number) {
+    const previous=this.db.prepare('SELECT request_id FROM tracker_links WHERE binding=? AND issue_id=?').get(binding,issueId) as {request_id:string}|undefined;
+    if(previous){check(previous.request_id===id,'ISSUE_ALREADY_LINKED',409);return;}
     this.db.prepare('INSERT INTO tracker_links VALUES(?,?,?)').run(binding,issueId,id);
   }
   async backup(file: string) { check(!existsSync(file),'BACKUP_EXISTS'); await this.db.backup(file); chmodSync(file,0o600); }
