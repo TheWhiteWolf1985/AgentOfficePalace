@@ -352,3 +352,42 @@ the PR and verifies the new parent, invalidated attestations and refusal of an e
 Follow-up qualification is recorded below after the run. The old blocked local transports
 and19 fixture directories have meanwhile been removed through the explicitly requested
 validated PS1 script:22targets,450,130,457bytes,zero failures; no ACL/account changes.
+
+
+### Final follow-up result
+
+The staged-revision correction is committed as **1a342a9f281a9d3cc9ab18572b6952c89822c59d
+/0.1.353**. A complete new Linux run passed **1,021 Node /0 FAIL /5 SKIP**. The four
+new opt-in Forgejo cases remain separately exercised; the pre-existing disposable role
+integration remains explicitly skipped. Server/client types, client/server build and
+precompression PASS; the unchanged Python suites repeated64+26+9+5 PASS, supplementing
+the previously verified5 root tunnel cases (109total). The45-test requester subset and
+new negative head/parent cases also passed. The full runtime/Forgejo two-test run passed,
+including two authors staging consecutive versions before PR, invalidation of an existing
+analyst attestation and refusal of a PR before fresh attestations.
+
+The minimal follow-up fixture initially lacked tsconfig.base.json and two immutable Blender
+inspector resources. These were restored from the source; the three kit resources retain
+their original CRLF bytes and exact pinned hashes. Their two negative-policy tests passed
+before the final whole-suite rerun. No validator or model constraint was weakened. The
+initial fixture failures remain failed setup runs, superseded only by this successful run.
+All67 changed source files matched the Git blobs of1a342a9 byte-for-byte. The compiled npm
+package0.1.353 again started with schema7 empty, no agents and MCP opt-in absent, using the
+same locked/native-ABI-verified QA dependency tree. No further container-image test was
+needed for this backend-only change; adapter/launcher bytes are unchanged from the fully
+qualified image and210.749second install/update/crash run recorded above.
+
+The second971,755,160-byte QA namespace and private Forgejo process123382 were removed;
+all five QA ports are closed. Postflight again confirms original live service PIDs, SQL
+hash/counts, private fingerprints, shared container and all413 protected local paths unchanged.
+The root-only pre-intervention backup remains intentionally available. Windows cleanup now
+has no blocked residue: the explicitly requested validated PS1 removed22old targets and
+3follow-up archives,25targets/466,421,159bytes total,zero failures,without account or ACL changes.
+The earlier blocking note is historical and resolved. No alternative deletion tool was used.
+
+The final closing commit contains only this report. Application/source code is0.1.353;
+repository closing version is0.1.354. Worktree is clean after that commit. Main and the
+actual VM112 installation remain0.1.348; no push, merge, RC/tag or live activation occurred.
+Remaining adoption steps are real client/requester provisioning and real-agent/semantic
+acceptance, separately authorized release and instance activation. The implementation and
+synthetic Linux/Forgejo/Docker qualification mandated here are complete.
