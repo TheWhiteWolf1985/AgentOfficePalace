@@ -6,7 +6,10 @@ codex/office-request-ingress. Date: 2026-12-03.
 
 **Status: partial implementation, production read-only. Not approved for a mutable pilot,
 deployment or release.** The current environment has Node/SQLite but no Docker executable,
-Linux sandbox or isolated Forgejo service. Existing VM/Office stacks are explicitly excluded.
+qualified Linux sandbox or isolated Forgejo service. Ubuntu is registered in WSL, but a bounded
+read-only tool probe stalled without output and was interrupted after approximately 60 seconds.
+Docker/Podman Windows executables were also not found. No Linux tool availability was established;
+WSL was not reconfigured, installed or globally shut down. Existing VM/Office stacks are explicitly excluded.
 No infrastructure was borrowed from them and no new VM was created.
 
 ## Mandate and preservation
@@ -155,7 +158,8 @@ the bundled pnpm 11.25.0 installs only the adapter's separately locked developme
   Skips concern Windows symlink privilege/POSIX permission checks; they are not counted as passes.
 - Server build, Vite client build and precompression: PASS. No client source changes.
 - Adapter production-dependency audit: 92 dependencies, zero reported vulnerabilities at this checkpoint.
-- Existing Linux release tests: NOT RUN, import blocked by missing Windows `fcntl` module.
+- Existing Linux release tests: NOT RUN, import blocked by missing Windows `fcntl` module;
+  the registered WSL distribution did not complete the read-only tool probe.
   Python discovery with hyphenated filenames found zero tests and is not counted as verification.
 - No live Forgejo, Docker, real-agent chain, real-machine update or RC was exercised.
 
