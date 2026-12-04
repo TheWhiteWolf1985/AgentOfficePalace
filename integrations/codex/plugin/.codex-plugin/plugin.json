@@ -1,0 +1,17 @@
+{
+  "name": "agent-office-palace",
+  "version": "0.1.0",
+  "description": "Presenta e segui incarichi negli uffici autorizzati di Agent Office Palace.",
+  "author": { "name": "Agent Office Palace" },
+  "license": "MIT",
+  "skills": "./skills/",
+  "mcpServers": "./.mcp.json",
+  "interface": {
+    "displayName": "Agent Office Palace",
+    "shortDescription": "Incarichi, regole e consegne degli uffici",
+    "longDescription": "Collega Codex a una specifica istanza Office. Legge le regole approvate e presenta o segue gli incarichi consentiti dal proprio accesso.",
+    "developerName": "Agent Office Palace",
+    "category": "Productivity",
+    "capabilities": ["Read", "Write"]
+  }
+}
