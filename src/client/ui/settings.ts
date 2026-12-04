@@ -14,6 +14,7 @@ import { outsideSetting } from './settings-sky';
 import { choiceRow } from './settings-rows';
 import { languageSelect } from './language';
 import { floorManagementPanel } from './floor-management';
+import { officePackagePanel } from './office-package';
 import { connectionsPanel } from './connections';
 import { PANES, type SettingsPane } from './settings-panes';
 import { updatesPanel, updatesTitle } from './software-updates';
@@ -468,6 +469,7 @@ export function openSettings(net: Net, settings: Settings, onChange: (s: Setting
   const updates = store.me.admin ? updatesPanel() : undefined;
   const plugins = store.me.admin ? pluginsPanel() : undefined;
   const floors = store.me.admin ? floorManagementPanel() : undefined;
+  const officeTransfer = store.me.admin ? officePackagePanel() : undefined;
   const managementActions = h('div.agent-management-actions');
   const management = store.me.admin ? agentManagementPanel(managementActions, true) : undefined;
   const receptionSign = receptionSignPanel();
@@ -477,6 +479,7 @@ export function openSettings(net: Net, settings: Settings, onChange: (s: Setting
       setting(uiText('Rendering frequency'), 'device', rateRow, h('p.setting-note', {}, uiText('The limit affects only drawing the 3D world. Collaboration and audio continue normally. The world behind an open dialog is drawn at 15 FPS.'))),
     ],
     floors: [floors?.element ?? h('p', {}, uiText('Administrator access required'))],
+    'office-transfer': [officeTransfer?.element ?? h('p', {}, uiText('Administrator access required'))],
     connections: [connections?.element ?? h('p', {}, uiText('Administrator access required'))],
     updates: updates ? [updates.element] : [],
     plugins: [plugins?.element ?? h('p', {}, uiText('Administrator access required'))],
@@ -525,14 +528,15 @@ export function openSettings(net: Net, settings: Settings, onChange: (s: Setting
   }
   const show = (id: SettingsPane) => {
     lastPane = id;
-    apply.element.hidden = ['atrium-logo', 'connections', 'management', 'floors', 'plugins', 'updates'].includes(id);
+    apply.element.hidden = ['atrium-logo', 'connections', 'management', 'floors', 'office-transfer', 'plugins', 'updates'].includes(id);
     managementActions.hidden = id !== 'management';
     if (id === 'floors') floors?.load();
+    if (id === 'office-transfer') officeTransfer?.load();
     if (id === 'updates') updates?.load(); else updates?.dispose();
     if (id === 'plugins') void plugins?.load();
     if (id === 'management') management?.load();
     if (id === 'atrium-logo') receptionSign.load();
-    el.classList.toggle('settings-wide', ['floors', 'connections', 'management', 'plugins'].includes(id));
+    el.classList.toggle('settings-wide', ['floors', 'office-transfer', 'connections', 'management', 'plugins'].includes(id));
     for (const [t, tab] of tabs) {
       tab.classList.toggle('on', t === id);
       tab.setAttribute('aria-selected', String(t === id));
@@ -562,12 +566,12 @@ export function openSettings(net: Net, settings: Settings, onChange: (s: Setting
   const offLimit = [store.on('machine', paintLimit), store.on('me', paintLimit)];
   const offDir = [store.on('projectsDir', paintDir), store.on('me', paintDir)];
   const offPrompts = [store.on('prompts', paintAgent), store.on('prompts', paintPrompts), store.on('me', paintAgent), store.on('me', paintPrompts)];
-  const canDismiss = () => (floors?.canDismiss() ?? true) && (management?.canDismiss() ?? true) && apply.canDismiss();
+  const canDismiss = () => (floors?.canDismiss() ?? true) && (officeTransfer?.canDismiss() ?? true) && (management?.canDismiss() ?? true) && apply.canDismiss();
   const modal = openModal(el, {
     canDismiss,
     doing: uiText('⚙️ in settings'),
     onClose: () => {
-      connections?.dispose(); management?.dispose(); floors?.dispose(); plugins?.dispose();
+      connections?.dispose(); management?.dispose(); floors?.dispose(); officeTransfer?.dispose(); plugins?.dispose();
       updates?.dispose();
       receptionSign.dispose();
       offNotify();

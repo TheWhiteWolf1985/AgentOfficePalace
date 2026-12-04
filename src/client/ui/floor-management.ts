@@ -3,7 +3,6 @@ import { t } from '../../shared/i18n';
 import { officeRepoName, type FloorManagementView } from '../../shared/floor-management';
 import { connectionRequest as request, connectionButton as button, connectionField as field, connectionSelect as select } from './connections-client';
 import { h, openModal } from './dom';
-import { officePackagePanel } from './office-package';
 
 export const getFloorManagement = () => request<FloorManagementView>(undefined, {}, '?floor-management=1');
 
@@ -13,13 +12,11 @@ export function floorManagementPanel(initial = '') {
   const element = h('section.connections', {}, message, body);
   let selected = initial, busy = false, dirty = false, closed = false, loaded = false;
   let readVersion = 0;
-  let disposePackage: (() => void) | undefined;
-  let packageDraft=()=>false;
-  const canDismiss = () => !busy && (!dirty&&!packageDraft() || window.confirm(t('Discard unapplied changes?')));
-  async function load(notice = '', discardPackage = false) {
+  const canDismiss = () => !busy && (!dirty || window.confirm(t('Discard unapplied changes?')));
+  async function load(notice = '') {
     if (closed) return;
     const version = ++readVersion;
-    const current = () => !closed && !dirty && (discardPackage || !packageDraft()) && version === readVersion;
+    const current = () => !closed && !dirty && version === readVersion;
     try {
       const state = await getFloorManagement();
       if (!current()) return;
@@ -27,7 +24,6 @@ export function floorManagementPanel(initial = '') {
     } catch (e) { if (current()) message.textContent = (e as Error).message; }
   }
   function render(state: FloorManagementView) {
-    disposePackage?.();
     dirty = false;
     const floor = state.floors.find(f => f.id === selected);
     selected = floor?.id ?? '';
@@ -54,11 +50,6 @@ export function floorManagementPanel(initial = '') {
       field(t('Remote repository'), repo), h('p.setting-note', {}, state.configured ? t('Forgejo organization') + ' · ' + state.organization : t('Private Forgejo is not configured')),
       field(t('Workspace on the VM'), workspace), h('p.setting-note', {}, t('Choose a new folder under the workspace root. Its previous copy is kept.')),
       h('p.setting-note', {}, state.root), save);
-    const portable = officePackagePanel(floor?.id, () => !dirty && !busy, id=>{
-      if(dirty||packageDraft()){message.textContent=t('Office imported in pause');return;}
-      selected=id;void load(t('Office imported in pause'));
-    });
-    disposePackage = portable.dispose; packageDraft=portable.hasDraft; body.append(portable.element);
     if (!floor) return;
     const keep = select(t('When removing this floor'), [{ id: 'keep', name: t('Keep remote repository') },
       ...(floor.canDeleteRepo ? [{ id: 'delete', name: t('Also delete remote repository') }] : [])]);
@@ -81,19 +72,17 @@ export function floorManagementPanel(initial = '') {
 
     async function change(action: string, input: Record<string, unknown>) {
       if (busy) return;
-      const discardPackage=packageDraft();
-      if(discardPackage&&action!=='floor-delete'&&!window.confirm(t('Discard unapplied changes?')))return;
       readVersion++;
       busy = true; body.inert = true; message.textContent = t('Working…');
       try {
         const result = await request(action, { ...input, floorId: floor?.id, version: floor?.version });
         selected = result.floorId ?? ''; dirty = false;
-        await load(result.retained ? t('Local copy kept at') + ' ' + result.retained : t('Settings applied'),discardPackage);
+        await load(result.retained ? t('Local copy kept at') + ' ' + result.retained : t('Settings applied'));
       } catch (e) { message.textContent = (e as Error).message; }
       finally { busy = false; body.inert = false; }
     }
   }
-  return { element, load: () => { if (!loaded || !dirty && !busy && !packageDraft()) void load(); }, canDismiss, dispose: () => { closed = true; disposePackage?.(); } };
+  return { element, load: () => { if (!loaded || !dirty && !busy) void load(); }, canDismiss, dispose: () => { closed = true; } };
 }
 export function openFloorManagement(id = '') {
   const panel = floorManagementPanel(id);

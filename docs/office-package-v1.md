@@ -1,6 +1,12 @@
 # Pacchetto ufficio, formato 1
 
-Il formato trasferisce la definizione di un ufficio e dei suoi agenti permanenti. **Esportazione, verifica, anteprima e importazione** sono accessibili agli amministratori in Impostazioni -> Gestione piani. La sola verifica del pacchetto non crea risorse. L'importazione richiede un'anteprima e una conferma esplicita, come descritto in [Importazione e recupero](office-import.md).
+Il formato trasferisce la definizione di un ufficio e dei suoi agenti permanenti. **Esportazione, verifica, anteprima e importazione** sono accessibili agli amministratori in Impostazioni -> Importa/Esporta. La sola verifica del pacchetto non crea risorse. L'importazione richiede un'anteprima e una conferma esplicita, come descritto in [Importazione e recupero](office-import.md).
+
+## Interfaccia
+
+La pagina ha due sezioni separate. **Importazione ufficio** contiene la scelta del ZIP, la verifica e l'anteprima da confermare. **Esportazione ufficio** ha un selettore autonomo degli uffici salvati e il pulsante **Esporta**. Il selettore non dipende dal piano corrente o dalla selezione in Gestione piani. Senza uffici disponibili il pulsante rimane visibile ma disabilitato; l'importazione resta disponibile.
+
+La scelta di un ufficio da esportare non modifica le impostazioni del piano. Le bozze d'importazione rimangono intatte quando si aggiorna l'elenco degli uffici o si esporta. Dopo un'importazione completata il nuovo ufficio compare nell'elenco per l'esportazione.
 
 ## Archivio e inventario
 

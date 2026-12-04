@@ -1,6 +1,6 @@
 # Importazione di un ufficio
 
-In **Impostazioni -> Gestione piani**, selezionare un ZIP ufficio, usare **Anteprima importazione**, controllare nome del piano e nomi degli agenti, poi **Importa ufficio in pausa**. Modificando un nome occorre aggiornare l'anteprima prima di confermare. Non serve un piano preesistente per importarne uno.
+In **Impostazioni -> Importa/Esporta**, selezionare un ZIP ufficio, usare **Anteprima importazione**, controllare nome del piano e nomi degli agenti, poi **Importa ufficio in pausa**. Modificando un nome occorre aggiornare l'anteprima prima di confermare. Non serve un piano preesistente per importarne uno.
 
 ## Comportamento
 

@@ -104,7 +104,7 @@ export function officeImportControls(file: HTMLInputElement, saved: () => boolea
       if(again&&!controller.signal.aborted)timer=setTimeout(()=>void refresh(),Math.min(700*2**Math.min(failures,4),10000));
     }
   }
-  const element=h('div',{},h('h4',{},t('Import office')),check,previewArea,apply,message,jobs);
+  const element=h('div',{},check,previewArea,apply,message,jobs);
   void refresh();
   return {element,hasDraft:()=>dirty||!!preview||busy,dispose:()=>{controller.abort();clearTimeout(timer);}};
 }

@@ -3,6 +3,7 @@ import { chooseLanguage, getLanguage, t } from '../i18n';
 import { settingsApply } from './settings-apply';
 import { h, openModal } from './dom';
 import { floorManagementPanel } from './floor-management';
+import { officePackagePanel } from './office-package';
 import { connectionsPanel } from './connections';
 import { updatesPanel, updatesTitle } from './software-updates';
 import { store } from '../state';
@@ -23,17 +24,18 @@ export function openLanguageSettings(first: 'language' | 'updates' = 'language')
   const language = languageSelect(apply.refresh);
   apply.add({ dirty: () => language.value !== getLanguage(), apply: () => chooseLanguage(language.value) });
   let panel: { element: HTMLElement; dispose(): void; canDismiss?(): boolean } | undefined;
-  const show = (kind: 'language' | 'connections' | 'management' | 'floors' | 'plugins' | 'updates') => {
+  const show = (kind: 'language' | 'connections' | 'management' | 'floors' | 'office-transfer' | 'plugins' | 'updates') => {
     if (panel?.canDismiss && !panel.canDismiss()) return;
     apply.element.hidden = kind !== 'language';
     panel?.dispose(); panel = undefined;
     if (kind === 'language') body.replaceChildren(h('label', {}, t('Language'), language), h('p.setting-note', {}, t('Changing language reloads this page. Your agents keep working.')));
     else if (kind === 'floors') { const floors = floorManagementPanel(); panel = floors; body.replaceChildren(floors.element); floors.load(); }
+    else if (kind === 'office-transfer') { const transfer = officePackagePanel(); panel = transfer; body.replaceChildren(transfer.element); transfer.load(); }
     else if (kind === 'updates') { const updates = updatesPanel(); panel = updates; body.replaceChildren(updates.element); updates.load(); }
     else if (kind === 'plugins') { const plugins = pluginsPanel(); panel = plugins; body.replaceChildren(plugins.element); void plugins.load(); }
     else { panel = kind === 'connections' ? connectionsPanel() : agentManagementPanel(managementActions); body.replaceChildren(panel.element); }
   };
-  const nav = h('nav.connection-tabs', {}, ...([['language', 'Language'], ['floors', 'Floor management'], ['management', 'Agent management'], ['connections', 'GitHub and Forgejo'], ['plugins', 'Plugin & Skills']] as const).map(([key, label]) => {
+  const nav = h('nav.connection-tabs', {}, ...([['language', 'Language'], ['floors', 'Floor management'], ['office-transfer', 'Import/Export'], ['management', 'Agent management'], ['connections', 'GitHub and Forgejo'], ['plugins', 'Plugin & Skills']] as const).map(([key, label]) => {
     const button = h('button.btn', { type: 'button', onclick: () => show(key) }, t(label)); return button;
   }));
   if (store.me.admin) nav.append(h('button.btn', { type: 'button', onclick: () => show('updates') }, updatesTitle()));
