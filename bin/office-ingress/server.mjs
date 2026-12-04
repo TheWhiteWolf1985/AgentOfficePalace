@@ -4,6 +4,7 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import { ListToolsRequestSchema, CallToolRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 
 const protocols=['2025-11-25','2025-06-18','2025-03-26'];
+export const TRANSPORT_LIMITS=Object.freeze({bodyBytes:65_536,backendResponseBytes:262_144,mcpResponseBytes:1_048_576});
 const readTools=[
   ['identity','Read authenticated instance, contract and capabilities.',{}],
   ['offices','List authorized offices.',{after:{type:'string',maxLength:100}}],
@@ -24,8 +25,13 @@ export function backend(socket,headers,operation,args) {
     const request=http.request({socketPath:socket,path:'/command',method:'POST',headers:{
       'Content-Type':'application/json',Authorization:headers.authorization,
       'X-AOP-Instance':headers['x-aop-instance'],'X-AOP-Contract':headers['x-aop-contract']},timeout:10_000},res=>{
-      let raw='';let size=0;res.on('data',chunk=>{size+=chunk.length;if(size>65_536)res.destroy(new Error('RESPONSE_LIMIT'));else raw+=chunk;});
-      res.on('error',reject);res.on('end',()=>{try{const data=JSON.parse(raw);resolve({status:res.statusCode,data});}catch{reject(Error('BACKEND_UNAVAILABLE'));}});
+      const chunks=[];let size=0;res.on('data',chunk=>{size+=chunk.length;
+        if(size>TRANSPORT_LIMITS.backendResponseBytes){reject(Error('RESPONSE_LIMIT'));res.destroy();}else chunks.push(chunk);
+      });
+      res.on('error',reject);res.on('end',()=>{try{
+        const data=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(chunks)));
+        resolve({status:res.statusCode,data});
+      }catch{reject(Error('BACKEND_UNAVAILABLE'));}});
     });request.on('error',()=>reject(Error('BACKEND_UNAVAILABLE')));request.on('timeout',()=>request.destroy(Error('TIMEOUT')));
     request.end(JSON.stringify({operation,arguments:args}));
   });
@@ -57,7 +63,7 @@ export function adapterHandler({socket,host='127.0.0.1',port=4620,call=backend})
     try{
       if(req.headers['x-aop-contract']!=='1')return answer(409,'CONTRACT_INCOMPATIBLE');
       if(!/^Bearer [A-Za-z0-9_-]{43}$/.test(req.headers.authorization??''))return answer(401,'UNAUTHORIZED');
-      const chunks=[];let size=0;for await(const chunk of req){size+=chunk.length;if(size>65_536)return answer(413,'BODY_LIMIT');chunks.push(chunk);}
+      const chunks=[];let size=0;for await(const chunk of req){size+=chunk.length;if(size>TRANSPORT_LIMITS.bodyBytes)return answer(413,'BODY_LIMIT');chunks.push(chunk);}
       let msg;try{msg=JSON.parse(Buffer.concat(chunks).toString('utf8'));}catch{return answer(400,'INVALID_JSON');}
       if(msg.method==='initialize'&&!protocols.includes(msg.params?.protocolVersion))return answer(409,'MCP_PROTOCOL_INCOMPATIBLE');
       const identity=await call(socket,req.headers,'identity',{});
@@ -69,7 +75,12 @@ export function adapterHandler({socket,host='127.0.0.1',port=4620,call=backend})
         const tool=tools.find(t=>t.name===params.name);
         if(!tool)return {content:[{type:'text',text:'OPERATION_UNSUPPORTED'}],isError:true};
         const r=await call(socket,req.headers,tool.name.slice(7),params.arguments??{});
-        return {content:[{type:'text',text:JSON.stringify(r.data)}],...(r.status!==200?{isError:true}:{structuredContent:r.data})};
+        const result={content:[{type:'text',text:JSON.stringify(r.data)}],...(r.status!==200?{isError:true}:{structuredContent:r.data})};
+        // MCP sends both text JSON and structuredContent. Bound their serialized
+        // expansion and reserve a full request body for the JSON-RPC id/envelope.
+        if(Buffer.byteLength(JSON.stringify(result))>TRANSPORT_LIMITS.mcpResponseBytes-TRANSPORT_LIMITS.bodyBytes-1024)
+          return {content:[{type:'text',text:'{"error":"RESPONSE_LIMIT"}'}],isError:true};
+        return result;
       });
       transport=new StreamableHTTPServerTransport({sessionIdGenerator:undefined,enableJsonResponse:true});
       await mcp.connect(transport);await transport.handleRequest(req,res,msg);

@@ -5,11 +5,13 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { requestFixture } from './support/request-fixture.js';
 import { listenRequests, redact } from '../src/server/requests/http.js';
+import { LIMITS } from '../src/server/requests/contract.js';
+import { policyHash } from '../src/server/requests/policy.js';
 
 const sdk=new URL('../bin/office-ingress/node_modules/@modelcontextprotocol/sdk/dist/esm/',import.meta.url);
 const {Client}=await import(new URL('client/index.js',sdk).href);
 const {StreamableHTTPClientTransport}=await import(new URL('client/streamableHttp.js',sdk).href);
-const {startAdapter}=await import('../bin/office-ingress/server.mjs');
+const {startAdapter,backend,TRANSPORT_LIMITS}=await import('../bin/office-ingress/server.mjs');
 
 test('real SDK client talks HTTP to dedicated adapter and private backend, read-only',async t=>{
   const f=requestFixture(t,false),socket=process.platform==='win32'?'\\\\.\\pipe\\aop-test-'+randomUUID():path.join(f.dir,'backend.sock');
@@ -49,4 +51,63 @@ test('backend outage is a closed error and never a shell or alternate destinatio
 });
 test('response redaction removes exact machine credential and recognized provider secrets',()=>{
   const token='z'.repeat(43);assert.deepEqual(redact({value:'test '+token,other:'Bearer '+ 'a'.repeat(43)},token),{value:'test [redacted]',other:'[redacted]'});
+});
+
+test('long approved policies roundtrip intact through backend and MCP text/structured serialization',async t=>{
+  assert.equal(TRANSPORT_LIMITS.bodyBytes,LIMITS.bodyBytes);
+  assert.equal(TRANSPORT_LIMITS.backendResponseBytes,LIMITS.responseBytes);
+  assert.equal(TRANSPORT_LIMITS.mcpResponseBytes,LIMITS.mcpResponseBytes);
+  const f=requestFixture(t,false),socket=process.platform==='win32'?'\\\\.\\pipe\\aop-policy-'+randomUUID():path.join(f.dir,'backend.sock');
+  const privateServer=await listenRequests(f.service,socket);t.after(()=>privateServer.close());
+  const server=startAdapter({socket,port:0});await new Promise<void>(r=>server.once('listening',r));t.after(()=>server.close());
+  const url=new URL('http://127.0.0.1:'+(server.address() as any).port+'/mcp');
+  const headers={Authorization:'Bearer '+f.caller.token,'X-AOP-Instance':f.instance,'X-AOP-Contract':'1'};
+  const client=new Client({name:'long-policy-client',version:'1'},{capabilities:{}});
+  await client.connect(new StreamableHTTPClientTransport(url,{requestInit:{headers},redirect:'error'}));t.after(()=>client.close());
+  for(const guidance of ['A'.repeat(17824),'😀'.repeat(LIMITS.policyBytes/4),'\n\t"\\'.repeat(LIMITS.policyBytes/4)]) {
+    f.binding.policy.guidance=guidance;
+    const listing=await client.callTool({name:'office_offices',arguments:{}});
+    assert.equal(listing.structuredContent.offices[0].policy,policyHash(f.binding.policy));
+    const result=await client.callTool({name:'office_policy',arguments:{office:f.binding.id}});
+    assert.equal(result.isError,undefined);
+    assert.equal(result.structuredContent.policy.guidance,guidance);
+    assert.equal(JSON.parse(result.content[0].text).policy.guidance,guidance);
+    assert.ok(Buffer.byteLength(JSON.stringify(result))<LIMITS.mcpResponseBytes);
+  }
+  f.binding.policy.guidance='😀'.repeat(LIMITS.policyBytes/4)+'x';
+  const rejected=await client.callTool({name:'office_policy',arguments:{office:f.binding.id}});
+  assert.equal(rejected.isError,true);
+  assert.match(rejected.content[0].text,/POLICY_GUIDANCE_LIMIT/);
+  const rejectedListing=await client.callTool({name:'office_offices',arguments:{}});
+  assert.equal(rejectedListing.isError,true);
+  assert.match(rejectedListing.content[0].text,/POLICY_GUIDANCE_LIMIT/);
+  assert.equal(f.provider.creates,0);
+});
+
+test('backend response reader preserves UTF-8 split inside a multibyte character and bounds bytes',async t=>{
+  const f=requestFixture(t,false),socket=process.platform==='win32'?'\\\\.\\pipe\\aop-chunk-'+randomUUID():path.join(f.dir,'chunks.sock');
+  let oversized=false;
+  const privateServer=http.createServer((_req,res)=>{
+    res.writeHead(200,{'Content-Type':'application/json'});
+    const raw=Buffer.from(JSON.stringify({guidance:oversized?'x'.repeat(LIMITS.responseBytes):'first😀last'}));
+    const cut=oversized?10:raw.indexOf(Buffer.from('😀'))+1;
+    res.write(raw.subarray(0,cut));setImmediate(()=>res.end(raw.subarray(cut)));
+  });
+  await new Promise<void>(r=>privateServer.listen(socket,r));t.after(()=>privateServer.close());
+  const headers={authorization:'Bearer '+f.caller.token,'x-aop-instance':f.instance,'x-aop-contract':'1'};
+  const value=await backend(socket,headers,'policy',{});
+  assert.equal(value.data.guidance,'first😀last');
+  oversized=true;await assert.rejects(backend(socket,headers,'policy',{}),/RESPONSE_LIMIT/);
+});
+
+test('MCP serialized-result expansion is bounded with an explicit error',async t=>{
+  const server=startAdapter({socket:'synthetic',port:0,call:async(_s:any,_h:any,operation:string)=>({status:200,data:
+    operation==='identity'?{software:{version:'test'},capabilities:{mutations:false}}:{guidance:'"'.repeat(LIMITS.mcpResponseBytes)}})});
+  await new Promise<void>(r=>server.once('listening',r));t.after(()=>server.close());
+  const client=new Client({name:'bounded-policy-client',version:'1'},{capabilities:{}});
+  await client.connect(new StreamableHTTPClientTransport(new URL('http://127.0.0.1:'+(server.address() as any).port+'/mcp'),{
+    requestInit:{headers:{Authorization:'Bearer '+'x'.repeat(43),'X-AOP-Instance':'synthetic','X-AOP-Contract':'1'}}}));t.after(()=>client.close());
+  const result=await client.callTool({name:'office_policy',arguments:{office:'synthetic'}});
+  assert.equal(result.isError,true);assert.match(result.content[0].text,/RESPONSE_LIMIT/);
+  assert.ok(Buffer.byteLength(JSON.stringify(result))<1024);
 });

@@ -73,7 +73,9 @@ may become uncertain, never claimed undone. An unavailable authorizer blocks the
 
 | Limit | Value |
 |---|---|
-| Command / response | 64 KiB |
+| Command | 64 KiB |
+| Private backend response / serialized MCP response | 256 KiB / 1 MiB |
+| Approved policy guidance | 64 KiB UTF-8, preserved verbatim; invalid Unicode rejected |
 | Text / title / criteria | 16,000 / 200 / 20 entries of 500 characters |
 | Pagination | 50 authorized objects; no unauthorized cursor |
 | Rate / concurrency | 60 per principal per minute / 4 active calls |

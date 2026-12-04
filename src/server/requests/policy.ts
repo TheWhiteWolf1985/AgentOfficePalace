@@ -1,4 +1,4 @@
-import { check, text,fields, type Policy, type OfficeBinding } from './contract.js';
+import { check, text,fields, LIMITS, type Policy, type OfficeBinding } from './contract.js';
 import { canonical, fingerprint } from './security.js';
 
 export function policyHash(policy: Policy) { return fingerprint(canonical(policy)); }
@@ -6,7 +6,13 @@ export function approvedPolicy(binding: OfficeBinding) {
   const p = binding.policy;
   fields(p as unknown as Record<string,unknown>,['id','revision','guidance','approved','required','publication']);
   check(binding.provider === 'forgejo' && Number.isSafeInteger(binding.repositoryId) && binding.repositoryId > 0, 'BINDING_UNSUPPORTED', 409);
-  text(p.id, 100); text(p.guidance);
+  text(p.id, 100);
+  check(typeof p.guidance === 'string', 'INVALID_POLICY_GUIDANCE', 409);
+  check(Buffer.byteLength(p.guidance, 'utf8') <= LIMITS.policyBytes, 'POLICY_GUIDANCE_LIMIT', 409);
+  check(Buffer.from(p.guidance, 'utf8').toString('utf8') === p.guidance, 'INVALID_POLICY_GUIDANCE', 409);
+  // Validate without trimming or rewriting the approved source. Policy capacity is
+  // independent of request text and artifact limits.
+  text(p.guidance, LIMITS.policyBytes);
   check(p.approved === true && Number.isSafeInteger(p.revision) && p.revision > 0 &&
     canonical(p.required) === canonical(['analysis', 'editing']) && p.publication === 'tracker-default-branch', 'POLICY_UNSUPPORTED', 409);
   return { ...p, hash: policyHash(p), obligations: [

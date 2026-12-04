@@ -1,7 +1,8 @@
 export const CONTRACT = '1';
 export const OPERATIONS = ['identity', 'offices', 'policy', 'status', 'delivery', 'submit', 'link', 'clarify'] as const;
 export type Operation = typeof OPERATIONS[number];
-export const LIMITS = Object.freeze({ bodyBytes: 65_536, responseBytes: 65_536, pageSize: 50, perMinute: 60,
+export const LIMITS = Object.freeze({ bodyBytes: 65_536, responseBytes: 262_144, mcpResponseBytes: 1_048_576,
+  policyBytes: 65_536, pageSize: 50, perMinute: 60,
   concurrency: 4, timeoutMs: 10_000, tokenTtlMs: 86_400_000, idempotencyMs: 30 * 86_400_000, maxText: 16_000,executors:10 });
 export class RequestError extends Error {
   constructor(readonly code: string, readonly status = 400) { super(code); }
