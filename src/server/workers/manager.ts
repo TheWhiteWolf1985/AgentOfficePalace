@@ -29,7 +29,7 @@ import { clockWork } from './clock.js';
 import { childEnv } from './env.js';
 import { midTurn } from './lifecycle.js';
 import { DockerWorkers } from './docker-lifecycle.js';
-import { dockerDrop, dockerHome, dockerRoot, serialWorker, stopContainer,nativeWorkersForbidden } from './docker.js';
+import { dockerDrop, dockerHome, dockerRoot, serialWorker, stopContainer,nativeWorkersForbidden,resetControlledWorker } from './docker.js';
 import { codexAtEmptyPrompt } from '../codex.js';
 import { registerWorker, restoreWorkers, saveWorkers, unpauseWorker } from './persist.js';
 import { WorkerPrs } from './pr.js';
@@ -174,7 +174,7 @@ export class WorkerManager {
       [...this.workers.values()].map(async (w) => {
         const saved = w.saved;
         w.saved = undefined;
-        if (nativeWorkersForbidden() && w.info.runtime !== 'docker') return;
+        if (nativeWorkersForbidden() && w.info.runtime !== 'docker' || await resetControlledWorker(w.info,this.dir)) return;
         const adopted = saved && (await this.host.attach(saved.ptyId));
         if (adopted) this.adopt(w, adopted, saved);
       }),

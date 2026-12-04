@@ -105,6 +105,7 @@ jobs:
           mv agent-office.tgz delivery/
           bash deploy/debian/pack-release.sh delivery "${{ steps.pack.outputs.version }}" "$GITHUB_SHA"
           sudo python3 deploy/debian/test-git-scratch.py "aop-codex:release-$GITHUB_SHA"
+          python3 deploy/debian/test-git-scratch-unit.py
           python3 deploy/debian/test-release.py
           python3 deploy/debian/test-request-adapter.py
           python3 deploy/debian/test-configuration-state.py

@@ -12,7 +12,9 @@ export const requestsRoute:Route={path:'/api/requests/command',auth:'session',me
     check(req.headers['content-type']==='application/json'&&!req.headers['content-encoding'],'INVALID_CONTENT_TYPE',415);
     const body=object(JSON.parse(await readBody(req,65536)));fields(body,['operation','arguments']);
     check(OPERATIONS.includes(body.operation as Operation),'OPERATION_UNSUPPORTED',404);
-    const result=redact(await ctx.requestServices.service.browser(body.operation as Operation,body.arguments??{},session.account.id));
+    const account=session.account.id;
+    const result=redact(await ctx.requestServices.service.browser(body.operation as Operation,body.arguments??{},account,
+      ()=>!!ctx.accounts.get(account)&&ctx.auth.fromRequest(req)?.account?.id===account));
     check(Buffer.byteLength(JSON.stringify(result))<=65536,'RESPONSE_LIMIT',503);send(res,200,result);
   }catch(error){send(res,error instanceof RequestError?error.status:503,{error:error instanceof RequestError?error.code:'REQUESTS_UNAVAILABLE'});}
 }};

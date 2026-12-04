@@ -12,6 +12,7 @@ import { workerRepository } from '../worker-repository.js';
 import path from 'node:path';
 import { dockerDrops, dockerWorkspace } from '../workers/docker.js';
 import { pluginCall, pluginFile, PluginError } from '../plugin-service.js';
+import { peerRequestPrompt } from '../peer-requests.js';
 import { SharedLoginExpired, workerCredential } from '../workers/shared-codex.js';
 import { RequestError } from '../requests/contract.js';
 import { managedOffice } from '../requests/guards.js';
@@ -218,7 +219,7 @@ export async function officeWorkers(ctx: Ctx, req: http.IncomingMessage, res: ht
       }
       let requestId: string | undefined;
       if (b.expectReply === true) {
-        const prefix = (id: string) => '[Office request ' + id + '] From ' + who + '. Answer normally in your final message, including any reason you cannot complete the task. The office returns it to the sender automatically.\n\n';
+        const prefix = (id: string) => peerRequestPrompt(id,who,scope);
         if (prefix('x'.repeat(36)).length + text.length > 20_000) return send(res, 400, { error: 'Delegation prompt too long' });
         requestId = floor.peerRequests.start(me.id, w.id, owner, id => floor.workers.assignTask(w.id, prefix(id) + text, who, owner),scope);
       }

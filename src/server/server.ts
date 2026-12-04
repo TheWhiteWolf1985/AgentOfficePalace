@@ -21,10 +21,13 @@ import { acceptWebSockets } from './ws/upgrade.js';
 import { stopServerRoom } from './http/routes/server-room.js';
 import { officeImporter } from './office-package-import.js';
 import { startRequestRuntime,prepareRequestGuards } from './requests/runtime.js';
+import { RequestError } from './requests/contract.js';
 
 /** What a test can set about how the office starts: the client bundle it serves, instead of the built one. */
 export interface StartOptions {
   publicDir?: string;
+  /** Isolated integration harnesses can leave unrelated shared connectors untouched. */
+  backgroundPlugins?: boolean;
 }
 
 export async function startServer(cfg: Config, opts: StartOptions = {}) {
@@ -48,10 +51,10 @@ export async function startServer(cfg: Config, opts: StartOptions = {}) {
   ()=>!!dockerRoot()&&[...ctx.floors.values()].every(f=>f.workers.list().every(w=>w.runtime==='docker')),
   {ready:b=>{const w=ctx.floors.get(b.id)?.workers.get(b.chief);return !!w&&!w.paused&&w.runtime==='docker'&&(w.status==='idle'||w.status==='done');},
     deliver:(b,prompt)=>{const workers=ctx.floors.get(b.id)?.workers;return !!workers&&workers.assignTask(b.chief,prompt,'Office requests',workers.ownerOf(b.chief));}})
-    .catch(() => { console.warn('Office requests disabled: configuration or runtime unavailable.'); return undefined; });
+    .catch(error => { console.warn('Office requests disabled:', error instanceof RequestError ? error.code : 'configuration or runtime unavailable'); return undefined; });
   ctx.requestServices=requestRuntime;
   if (dockerRoot()) void reconcileContainers(id => !!ctx.workerFloor(id)).catch(error => console.warn('Docker workers:', error.message));
-  if (dockerRoot()) void startPluginService().catch(error => console.warn('Plugin & Skills:', error.message));
+  if (dockerRoot() && opts.backgroundPlugins !== false) void startPluginService().catch(error => console.warn('Plugin & Skills:', error.message));
 
   // --- HTTP ------------------------------------------------------------------------------------
   const handler = requestHandler(ctx, routes);
@@ -67,10 +70,15 @@ export async function startServer(cfg: Config, opts: StartOptions = {}) {
   const { services } = ctx;
 
   /** With `keep` (a restart), workers' terminals keep running for the next office to pick up. */
+  let stopping:Promise<void>|undefined;
   const shutdown = (keep = false) => {
-    const stoppedRequests=requestRuntime?.stop().catch(()=>console.warn('Office requests stopped with ownership recovery required.'));
-    const listeners=[server,secureServer,hookServer].filter(Boolean) as http.Server[];let remaining=listeners.length;
-    for(const listener of listeners)listener.once('close',()=>{if(--remaining===0)void Promise.resolve(stoppedRequests).finally(releaseRequestGuards);});
+    if(stopping)return stopping;
+    const stoppedRequests=Promise.resolve(requestRuntime?.stop()).then(()=>undefined,error=>{
+      console.warn('Office requests stopped with ownership recovery required:',error instanceof RequestError?error.code:'STOP_UNAVAILABLE');return error;
+    });
+    const listeners=[server,secureServer,hookServer].filter(Boolean) as http.Server[];
+    const closed=Promise.all(listeners.map(listener=>new Promise<void>(resolve=>listener.once('close',resolve))));
+    stopping=Promise.all([stoppedRequests,closed]).then(([error])=>{releaseRequestGuards();if(error)throw error;});
     stopTimers();
     ctx.cancelFloorsChanged();
     services.stop();
@@ -89,6 +97,7 @@ export async function startServer(cfg: Config, opts: StartOptions = {}) {
     server.close();
     secureServer?.close();
     hookServer.close();
+    return stopping;
   };
 
   try {

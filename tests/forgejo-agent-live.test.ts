@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
-import { mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { promisify } from 'node:util';
@@ -14,6 +14,7 @@ import { repositoryOperation } from '../src/server/worker-repository.js';
 import { gitScratch } from '../src/server/workers/git-scratch.js';
 import { execFile, execFileSync } from 'node:child_process';
 import { assignForge, workerForge, retireForge } from '../src/server/forgejo-agents.js';
+import { FloorRegistry } from '../src/server/floor-registry.js';
 
 test('disposable Forgejo: two private offices, personal identities and protected publication', { skip: !process.env.AOP_TEST_FORGEJO_PASSWORD_FILE }, async t => {
   const url = process.env.AOP_TEST_FORGEJO_URL ?? 'http://127.0.0.1:18964';
@@ -82,8 +83,15 @@ test('disposable Forgejo: two private offices, personal identities and protected
   const final=await repositoryOperation(people.get('chief').id,floor,{operation:'open',title:'Documento finale',head:'publish'});
   const operatorId = people.get('operator').id;
   await assert.rejects(repositoryOperation(operatorId,floor,{operation:'open',title:'Negata',head:'publish'}));
+  // The actual hook reads the censused configuration identity. Keep the other
+  // legacy identities for their compatibility checks, and migrate this worker.
+  const dataDir=path.join(dir,'configuration');mkdirSync(dataDir);
+  mkdirSync(path.join(dir,'.agent-office'),{recursive:true});
+  writeFileSync(path.join(dir,'.agent-office/workers.json'),JSON.stringify([{id:operatorId,name:'RoleQA operator',kind:'agent',
+    deskId:'desk-1',provider:'codex',runtime:'docker',paused:true,assignment:{role:'operator',tenure:'permanent'},createdBy:'Fixture',createdAt:1}]));
+  writeFileSync(path.join(dataDir,'floors.json'),JSON.stringify([floor]));new FloorRegistry(dataDir).read();
   const sock = process.platform === 'win32' ? path.win32.join(String.raw`\\.\pipe`, 'aop-forge-' + nonce) : path.join(dir,'git.sock');
-  const ctx={workerFloor:(id:string)=> id===operatorId ? {def:floor,workers:{
+  const ctx={cfg:{dataDir},workerFloor:(id:string)=> id===operatorId ? {id:floor.id,def:floor,workers:{
     authenticate:(key:string,token:string)=>key===id && token==='test' ? {id,runtime:'docker'} : undefined
   }} : undefined } as unknown as Ctx;
   const bridge=createServer((req,res)=>{
@@ -170,7 +178,7 @@ node /office-bridge/check-transfer.cjs
   const demoted = await assignForge(people.get('chief').id,floor,{role:'operator',tenure:'permanent'});
   assert.equal(demoted.status,'ready',JSON.stringify(demoted)); assert.equal(demoted.username,chief.login);
   await assert.rejects(chief.api(''));
-  await retireForge(people.get('operator').id);
-  assert.throws(()=>workerForge(people.get('operator').id,floor));
+  await retireForge(operatorId,false,dataDir);
+  assert.throws(()=>workerForge(operatorId,floor,dataDir));
   assert.throws(()=>git(op,'ls-remote',url+'/'+repo.full_name+'.git'));
 });

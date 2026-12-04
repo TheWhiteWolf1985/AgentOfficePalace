@@ -161,6 +161,7 @@ const officeToolInstructions = [
   'Save requested Markdown under /workspace for this floor’s Documenti.',
   'If the catalogue or required tool is unavailable, report it. Do not download, unpack or install substitute tools in the agent.',
 ].join(' ');
+const controlledToolInstructions = 'This office uses controlled requests. Use agent-office.office_request policy for the approved workflow and operation arguments, then read the assigned request. Use only its current sequence and artifact revision. Collaborate with real assigned office colleagues through list_workers and tell_worker with officeRequest; do not substitute internal subagents. A finished turn or peer answer is not a delivered request. Report missing capabilities instead of using a shell, direct Git or another connector to bypass the workflow.';
 
 /** The helper only reads bounded hook stdin and the worker bridge environment. */
 export const CODEX_HOOK_SOURCE = String.raw`'use strict';
@@ -235,7 +236,7 @@ process.stdin.on('end', async () => {
       if (event === 'UserPromptSubmit') {
         // This hook runs for existing terminals too, including those with an older cached MCP tool list.
         process.stdout.write(JSON.stringify({ hookSpecificOutput: {
-          hookEventName: event, additionalContext: ${JSON.stringify(officeToolInstructions)},
+          hookEventName: event, additionalContext: process.env.AGENT_OFFICE_CONTROLLED_REQUESTS === '1' ? ${JSON.stringify(controlledToolInstructions)} : ${JSON.stringify(officeToolInstructions)},
         } }));
         return;
       }

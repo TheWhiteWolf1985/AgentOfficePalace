@@ -99,13 +99,14 @@ let closing = false;
 // terminal host and the next office picks them back up. Ctrl+C closes the office and stops them.
 // (Under systemd that needs KillMode=process, or stopping the service stops the host with it; see
 // the installed service. Interrupted workers are resumed by the application.)
-const stop = (signal: NodeJS.Signals) => {
+const stop = async (signal: NodeJS.Signals) => {
   if (closing) process.exit(1);
   closing = true;
   const keep = signal === 'SIGTERM';
   console.log(keep ? '\n  closing the office — workers keep running for the next one…' : '\n  closing the office…');
-  office.shutdown(keep);
-  setTimeout(() => process.exit(0), 300);
+  const deadline=setTimeout(()=>{console.error('Office shutdown timed out; ownership recovery may be required.');process.exit(1);},30_000);
+  try {await office.shutdown(keep);clearTimeout(deadline);process.exit(0);}
+  catch {clearTimeout(deadline);console.error('Office shutdown incomplete; ownership recovery required.');process.exit(1);}
 };
 // Last line of defense: one bad request must never take down every running worker.
 process.on('unhandledRejection', (err) => console.error('agent-office: unhandled rejection', err));

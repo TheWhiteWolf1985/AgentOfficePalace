@@ -185,6 +185,12 @@ export async function stopContainer(id: string) {
   if (c) await docker(['rm', c.cid]);
   if (existsSync('/run/agent-office-git.sock')) await gitScratch('release', id);
 }
+/** Saved PTYs do not attest a controlled catalog. Recreate compute, preserving home/workspace. */
+export async function resetControlledWorker(info:Pick<WorkerInfo,'id'|'runtime'>,project:string) {
+  if(!managedDirectory(project))return false;
+  if(info.runtime==='docker')await serialWorker(info.id,()=>stopContainer(info.id));
+  return true;
+}
 export async function retireContainer(id: string) {
   await stopContainer(id);
   devices.delete(id);

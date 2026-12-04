@@ -3,12 +3,17 @@ import { policyHash } from './policy.js';
 import { RequestStore } from './store.js';
 import { withRequestEffect } from './effects.js';
 import { fingerprint } from './security.js';
+import { observeRequestTracker } from './completion.js';
 
 export interface Executor { id: string; office: string; role: 'chief' | 'analyst' | 'editor' | 'writer'; authorized: () => boolean }
 /** Called by trusted application services, never exposed as an external MCP operation. */
 export class RequestWorkflow {
   constructor(private store: RequestStore, private provider: Provider, private binding: OfficeBinding, private instance: string, private now = Date.now) {}
   async assertOwner(){await this.provider.assertOwner(this.binding,this.instance);}
+  async trackerObservation(row:RequestRow){return observeRequestTracker(this.provider,this.binding,row);}
+  async readArtifact(artifact:NonNullable<RequestRow['artifact']>) {
+    check(this.provider.readArtifact,'ARTIFACT_CONTENT_UNAVAILABLE',409);return this.provider.readArtifact(this.binding,artifact);
+  }
   private row(id: string) { const r=this.store.get(id);check(r && r.office===this.binding.id,'NOT_FOUND',404);return r; }
   private actor(actor: Executor, role?: Executor['role']) {
     check(actor.authorized() && actor.office===this.binding.id && (!role || actor.role===role),'FORBIDDEN',403);

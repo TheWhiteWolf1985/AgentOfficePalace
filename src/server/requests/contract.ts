@@ -70,6 +70,7 @@ export interface Provider {
   closePr(binding: OfficeBinding, number: number, sha: string): Promise<void>;
   verifyPublication(binding: OfficeBinding, artifact: NonNullable<RequestRow['artifact']>, pr: NonNullable<RequestRow['pr']>): Promise<boolean>;
   stageArtifact?(binding:OfficeBinding,request:string,attempt:number,file:string,content:string,previous?:RequestRow['artifact']):Promise<NonNullable<RequestRow['artifact']>>;
+  readArtifact?(binding:OfficeBinding,artifact:NonNullable<RequestRow['artifact']>):Promise<string>;
   mergePr?(binding:OfficeBinding,pr:NonNullable<RequestRow['pr']>):Promise<void>;
   closeIssue?(binding:OfficeBinding,issue:TrackerFacts):Promise<TrackerFacts>;
   recordNote?(binding:OfficeBinding,number:number,marker:string,note:string,mayCreate:boolean,kind?:'clarification'|'link'):Promise<void>;

@@ -11,6 +11,12 @@ type Ticket = {
 const lifetime = 24 * 60 * 60 * 1000;
 const pending = (r: Ticket) => r.reply === undefined && r.error === undefined;
 
+/** Reply correlation and business request are different identities, including in agent context. */
+export function peerRequestPrompt(ticket:string,from:string,scope?:{officeRequest:string;revision:number}) {
+  return '[Office request '+ticket+'] From '+from+'. Answer normally in your final message, including any reason you cannot complete the task. The office returns it to the sender automatically.\n'+
+    (scope?'The identifier above correlates this peer reply; it is not the controlled business request. Controlled Office request: '+scope.officeRequest+', revision '+scope.revision+'. Use that business ID with office_request.\n':'')+'\n';
+}
+
 /** Private to one floor. Results survive a server restart and are read only by the caller. */
 export class PeerRequests {
   private readonly file: string;

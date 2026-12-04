@@ -212,11 +212,11 @@ export function writeClaudeMcpConfig(dataDir: string, script: string): string {
 }
 
 /** Codex's -c overrides for the MCP server, with the office's variables passed on to it. */
-export function codexMcpArgs(script: string, docker = false): string[] {
+export function codexMcpArgs(script: string, docker = false, controlled = false): string[] {
   // TOML basic strings and arrays read JSON's.
   const key = `mcp_servers.${MCP_NAME}`;
-  const approvedTools = docker ? [...sharedTools, 'office_repository'] : sharedTools;
-  return ['-c', `${key}.command=${JSON.stringify(docker ? 'node' : process.execPath)}`, '-c', `${key}.args=${JSON.stringify([script, 'mcp'])}`, '-c', `${key}.env_vars=${JSON.stringify(docker ? ['AGENT_OFFICE_HOOK_SOCKET', ...MCP_ENV.slice(1)] : MCP_ENV)}`,
+  const approvedTools = controlled ? ['list_workers','tell_worker','office_request'] : docker ? [...sharedTools, 'office_repository'] : sharedTools;
+  return ['-c', `${key}.command=${JSON.stringify(docker ? 'node' : process.execPath)}`, '-c', `${key}.args=${JSON.stringify([script, 'mcp'])}`, '-c', `${key}.env_vars=${JSON.stringify(docker ? ['AGENT_OFFICE_HOOK_SOCKET', 'AGENT_OFFICE_CONTROLLED_REQUESTS', ...MCP_ENV.slice(1)] : MCP_ENV)}`,
     ...approvedTools.flatMap(tool => ['-c', `${key}.tools.${tool}.approval_mode="approve"`])];
 }
 

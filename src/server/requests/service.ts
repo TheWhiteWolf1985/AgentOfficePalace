@@ -4,6 +4,7 @@ import { approvedPolicy, policyHash } from './policy.js';
 import { RequestAuthority, RequestLimits, canonical } from './security.js';
 import { RequestStore } from './store.js';
 import { RequestWorkflow } from './workflow.js';
+import { COMPLETION_CONTRACT, observeRequestTracker, requestCompletion } from './completion.js';
 
 export interface Caller { token: string; instance: string; contract: string; signal?: AbortSignal }
 export class OfficeRequests {
@@ -28,8 +29,8 @@ export class OfficeRequests {
   }
   private mutable() { check(!this.stopped&&!this.failure&&this.store && Object.values(this.gates).every(v=>v===true),'MUTATIONS_DISABLED',409); }
   async stop(){this.stopped=true;await Promise.allSettled([...this.active]);}
-  async browser(operation:Operation,input:unknown,account:string) {
-    const auth=()=>{check(!this.stopped,'STOPPING',503);return this.authority.browser(account);},p=auth(),release=this.limits.enter(p);
+  async browser(operation:Operation,input:unknown,account:string,sessionActive:()=>boolean) {
+    const auth=()=>{check(!this.stopped,'STOPPING',503);check(sessionActive(),'UNAUTHORIZED',401);return this.authority.browser(account);},p=auth(),release=this.limits.enter(p);
     const promise=this.run(operation,object(input),p,auth);this.active.add(promise);
     try{return await promise;}finally{release();this.active.delete(promise);}
   }
@@ -55,27 +56,21 @@ export class OfficeRequests {
         next:all.length>LIMITS.pageSize?all[LIMITS.pageSize-1].id:null};
     }
     if(op==='policy') {
-      fields(a,['office']);const b=this.binding(a.office,p,'read');return {office:b.id,policy:approvedPolicy(b)};
+      fields(a,['office']);const b=this.binding(a.office,p,'read');return {office:b.id,policy:approvedPolicy(b),completionContract:COMPLETION_CONTRACT};
     }
     if(op==='status'||op==='delivery') {
       fields(a,['office','request']);const b=this.binding(a.office,p,'read');let r=this.store?.get(text(a.request,100));
       check(r,'NOT_FOUND',404);this.authority.allow(p,b.id,'read',r);
-      let facts=r.issue, freshness='unobserved', anomaly=r.anomaly;
-      if(r.issue) {
-        try {
-          facts=await this.provider.issue(b,r.issue.number);
-          check(facts.issueId===r.issue.issueId && facts.repositoryId===b.repositoryId && facts.server===b.server,'TRACKER_BINDING_MISMATCH',409);
-          freshness='current';
-        } catch { freshness='unavailable';anomaly='TRACKER_UNAVAILABLE'; }
-      }
+      const observation=await observeRequestTracker(this.provider,b,r),{facts,freshness}=observation;
       const current=auth(),latest=this.store?.get(r.id);check(latest,'NOT_FOUND',404);this.authority.allow(current,b.id,'read',latest);r=latest;
-      anomaly=freshness==='unavailable'?'TRACKER_UNAVAILABLE':r.anomaly;
+      let anomaly=freshness==='unavailable'?'TRACKER_UNAVAILABLE':r.anomaly;
       if(facts?.state==='closed'&&!r.delivery)anomaly='CLOSED_WITHOUT_ATTESTED_DELIVERY';
       if(r.issue?.contentHash&&facts?.contentHash!==r.issue.contentHash)anomaly='TRACKER_CONTENT_CHANGED';
       if(r.policyHash!==policyHash(b.policy))anomaly='POLICY_REVISION_CHANGED';
+      const completion=requestCompletion(r,b,observation,this.failure);
       return {request:r.id,office:b.id,revision:r.revision,sequence:r.sequence,receipt:{receivedAt:r.receivedAt},
         intake:r.acceptedBy?'taken':'awaiting',tracker:facts?{issueId:facts.issueId,number:facts.number,state:facts.state,observedAt:facts.observedAt,freshness}:null,
-        technical:r.execution,conformity:anomaly||r.blocked||this.failure?'uncertain':r.delivery?'attested-as-of':'not-attested',anomaly:anomaly??null,blocked:r.blocked??null,runtimeFailure:this.failure??null,
+        technical:r.execution,completion,conformity:anomaly||r.blocked||this.failure||completion.state==='uncertain'?'uncertain':r.delivery?'attested-as-of':'not-attested',anomaly:anomaly??null,blocked:r.blocked??null,runtimeFailure:this.failure??null,
         delivery:op==='delivery'&&r.delivery?{...r.delivery}:null};
     }
     if(op==='submit'||op==='link') {
@@ -99,9 +94,9 @@ export class OfficeRequests {
       fields(a,['office','request','text','sequence','key']);const b=this.binding(a.office,p,'clarify');this.mutable();
       const r=this.store!.get(text(a.request,100));check(r,'NOT_FOUND',404);this.authority.allow(p,b.id,'clarify',r);
       const note=text(a.text),key=text(a.key,100);check(Number.isSafeInteger(a.sequence),'REVISION_REQUIRED');
-      check(!r.delivery&&r.clarifications.length<100,'CLARIFICATION_NOT_AVAILABLE',409);
       auth();const result=this.store!.amend(canonical([this.instance,b.id,p.subject,'clarify',r.id]),key,{note,sequence:a.sequence},r.id,a.sequence as number,
         row=>{
+          check(!row.delivery&&row.clarifications.length<100,'CLARIFICATION_NOT_AVAILABLE',409);
           row.clarifications.push({by:p.subject,text:note,at:this.now()});row.revision++;row.approvals=[];
           if(row.acceptedBy){row.execution='stopped';row.anomaly='CLARIFICATION_REQUIRES_REVIEW';}
           this.store!.enqueue(row.id,'clarify',{authorization:p.id,subject:p.subject,note,revision:row.revision});

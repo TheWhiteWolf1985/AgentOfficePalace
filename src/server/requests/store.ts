@@ -104,6 +104,7 @@ export class RequestStore {
       const old=this.db.prepare('SELECT * FROM commands WHERE scope=? AND key=?').get(scope,key) as {fingerprint:string;request_id:string;created:number}|undefined;
       const hash=fingerprint(canonical(command));
       if(old){check(old.fingerprint===hash&&old.request_id===id,'IDEMPOTENCY_CONFLICT',409);check(this.now()-old.created<=LIMITS.idempotencyMs,'IDEMPOTENCY_EXPIRED',410);return {row:this.get(id)!,replay:true};}
+      check((this.db.prepare('SELECT count(*) n FROM commands').get() as {n:number}).n < 100_000,'STORE_CAPACITY',503);
       const row=this.update(id,sequence,'clarification',change);
       this.db.prepare('INSERT INTO commands VALUES(?,?,?,?,?)').run(scope,key,hash,id,this.now());return {row,replay:false};
     }).immediate();

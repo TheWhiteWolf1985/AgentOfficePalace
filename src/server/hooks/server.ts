@@ -107,7 +107,7 @@ export async function startHookServer(ctx: Ctx): Promise<{ hookServer: http.Serv
     renameSync(path.join(bridge,'shared-codex.cjs.tmp'),path.join(bridge,'shared-codex.cjs'));
     const local = http.createServer((req, res) => {
       const route = req.url?.split('?')[0];
-      if (route === '/office/workers/git' || route === '/office/workers/repository' || (req.method === 'GET' && route === '/office/workers') || (req.method === 'POST' && ['/office/workers/codex-auth', '/office/workers/tell', '/office/workers/result', '/office/workers/reply', '/office/workers/tools', '/office/workers/use'].includes(route ?? ''))) {
+      if (route === '/office/workers/git' || route === '/office/workers/repository' || (req.method === 'GET' && route === '/office/workers') || (req.method === 'POST' && ['/office/workers/requests', '/office/workers/codex-auth', '/office/workers/tell', '/office/workers/result', '/office/workers/reply', '/office/workers/tools', '/office/workers/use'].includes(route ?? ''))) {
         const url = new URL(req.url!, 'http://localhost');
         void officeWorkers(ctx, req, res, url, true).catch(() => send(res, 500, { error: 'Delivery failed' }));
         return;

@@ -99,10 +99,15 @@ test('real Forgejo vertical: ten deterministic executors, authenticated hooks, M
     row=await command('chief','final-pr');assert.notEqual(row.pr!.id,rejected);
     await command('chief','deliver',{evidence:{'valid Markdown':'Fixture review','fiction explicitly declared':'Fixture review'}},409);
     row=await command('chief','merge');row=await command('chief','deliver',{evidence:{'valid Markdown':'Header and prose at exact SHA','fiction explicitly declared':'First paragraph explicitly fictional'}});
-    assert.equal(row.delivery!.sha,row.artifact!.sha);row=await command('chief','complete');assert.equal(row.issue!.state,'closed');
+    assert.equal(row.delivery!.sha,row.artifact!.sha);assert.equal(row.completion.state,'pending');
+    row=await command('chief','complete');assert.equal(row.issue!.state,'closed');assert.equal(row.execution,'stopped');assert.equal(row.completion.state,'completed');
+    const completedRead=await command('chief','read');assert.equal(completedRead.completion.state,'completed');
     assert.equal((await f.api('/repos/'+f.full+'/issues/'+row.issue!.number)).state,'closed');
     const delivery=(await client.callTool({name:'office_delivery',arguments:{office:'documents',request:row.id}})).structuredContent;
     assert.equal(delivery.tracker.state,'closed');assert.equal(delivery.conformity,'attested-as-of');assert.equal(delivery.delivery.sha,row.artifact!.sha);
+    assert.equal(delivery.completion.state,'completed');assert.equal(completedRead.completion.reason,delivery.completion.reason);
+    assert.equal(completedRead.completion.publicationObservedAt,delivery.completion.publicationObservedAt);
+    assert(Number.isFinite(delivery.completion.trackerObservedAt));
     const backup=path.join(dir,'backup.sqlite3');await ledger.backup(backup);const restored=new RequestStore(backup,instance,true);
     assert.equal(restored.get(row.id)?.delivery?.sha,row.delivery!.sha);await provider.auditLedger(binding,restored);
     const legacy=await f.api('/repos/'+f.full+'/issues','POST',{title:'Fictional legacy request',body:'Synthetic existing issue.'},f.ownerAuth);
@@ -111,6 +116,10 @@ test('real Forgejo vertical: ten deterministic executors, authenticated hooks, M
     const linked=await waitRow(link.request,r=>!!r.issue);assert.equal(linked.issue!.number,legacy.number);
     await provider.auditLedger(binding,ledger);await assert.rejects(provider.auditLedger(binding,restored),/RESTORE_WOULD_FORGET_REQUEST/);restored.close();
     people[1].revoked=true;write(identities,people);await command('executor-1','read',{},403);
+    await f.api('/repos/'+f.full+'/issues/'+row.issue!.number,'PATCH',{state:'open'},f.ownerAuth);
+    assert.equal((await command('chief','read')).completion.reason,'TRACKER_REOPENED');
+    const reopened=(await client.callTool({name:'office_status',arguments:{office:'documents',request:row.id}})).structuredContent;
+    assert.equal(reopened.completion.state,'uncertain');assert.equal(reopened.completion.reason,'TRACKER_REOPENED');
     await runtime.stop();await fence.claim();await fence.release(true);
   }finally{
     await client?.close();for(const s of [adapter,hook])if(s)await new Promise<void>(resolve=>s!.close(()=>resolve()));

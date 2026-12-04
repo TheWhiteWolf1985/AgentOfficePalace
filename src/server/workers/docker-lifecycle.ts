@@ -4,6 +4,7 @@ import { codexModelArgs } from '../codex.js';
 import { prepareContainer, serialWorker, stopContainer, retireContainer } from './docker.js';
 import type { Worker, WorkerContext } from './types.js';
 import { setWorkerPaused } from './persist.js';
+import { managedDirectory } from '../requests/guards.js';
 
 type Prepared = Awaited<ReturnType<typeof prepareContainer>>;
 
@@ -16,12 +17,12 @@ export class DockerWorkers {
   launch(w: Worker, prompt: string | undefined, resume: string | undefined, attach: (p: Prepared) => void, failed: (message: string) => void) {
     const { info } = w;
     if (this.busy(info.id)) return;
+    this.ctx.persist();
     const engine = { model: info.model, effort: info.effort };
     const args = codexModelArgs([], engine.model, engine.effort);
-    args.push(...codexMcpArgs('/office-bridge/office-workers.mjs', true), '--no-alt-screen');
+    args.push(...codexMcpArgs('/office-bridge/office-workers.mjs', true, managedDirectory(this.ctx.cwd(info))), '--no-alt-screen');
     if (resume) args.push('resume', resume);
     if (prompt) args.push('--', prompt);
-    this.ctx.persist();
     this.provisioning.add(info.id);
     void serialWorker(info.id, async () => {
       const launch = await prepareContainer(info, this.ctx.cwd(info), w.hookToken, args);

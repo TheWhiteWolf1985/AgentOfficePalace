@@ -79,6 +79,14 @@ export class RequestForgejo implements Provider {
     check(file.encoding==='base64'&&typeof file.content==='string','PUBLICATION_NOT_VERIFIED',409);
     return createHash('sha256').update(Buffer.from(file.content,'base64')).digest('hex')===artifact.digest;
   }
+  async readArtifact(b:OfficeBinding,artifact:NonNullable<RequestRow['artifact']>) {
+    check(/^[a-f0-9]{40,64}$/.test(artifact.sha)&&/^documents\/[a-f0-9-]{36}\.md$/.test(artifact.path),'INVALID_ARTIFACT');
+    const file=await this.api(b,'/contents/'+artifact.path+'?ref='+artifact.sha);
+    check(file.encoding==='base64'&&typeof file.content==='string','ARTIFACT_CONTENT_UNAVAILABLE',409);
+    const bytes=Buffer.from(file.content,'base64');
+    check(bytes.length<=16_384&&createHash('sha256').update(bytes).digest('hex')===artifact.digest,'ARTIFACT_CHANGED',409);
+    const content=new TextDecoder('utf-8',{fatal:true}).decode(bytes);return content;
+  }
   async stageArtifact(b:OfficeBinding,request:string,attempt:number,file:string,content:string,expected?:RequestRow['artifact']) {
     await this.assertOwner(b,b.owner.instance);
     check(/^[a-f0-9-]{36}$/.test(request)&&Number.isSafeInteger(attempt)&&attempt>0&&file==='documents/'+request+'.md'&&Buffer.byteLength(content)<=65_536,'INVALID_ARTIFACT');

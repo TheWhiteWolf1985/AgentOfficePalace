@@ -43,11 +43,28 @@ def atomic(file, value):
 
 
 def inspect(name):
-    result = subprocess.run(['docker', 'inspect', name], capture_output=True, text=True)
+    # A failed inspect is not evidence that a container is absent: the daemon may
+    # be unavailable. A successful, exact-name inventory establishes absence
+    # without interpreting Docker's localized error messages.
+    result = subprocess.run(['docker', 'ps', '--all', '--no-trunc', '--filter',
+                             'name=^/' + re.escape(name) + '$', '--format', '{{.ID}}'],
+                            capture_output=True, text=True)
     if result.returncode:
+        raise RuntimeError('Adapter Docker inventory unavailable')
+    ids = result.stdout.splitlines()
+    if not ids:
         return None
+    if len(ids) != 1 or not re.fullmatch('[a-f0-9]{64}', ids[0]):
+        raise ValueError('Invalid adapter Docker inventory')
+    result = subprocess.run(['docker', 'inspect', '--type', 'container', ids[0]],
+                            capture_output=True, text=True)
+    if result.returncode:
+        # A removal between inventory and inspect is uncertain too. In either
+        # case leave the current state/journal untouched so a retry is safe.
+        raise RuntimeError('Adapter Docker inspection unavailable')
     rows = json.loads(result.stdout)
-    if len(rows) != 1 or rows[0]['Config'].get('Labels', {}).get('io.agentoffice.requests') != '1':
+    if (len(rows) != 1 or rows[0].get('Id') != ids[0]
+            or rows[0]['Config'].get('Labels', {}).get('io.agentoffice.requests') != '1'):
         raise ValueError('Unowned adapter container')
     return rows[0]
 
@@ -131,6 +148,11 @@ def switch_locked(state_dir, target=None, initial=None):
     cmd = command(image, state['socket_dir'], state['port'], name)
     old = inspect(name)
     obsolete = inspect(backup)
+    if previous and not old:
+        # Never replace a known enabled adapter with an unverifiable old_id.
+        # In particular, do not persist a recovery journal that cannot identify
+        # the previous container when Docker becomes available again.
+        raise ValueError('Enabled adapter container missing: reconcile before update')
     if obsolete and previous and obsolete['Id'] == previous.get('previous_container'):
         subprocess.run(['docker', 'rm', backup], check=True, stdout=subprocess.DEVNULL)
     if previous and old and old['Config']['Image'] == image and healthy(name):

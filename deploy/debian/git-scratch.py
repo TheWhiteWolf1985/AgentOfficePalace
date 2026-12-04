@@ -62,7 +62,15 @@ def serve():
     except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as exc:
         print(exc, file=sys.stderr)
         result = {'error': 'Spazio temporaneo Git su disco non disponibile. Controllare lo spazio della VM.'}
-    print(json.dumps(result))
+    try:
+        # A caller may cancel after the operation has finished. Flush here so an
+        # EPIPE is handled before Python's final stdout flush would exit 120.
+        print(json.dumps(result), flush=True)
+    except BrokenPipeError:
+        # Discard any bytes retained by TextIOWrapper during the failed flush.
+        # Other response/operation errors must keep their existing behaviour.
+        with open(os.devnull, 'w') as sink:
+            os.dup2(sink.fileno(), sys.stdout.fileno())
 
 
 if __name__ == '__main__':

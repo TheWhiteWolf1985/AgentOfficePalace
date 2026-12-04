@@ -5,8 +5,7 @@ Contract: P1-2026-12-03, executive plan revision 2. Baseline main
 `codex/office-request-ingress`. Execution date: 3 December 2026.
 
 This is the single operational record for this change. The final acceptance results are
-recorded below; intermediate failures are not readiness evidence. No RC, merge, company
-update, personal Codex configuration or migration of office instructions is authorized.
+recorded below; intermediate failures are not readiness evidence. The initial mandate excluded RC and merge. On 4 December 2026 the user explicitly authorized a complete audit, merging all pending branches and publishing the next RC only after green gates. Company updates, personal Codex configuration and migration of office instructions remain outside this task.
 
 ## Boundary and supported profile
 
@@ -391,3 +390,239 @@ actual VM112 installation remain0.1.348; no push, merge, RC/tag or live activati
 Remaining adoption steps are real client/requester provisioning and real-agent/semantic
 acceptance, separately authorized release and instance activation. The implementation and
 synthetic Linux/Forgejo/Docker qualification mandated here are complete.
+
+## Real Codex qualification, 3 December 2026
+
+The user explicitly authorized a real-agent run on VM112 and at most three supporting reviewers,
+then requested that work stop. This section supersedes the earlier real-LLM exclusion for this
+qualification only. Baseline remains local `975c8fc` / `0.1.354`; the fixes and real-test harnesses
+from this run are **uncommitted**, with no push, merge, tag or release.
+
+The VM identity was checked through the pinned Proxmox access before each guest operation:
+VM112, UUID `c8ef6d26-1abd-4ac6-8723-82266fb8f7e8`, IP `192.168.1.52`.
+The user connected shared ChatGPT authentication. No API key, company host, real wiki, existing
+Office agent or personal connector was used. Ten temporary Docker workers used fresh private
+workspaces/homes and one shared-login broker. The ordinary Office was stopped while the test
+backend owned that broker. Forgejo and Nginx of the ordinary installation were preserved.
+
+Real execution exposed integration gaps that deterministic fixtures had missed:
+
+- The real Unix hook router omitted `/office/workers/requests`.
+- Codex did not forward `AGENT_OFFICE_CONTROLLED_REQUESTS` to its MCP child.
+- The internal client omitted the requests path and timeout from its transport tables.
+- Controlled instructions/approvals still referenced unavailable legacy tools and a Git relay.
+- Reviewers needed bounded artifact contents pinned to SHA/digest, not metadata alone.
+- Peer reply correlation IDs could be mistaken for controlled business request IDs.
+- Saved PTYs could bypass controlled container revalidation.
+- CLI shutdown exited after 300 ms without awaiting provider lease release. Shutdown now returns
+  an idempotent promise; the CLI awaits it and reports a failed/expired drain as failure.
+
+New focused tests exercise the real MCP client through `startHookServer`, invalid credentials,
+TCP rejection, artifact digest/UTF-8/size and revocation/revision races, child environment,
+peer context and awaited shutdown. Final Linux suite: **1,027 PASS, 0 FAIL, 5 optional SKIP**
+(1,032 tests). TypeScript and final client/server build passed. The optional skipped suites are
+not reclassified as passed by this run. Initial failures from missing QA Git metadata and an
+incomplete pause-persistence test context were corrected before the final complete rerun.
+
+The actual pilot used Codex CLI **0.171.0**, `gpt-6.1-terra`, and ten distinct root sessions:
+one chief, three writers, three analysts and three editors. Request
+`c52c5b22-3940-44a3-ac47-ae56a634c0cf` produced 18 correlated colleague replies, no failed
+peer requests and no internal-subagent substitutions. Both drafts were staged by the writing
+lead after receiving the two authors. Twelve individual attestations cover the two review rounds.
+The first PR was closed on rejection; the same issue continued with old approvals invalidated.
+The second PR was merged and publication verified before the issue closed. Delivered artifact:
+`9b46ce07462b7544de5ec0902f7a37e946fca73c`, SHA-256
+`de5a55a7eeeeec10274733417be41e36446ff9744fb50cd722d804ab16d30331`.
+
+The harness submitted through the external MCP SDK and otherwise observed the ledger/provider;
+it did not call positive merge/deliver/complete transitions. Role-negative probes were rejected.
+This supports autonomous completion causally through authenticated workflow, ledger and Forgejo.
+**Evidence limit:** the last retained chief prose predates merge. The harness closed after detecting
+issue closure and delivery; the final raw tool-call transcript was not retained before cleanup.
+It cannot be quoted as a complete terminal transcript. Reviewer attestations also explicitly state
+that the authors' underlying peer replies were not independently accessible to every reviewer;
+ten-person participation is corroborated by the combined session and peer evidence.
+
+A native external Codex CLI independently used the five read tools through a separate nonprivileged,
+read-only adapter container and a verified HTTPS test proxy. It reported not-attested before delivery
+and attested-as-of after delivery. A CA-signed server leaf and explicit test CA trust were used;
+certificate checks were never disabled. Real Codex external submit/link/clarify and Codex Desktop
+remain untested; SDK tests cover their protocol paths. The raw `/git` probe returned 400, so it is
+not claimed as proof against a well-formed Git operation; repository/tool bypass and wrong-role
+probes returned 403, and wrong worker identity 401.
+
+The restart retained ten genuine PTYs and all ten CLI session IDs while replacing all ten container
+IDs and rechecking the controlled catalog. A separate real CLI SIGTERM test exited 0 after
+2,076 ms with the remote holder released. Synthetic cold-owner recovery also revoked the former
+principal/tokens and advanced generation through CAS before the successful restart; no blind lease
+reset was used. These recovery credentials belonged only to the isolated test Forgejo.
+
+Cleanup removed the isolated Forgejo accounts/repositories, proxy/adapter, all 40 worker identities
+from the attempted runs, their homes/drops and disk scratch, and the QA namespace. The original
+bridge was restored, preserving the user's shared login and any refresh. Both original HTTPS
+endpoints returned 200; six QA ports were closed. Ordinary VM112 remains **8595d9c / 0.1.348**,
+with the same seven configuration-table contents/hash, private configuration hashes, original
+plugin container and Forgejo/Nginx PIDs. Office alone has its expected new PID after restart.
+The root-only recovery backups remain. Two Windows transports (394,962,518 bytes) were removed
+using the reviewed `Cleanup-RealAgentArtifacts.ps1`, with preflight hashes and postflight checks.
+All 413 pre-existing graphics/delivery paths and the main checkout were unchanged.
+
+Local sanitized detailed evidence: `AI/EXECUTION/real-agent-evidence.json`, `real-postflight.json`
+and `real-cleanup-windows.json` in the dedicated worktree. Three supporting reviewers checked
+pipeline, security and evidence; they did not perform an independent VM execution. No semantic
+quality guarantee, Desktop adoption, new release or company deployment is implied. Work stops here.
+
+## External client follow-up — Desktop activation pending
+
+User mandate: finish external CLI and native Desktop creation/modification, repeat the ten-worker
+chain, retain the chief's complete transcript, then stop. This follow-up is **not complete**.
+The current isolated instance is `06498e58-3fba-4271-bd34-2de105fddfc1` on VM112.
+The CLI has exercised all eight tools over verified LAN HTTPS: submit, replay without duplication,
+clarification to revision2, link to an existing issue, reads and no false delivery while chief paused.
+The clarification was independently checked on the actual tracker. Only its synthetic grant was
+revoked afterwards. Detailed non-secret evidence: `AI/EXECUTION/DesktopClient/cli-mutation-evidence.json`.
+The first noninteractive CLI attempt correctly required write approval; the three explicitly
+user-authorized request tools were then preapproved only for this test server, preserving all
+backend scope/role restrictions and other client settings.
+
+A temporary native MCP entry `office_ingress_qa` was added to the existing desktop config;
+its precise reversible patch is local and no token was added to config.toml. The stdio transport
+proxy connects to the dedicated adapter over HTTPS with an explicit QA CA. Windows protocol
+initialization/listing succeeds, but these SDK probes are **not** counted as native Desktop calls.
+The current chat's native tool catalog still has no Office tools. User was asked to reload the
+MCP connection in Desktop and reply ready; no response yet. The main chain remains paused until
+that test can be performed honestly. No alternative script call is relabeled as native Desktop.
+A bounded VM recovery guard restores the ordinary Office after 30minutes of unanswered external-ready
+state; it exits when the chain marker exists. Before resuming, check `desktop-wait-expired.json`.
+The new backup is `/var/backups/aop-request-external-20261203`; shared login remains in place.
+
+The pilot harness now waits for the chief's actual final turn and copies the full root JSONL before
+stopping. That improved capture is not yet exercised in this follow-up. No merge/push/release or
+Second Brain changes. Existing main/graphics preserved. Resume from the handoff, not old cleanup scripts.
+
+## 4 December 2026 — native Desktop and full transcript qualification
+
+This section supersedes the pending follow-up above. The native Desktop tool catalog became available
+after a full client restart. The actual `codex-mcp-client / 0.173.0-alpha.4.1` made nineteen calls across
+all eight tools. It created a new request, replayed it without duplication and persisted a clarification
+verified independently on Forgejo. A stale revision, unauthorized office and unauthorized issue link
+were rejected. Positive link was already verified with the external Codex CLI0.171.0. Native Desktop
+also read the chain's attested delivery and subsequently its closed issue. SDK scripts are recorded
+separately and are not represented as native tool calls.
+
+The repeated ten-real-worker request was `19f52ec7-954c-46d8-bada-e4f6f4ba5054`, issue3, in a synthetic
+Forgejo repository. A test-driver readiness error required restarting the observer, preserving identities,
+ledger, homes and sessions. Two revision2 peer requests were interrupted and remain explicit errors.
+The ordinary GUI prompt path correctly refused an uncontrolled resume. A normal requester clarification
+created revision3, invalidated the obsolete approval and was explicitly adopted by the chief. This is
+not claimed as uninterrupted execution or automatic recovery without requester input.
+
+Revision3 produced eighteen peer replies with no peer errors, all ten genuine root sessions and no
+internal subagent substitutions. PR5 was rejected and closed; the same issue was reworked; all six
+reviewer attestations were renewed; PR6 merged; publication and criterion evidence were recorded before
+issue closure. Thirteen attestations exist across the whole run: one obsolete revision2 attestation and
+the two complete six-reviewer rounds in revision3. The chief's authenticated merge/deliver/complete
+calls and results are preserved independently of source-text patterns in its tool code.
+
+The complete chief JSONL is retained locally: **860054 bytes, 385 records**, SHA-256
+`7b0186c655b900147259af34fb92e67fe6ac98e0174063e1a3b1fb005599203b`. It was compared byte for byte with
+the stable canonical session after the final turn; the readable derivative retains all messages and
+tool inputs/outputs. Fourteen evidence files were transferred and hash-checked before cleanup. The
+full final response is now available, rather than inferred solely from the ledger/provider.
+
+**Open clarity finding:** the chief confirms the merged PR, artifact and closed issue but expresses
+uncertainty because the final technical field is `execution: stopped`. Technical execution, tracker
+facts and attestation remain distinct, yet this wording produces an ambiguous final explanation.
+Technical publication/completion is demonstrated; an unambiguous chief conclusion is not. No product
+contract/prompt fix was made during this test-only follow-up, and this result is not a blanket release
+approval. The synthetic artifact's final commit is `01962104f2d57fbd12188459d98242c365702f13`, digest
+`844cd14d1f2210d9408e47ace9cb8ac8dc70f055a2a63414b901f771873e36bb`.
+
+The QA namespace, adapter/image, twenty owned scratch identities and eleven existing homes were
+removed after export. Ordinary VM112 is back on8595d9c/0.1.348 with unchanged configuration contents,
+private-config hashes and original plugin container; shared ChatGPT login is preserved. Office and
+Forgejo HTTPS returned200; all six QA ports are closed. Nginx's PID differs from the historical3December
+baseline, but its start preceded this day's QA launch. Only the temporary Desktop server tables and
+two requester files were removed; other Desktop settings were compared semantically. No company host,
+Second Brain, commit/push/merge or release was touched. Detailed local report and transcript:
+`AI/EXECUTION/DESKTOP_CHAIN_20261204/REPORT.md` and `CAPO_TRASCRIZIONE.md`. Stop and await the user.
+
+## Completion clarity correction — 4 December 2026
+
+The user authorized correcting the clarity finding above. A shared, non-persisted `completion` view
+now accompanies executor and external status/delivery responses. `completion.state` is `completed`,
+`pending` or `uncertain`. A completed result requires current matching tracker facts, reconciled
+closure and consistent artifact/PR/publication/revision/criterion evidence. Technical `execution`
+and `technical` fields retain their existing meaning. There is no new database column, migration,
+business authority or permission. Cached listings explicitly require a fresh read before confirming
+completion. Manual closure, a finished turn, stale approvals or unavailable facts cannot create a
+completed result.
+
+Agent reads and terminal `deliver`/`complete` responses observe the tracker and recheck identity and
+sequence after the await. Shutdown tracks the whole response observation before closing the ledger.
+The policy response explains this contract separately from the approved office policy/hash.
+
+Eight new focused tests cover positive completion, false completion, changed evidence, tracker
+unavailability/reopening, revocation/revision races and in-flight shutdown. Final Linux qualification:
+**1035 PASS, zero FAIL, five optional SKIP**, 1040 tests; both typechecks and client/server builds pass.
+The real Forgejo/MCP vertical also passes, including reopening after completion. Earlier missing or
+newline-normalized graphics fixtures were corrected in the QA transport without weakening validators;
+an initial delivery-response uncertainty was fixed by observing terminal delivery responses too.
+Previous intermediate logs remain explicit evidence, not reclassified passes.
+
+A fresh ten-real-Codex-worker chain on isolated VM112 completed without driver interruption or manual
+workflow intervention: eighteen peer replies, no failed peers, first PR3 rejected/closed, same issue
+reworked, six attestations renewed, PR4 merged, publication/evidence verified and issue closed. Both the
+chief's authenticated complete response and the external MCP observation say `completion.state: completed`.
+The actual final chief message begins: “Office request a8885051-976f-40fe-955f-52121257cf9a, revision 1,
+is completed.” Its previous hesitation about technical `stopped` is absent.
+
+Complete canonical transcript retained:630102bytes/249records, SHA-256
+`6d95c9ec84f43f898f4e0bb79de27cd5a61ab85d74cac1ff503559d6eada5620`. Eighteen evidence files were
+exported over verified TLS and checked by hash; eight qualified source digests match the local files.
+The readable transcript and version-specific report are local at
+`AI/EXECUTION/COMPLETION_FIX_20261204/CAPO_TRASCRIZIONE.md` and `REPORT.md`. Existing Desktop qualification
+is preserved separately; this follow-up does not claim another native Desktop run. No company host,
+real Second Brain, Git promotion or release is included. Test resources are cleaned and ordinary VM112
+is restored with its shared login preserved; await a separate instruction for promotion/release.
+
+
+## Habitual VM112 deployment — 4 December 2026
+
+User-authorized full qualified worktree deployment to the ordinary VM112 installation. Local build0.1.354 uses base975c8fc plus qualified WIP (sourceSHA25618daf187d4110ca62bcb4858c47231291014fef121d95b51450d9129a6bbab8c), rather than claiming a clean commit. Managed activation, runtime/HTTPS digest checks and retained data/login checks passed. External requester ingress remains opt-in; no synthetic policy/requester/office was promoted. Recovery retains previous0.1.348 and root-only backup. Report/evidence:AI/EXECUTION/DEPLOY_LATEST_20261204/REPORT.md. No Git promotion/public release. Stop after deployment.
+
+
+## Final audit and RC26 promotion — 4 December 2026
+
+The user authorized three independent reviewers and promotion only after qualification.
+Five concrete issues were corrected: clarification-command capacity, browser account/session
+revocation after awaits, replay after delivery/clarification capacity, Docker unavailability
+being mistaken for adapter absence, and Git bridge response flush after client cancellation.
+The old optional Forgejo role fixture now censuses its hooked operator in SQLite7, matching
+the actual hook context while retaining the other legacy identities for compatibility checks.
+No runtime guard or permission was relaxed to make the fixture pass.
+
+The full Linux Node suite passed 1046 tests, with the separately exercised legacy Forgejo
+role scenario being the only skip in that invocation. Server/client types and build passed;
+release, adapter, SQLite upgrade/backup, Git flush and Proxmox provisioning suites passed.
+The actual rootless adapter matrix passed clean install, upgrade, bad-image rollback and
+crash recovery without exposing its private state. Packaged startup creates seven empty
+configuration tables and leaves requester ingress disabled by default. The additional
+role/Docker, PDF/OCR and tunnel results and public CI/asset checks are recorded in the
+local audit report rather than inferred from the static review.
+
+Fixture preparation errors (missing original Blender validator files, an unborn synthetic
+Git checkout, overlong Unix socket paths and old role-fixture state) are retained separately;
+they are not product PASS results. Original validator files were transferred byte-for-byte
+and checked against their approved hashes; the test TMPDIR is a short task-owned path.
+A minimal synthetic Git identity is only fixture metadata, never represented as release ancestry.
+
+The ordinary VM contains no configured third-party account: provider boundary tests use
+synthetic services, and PDF/OCR is also exercised in the actual shared image. Live Canva,
+Drive, HeyGen and LinkedIn operations require user configuration and are not certified by
+this audit. The finite controlled requester profile remains opt-in.
+
+The protected graphics/delivery work in the original checkout and unrelated old worktrees
+must be preserved. Only included branch refs may be retired. Stable release promotion is
+excluded; RC publication and VM112 verification are recorded in
+AI/EXECUTION/FINAL_AUDIT_RC_20261204/REPORT.md.

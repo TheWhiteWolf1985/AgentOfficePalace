@@ -2,6 +2,7 @@ import { check, fields, object, text, type OfficeBinding, type RequestRow } from
 import type { RequestStore } from './store.js';
 import { RequestWorkflow, type Executor } from './workflow.js';
 import { approvedPolicy } from './policy.js';
+import { COMPLETION_CONTRACT, requestCompletion, type TrackerObservation } from './completion.js';
 
 export interface ExecutionIdentity { id:string;office:string;role:Executor['role'];revoked?:boolean }
 /** Identity comes from an authenticated hook, never arguments or the language model. */
@@ -16,18 +17,27 @@ export class RequestExecutors {
     return {id:worker,office,role,authorized:()=>{const current=resolve();return current.length===1&&current[0].role===role;}};
   }
   async call(worker:string,office:string,input:unknown) {
-    check(!this.stopped,'STOPPING',503);const promise=this.run(worker,office,input);this.active.add(promise);
-    try{
-      const value=await promise;
+    check(!this.stopped,'STOPPING',503);const promise=this.present(worker,office,input);this.active.add(promise);
+    try{return await promise;}finally{this.active.delete(promise);}
+  }
+  private async present(worker:string,office:string,input:unknown) {
+      const value=await this.run(worker,office,input);
       if(value&&typeof value==='object'&&'office' in value&&'id' in value) {
         const row=value as RequestRow,{authorization,requester,assigned,delivery,clarifications,...rest}=row;
         const args=object(object(input).arguments??{}),after=typeof args.clarificationAfter==='number'?args.clarificationAfter:0;
         check(Number.isSafeInteger(after)&&after>=0,'INVALID_CURSOR');
+        const binding=this.bindings.find(b=>b.id===office);check(binding,'NOT_FOUND',404);
+        let observation:TrackerObservation={facts:row.issue,freshness:row.issue?'recorded':'unobserved'};
+        const operation=object(input).operation;
+        if(operation==='read'||operation==='deliver'||operation==='complete'){
+          const actor=this.actor(worker,office);observation=await this.workflow(office).trackerObservation(row);
+          check(actor.authorized(),'FORBIDDEN',403);check(this.store.get(row.id)?.sequence===row.sequence,'REVISION_CONFLICT',409);
+        }
         return {...rest,clarifications:clarifications.slice(after,after+1),clarificationsNext:after+1<clarifications.length?after+1:null,
-          delivery:delivery?{sha:delivery.sha,path:delivery.path,digest:delivery.digest,observedAt:delivery.observedAt}:undefined};
+          delivery:delivery?{sha:delivery.sha,path:delivery.path,digest:delivery.digest,observedAt:delivery.observedAt}:undefined,
+          completion:requestCompletion(row,binding,observation)};
       }
       return value;
-    }finally{this.active.delete(promise);}
   }
   async stop(){this.stopped=true;await Promise.allSettled([...this.active]);}
   async peer(office:string,request:string,from:string,to:string,revision?:number,reading=false) {
@@ -43,17 +53,34 @@ export class RequestExecutors {
   private async run(worker:string,office:string,input:unknown) {
     const a=object(input);fields(a,['operation','request','sequence','arguments']);
     let actor=this.actor(worker,office);const binding=this.bindings.find(b=>b.id===office);check(binding,'NOT_FOUND',404);
-    if(a.operation==='policy'){fields(a,['operation']);return {office,policy:approvedPolicy(binding)};}
+    if(a.operation==='policy'){fields(a,['operation']);return {office,policy:approvedPolicy(binding),operations:{
+      list:{arguments:{after:'optional request cursor'}},read:{arguments:{clarificationAfter:'optional nonnegative cursor',includeArtifact:'optional boolean; verified UTF-8 content at recorded SHA and digest'}},
+      take:{role:'chief',arguments:{}},delegate:{role:'chief',arguments:{worker:'Office worker ID'}},
+      stage:{role:'writer or chief',arguments:{file:'documents/<request ID>.md',content:'UTF-8 Markdown, at most 16000 bytes'}},
+      attest:{role:'analyst or editor',arguments:{evidence:'Review findings for the exact artifact SHA and criteria'}},
+      'final-pr':{role:'chief',arguments:{}},reject:{role:'chief',arguments:{}},revise:{role:'chief',arguments:{}},merge:{role:'chief',arguments:{}},
+      deliver:{role:'chief',arguments:{evidence:'object mapping every exact success criterion to verified evidence'}},complete:{role:'chief',arguments:{}}
+    },executors:this.identities().filter(p=>p.office===office&&!p.revoked&&this.currentWorker(p.id,office)).map(p=>({id:p.id,role:p.role})),
+      mutationContract:'Read current request before each mutation; pass request and current sequence. Conflict requires re-read, never blind retry.',
+      completionContract:COMPLETION_CONTRACT};}
     const chief=actor.role==='chief'&&binding.chief===worker;
     if(a.operation==='list') {
       fields(a,['operation','arguments']);const args=object(a.arguments??{});fields(args,['after']);
       const after=args.after===undefined?'':text(args.after,100),rows=chief?this.store.list(office,after):this.store.delegated(office,worker,actor.role,after);
       return {requests:rows.slice(0,50)
-        .map(r=>({id:r.id,title:r.title,sequence:r.sequence,technical:r.execution,anomaly:r.anomaly??null})),next:rows.length>50?rows[49].id:null};
+        .map(r=>({id:r.id,title:r.title,sequence:r.sequence,technical:r.execution,anomaly:r.anomaly??null,
+          completion:requestCompletion(r,binding,{facts:r.issue,freshness:r.issue?'recorded':'unobserved'})})),next:rows.length>50?rows[49].id:null};
     }
     const id=text(a.request,100),row=this.store.get(id);check(row&&row.office===office,'NOT_FOUND',404);
     check(chief||row.delegates?.some(d=>d.id===worker&&d.role===actor.role&&d.revision===row.revision&&d.policyHash===row.policyHash),'NOT_FOUND',404);
-    if(a.operation==='read'){const args=object(a.arguments??{});fields(args,['clarificationAfter']);return row;}
+    if(a.operation==='read'){
+      const args=object(a.arguments??{});fields(args,['clarificationAfter','includeArtifact']);check(args.includeArtifact===undefined||typeof args.includeArtifact==='boolean','INVALID_ARGUMENT');
+      if(args.includeArtifact&&row.artifact){
+        const content=await this.workflow(office).readArtifact(row.artifact);check(actor.authorized(),'FORBIDDEN',403);
+        check(this.store.get(id)?.sequence===row.sequence,'REVISION_CONFLICT',409);return {...row,artifactContent:content};
+      }
+      return row;
+    }
     const identity=actor;actor={...identity,authorized:()=>{try{this.requestAuthorization(row);return identity.authorized();}catch{return false;}}};
     check(actor.authorized(),'FORBIDDEN',403);
     check(Number.isSafeInteger(a.sequence)&&a.sequence===row.sequence,'REVISION_CONFLICT',409);

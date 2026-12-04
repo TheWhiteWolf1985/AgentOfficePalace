@@ -47,9 +47,9 @@ export const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 /** How long the office may take to come back when it's restarting (a dev reload, an upgrade). */
 const RETRY_MS = 6000;
 /** Sending several workers home waits on git for each; hiring may fetch from GitHub first. */
-const TIMEOUT_MS = { list: 15_000, tell: 15_000, result: 5000, reply: 15_000, pr: 45_000, hire: 90_000, home: 300_000, repository: 30000, tools: 60_000, use: 26_000 };
+const TIMEOUT_MS = { list: 15_000, requests: 30_000, tell: 15_000, result: 5000, reply: 15_000, pr: 45_000, hire: 90_000, home: 300_000, repository: 30000, tools: 60_000, use: 26_000 };
 /** Where each call goes, under /office/workers. */
-const PATHS = { list: '', hire: '', home: '/home', tell: '/tell', result: '/result', reply: '/reply', pr: '/pr', repository: '/repository', tools: '/tools', use: '/use' };
+const PATHS = { list: '', requests: '/requests', hire: '', home: '/home', tell: '/tell', result: '/result', reply: '/reply', pr: '/pr', repository: '/repository', tools: '/tools', use: '/use' };
 
 /**
  * Reads `--flag value` and `--flag=value` options, and the words that aren't options.
@@ -479,7 +479,7 @@ export async function handleMcp(msg, io) {
     name:'office_repository', description:'Use checkout for a local Git bundle of main or the requested head branch. Clone or fetch this bundle locally. To publish, commit on a work branch, run git bundle create /workspace/NAME.bundle BRANCH and call push with bundle (basename), head (branch), sha (exact commit). Use this tool for remote transfers. Leads and chiefs can open and review PRs; only chiefs merge an approved SHA.',
     inputSchema:{type:'object',properties:{operation:{enum:['info','checkout','push','read','open','approve','reject','merge']},number:{type:'integer'},sha:{type:'string'},title:{type:'string'},body:{type:'string'},head:{type:'string'},bundle:{type:'string'}},required:['operation'],additionalProperties:false}
   });
-  if(io.env.AGENT_OFFICE_HOOK_SOCKET&&io.env.AGENT_OFFICE_CONTROLLED_REQUESTS==='1')workerTools.push({name:'office_request',description:'Operate only a controlled Office request assigned to your authenticated worker. Read/list first; use exact sequence. The configured chief takes and delegates requests. Artifact staging and attestations never substitute for publication.',
+  if(io.env.AGENT_OFFICE_HOOK_SOCKET&&io.env.AGENT_OFFICE_CONTROLLED_REQUESTS==='1')workerTools.push({name:'office_request',description:'Operate only a controlled Office request assigned to your authenticated worker. Read/list first; use exact sequence. The configured chief takes and delegates requests. Read completion.state for the request outcome; execution is technical only. Artifact staging and attestations never substitute for publication.',
     inputSchema:{type:'object',properties:{operation:{enum:['list','policy','read','take','delegate','stage','attest','final-pr','reject','revise','merge','deliver','complete']},request:{type:'string'},sequence:{type:'integer'},arguments:{type:'object'}},required:['operation'],additionalProperties:false}});
   if(controlled){const tell=workerTools.find(t=>t.name==='tell_worker');tell.inputSchema={...tell.inputSchema,properties:{...tell.inputSchema.properties,officeRequest:{type:'string',minLength:36,maxLength:36}},required:[...tell.inputSchema.required,'officeRequest']};}
   const tools = [...workerTools, ...(controlled?[]:[{
@@ -497,7 +497,7 @@ export async function handleMcp(msg, io) {
         protocolVersion: MCP_VERSIONS.includes(asked) ? asked : MCP_VERSIONS[0],
         capabilities: { tools: { listChanged: false } },
         serverInfo: { name: 'agent-office', title: 'Agent Office', version: '1.0.0' },
-        instructions: (io.env.AGENT_OFFICE_HOOK_SOCKET ? 'Named office colleagues are real agents on this floor. Use list_workers then tell_worker with the exact colleague ID. Never substitute an internal subagent. If pending, use list_workers with the returned requestId until answered. For incoming office requests simply give your final answer normally and the office returns it to the sender. Each colleague writes to a separate /workspace visible in the floor bookshelf. For remote Git use office_repository checkout to obtain a local bundle and clone or fetch it in the sandbox. Commit on a work branch, create /workspace/NAME.bundle from the named branch, then publish with office_repository push and the exact SHA. For review use checkout with the PR head branch and check the SHA. Repeat review after changes.' : INSTRUCTIONS) +
+        instructions: (io.env.AGENT_OFFICE_HOOK_SOCKET ? 'Named office colleagues are real agents on this floor. Use list_workers then tell_worker with the exact colleague ID. Never substitute an internal subagent. If pending, use list_workers with the returned requestId until answered. For incoming office requests simply give your final answer normally and the office returns it to the sender. Each colleague writes to a separate /workspace visible in the floor bookshelf.' + (controlled?'':' For remote Git use office_repository checkout to obtain a local bundle and clone or fetch it in the sandbox. Commit on a work branch, create /workspace/NAME.bundle from the named branch, then publish with office_repository push and the exact SHA. For review use checkout with the PR head branch and check the SHA. Repeat review after changes.') : INSTRUCTIONS) +
           (controlled?' Use office_request policy for the approved rules and office_request read for the exact request revision. The configured chief takes and delegates; tell_worker requires officeRequest and only assigned colleagues. Peer answers and finished turns are never business completion. Other tools are unavailable in this controlled profile.':' For a task involving a connected service or a shared skill, discover the current catalogue with list_office_tools, then use_office_tool.'),
       });
     }
@@ -579,7 +579,7 @@ export async function main(argv, io = {}) {
     }
     // Starts even without the office's variables, so the agent hears why each tool fails.
     if (cmd.cmd === 'mcp') {
-      if (env.AGENT_OFFICE_HOOK_SOCKET && env === process.env) {
+      if (env.AGENT_OFFICE_HOOK_SOCKET && env.AGENT_OFFICE_CONTROLLED_REQUESTS !== '1' && env === process.env) {
         require('./office-forgejo.cjs').relay(env);
         void call('repository',{operation:'info'},ctx).then(r => require('./office-forgejo.cjs').configure(r.login)).catch(() => {});
       }
