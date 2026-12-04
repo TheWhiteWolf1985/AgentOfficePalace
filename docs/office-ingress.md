@@ -626,3 +626,15 @@ The protected graphics/delivery work in the original checkout and unrelated old 
 must be preserved. Only included branch refs may be retired. Stable release promotion is
 excluded; RC publication and VM112 verification are recorded in
 AI/EXECUTION/FINAL_AUDIT_RC_20261204/REPORT.md.
+
+
+### Packaging follow-up
+
+Public CI on3af26bf passed build/types and1042Node tests (five explicit optional skips),
+but npm terminated internally during the metadata/pack step. Neither failed run published
+an asset. The follow-up isolates first-party files in a clean staging tree and edits only
+that tree's version/shrinkwrap metadata, avoiding npm metadata commands and traversal of
+the pnpm adapter dependency installation. A real Linux pack/tar regression proves nested
+private dependency files stay out and source manifests remain unchanged; packing the full
+qualified application also passes. The public installer documentation now pinsRC26.
+The old failed tag is retained as history; only a successfully published RC is installable.

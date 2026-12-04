@@ -56,14 +56,7 @@ jobs:
         id: pack
         run: |
           version="$(node -p 'require("./package.json").version.split(".").slice(0, 2).join(".")').$(git rev-list --count HEAD)"
-          npm version "$version" --no-git-tag-version --allow-same-version
-          # It's built already, and installs don't have the build tools.
-          npm pkg delete scripts.prepare
-          # Installs get exactly the dependency versions tested here.
-          cp package-lock.json npm-shrinkwrap.json
-          npm pkg set 'files[]=npm-shrinkwrap.json'
-          npm pack --ignore-scripts
-          mv "agent-office-$version.tgz" agent-office.tgz
+          node scripts/pack-distribution.mjs agent-office.tgz "$version"
           tar -tzf agent-office.tgz | grep -qx 'package/npm-shrinkwrap.json'
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
