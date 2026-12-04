@@ -206,7 +206,7 @@ enabled_tools = ["office_identity", "office_offices", "office_policy", "office_s
 ```
 
 The optional source-distributed skill is
-`integrations/codex/skills/office-request/SKILL.md`. It contains no office rules or credentials;
+`integrations/codex/plugin/skills/office-request/SKILL.md`. It contains no office rules or credentials;
 it discovers the live policy. Installing it into a client is a later explicit adoption step.
 MCP works without that packaging. Do not delete AGENTS, AI, SECOND_BRAIN or company policies.
 Future retirement requires a coverage/precedence/history review; there is no automatic cleanup

@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "office": {
+      "url": "https://office.invalid/mcp",
+      "bearer_token_env_var": "AOP_REQUEST_TOKEN",
+      "http_headers": { "X-AOP-Instance": "00000000-0000-0000-0000-000000000000", "X-AOP-Contract": "1" },
+      "enabled_tools": ["office_identity", "office_offices", "office_policy", "office_status", "office_delivery", "office_submit", "office_link", "office_clarify"]
+    }
+  }
+}
