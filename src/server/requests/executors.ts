@@ -12,6 +12,17 @@ export class RequestExecutors {
   private active=new Set<Promise<unknown>>();
   private perWorker=new Map<string,number>();
   private stopped=false;
+  private requests=new Map<string,Promise<unknown>>();
+  private serial<T>(id:string,work:()=>Promise<T>):Promise<T>{
+    const operation=(this.requests.get(id)??Promise.resolve()).catch(()=>{}).then(work);
+    this.requests.set(id,operation);
+    return operation.finally(()=>{if(this.requests.get(id)===operation)this.requests.delete(id);});
+  }
+  /** The recovery pump shares the same per-request queue as authenticated executors. */
+  recover<T>(id:string,work:()=>Promise<T>):Promise<T>{
+    const operation=this.serial(id,async()=>{check(!this.stopped,'STOPPING',503);return work();});this.active.add(operation);
+    return operation.finally(()=>this.active.delete(operation));
+  }
   constructor(private store:RequestStore,private bindings:OfficeBinding[],private workflow:(office:string)=>RequestWorkflow,
     private identities:()=>ExecutionIdentity[],private currentWorker:(id:string,office:string)=>boolean,private requestAuthorization:(row:RequestRow)=>void=()=>{throw Error('REQUEST_SCOPE_UNAVAILABLE');}) {}
   private actor(worker:string,office:string):Executor {
@@ -22,7 +33,8 @@ export class RequestExecutors {
   async call(worker:string,office:string,input:unknown) {
     check(!this.stopped,'STOPPING',503);this.actor(worker,office);const key=office+'/'+worker,count=this.perWorker.get(key)??0;
     check(count<LIMITS.concurrency&&this.active.size<LIMITS.executors*LIMITS.concurrency,'REQUEST_BUSY',429);this.perWorker.set(key,count+1);
-    const promise=this.present(worker,office,input);this.active.add(promise);
+    const id=input&&typeof input==='object'&&'request' in input&&typeof input.request==='string'?input.request:undefined;
+    const promise=id?this.serial(id,()=>this.present(worker,office,input)):this.present(worker,office,input);this.active.add(promise);
     try{return await promise;}finally{this.active.delete(promise);const next=(this.perWorker.get(key)??1)-1;if(next)this.perWorker.set(key,next);else this.perWorker.delete(key);}
   }
   private async present(worker:string,office:string,input:unknown) {

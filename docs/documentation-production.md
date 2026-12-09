@@ -83,3 +83,9 @@ The corrected executor contract offers `write-document` with literal UTF-8 chunk
 Targeted correction tests passed (25/25); full qualification and the real chain must be rerun before a final candidate verdict. Resume keeps the original issue, acceptance, delegates and transcripts; no ledger or provider history is reset.
 
 Controlled source reads also return literal Markdown for large files, in UTF-8-aligned chunks of at most 16,000 bytes. Following `next` reconstructs the complete source without shell or base64 decoding; the full-file hash and byte count stay stable. A cursor inside a Unicode character is rejected. This closes the corresponding read-side capability gap for maintenance of existing long pages.
+
+## Concurrent recovery and unchanged rework bytes
+
+The second real-agent run opened and rejected its first PR, then exposed two additional faults. The background reconciler could race an authenticated executor for the same intent and produce stale revision errors. After rejection, an unchanged file referenced by its original manifest had no remaining transfer buffer; this local precondition was incorrectly classified as an uncertain remote outcome. The issue stayed open and no target was changed. All ten sessions and the pending intent were retained before a graceful pause.
+
+Executor commands and the background pump now share a per-request FIFO queue; unrelated requests remain independent. Stage preflight validates all content before reserving an external effect. Rework may reuse exact bytes from this request's immutable prior Git change sets, verified against its current policy, path and SHA256; old approvals never transfer. Missing content gives DOCUMENT_CONTENT_REQUIRED without exposing a host path or creating a false remote intent. The retained old intent can be reconciled after explicitly fencing the old holder; its ledger/history is not rewritten.

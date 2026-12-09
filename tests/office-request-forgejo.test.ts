@@ -20,7 +20,7 @@ for(const kind of ['personal','organization'] as const)test('real Forgejo: provi
     const two=new ForgejoFence(path.join(dir,'two'),identity,instance,f.repo.id,1);
     await one.provision();await f.protect(f.controller.login);
     await new ForgejoProtection(f.server,()=>f.auditToken,f.controller.login,f.organization??f.owner.login,undefined,f.organization?{auditor:f.owner.login,owners:[f.owner.login]}:undefined).assert(binding);
-    const results=await Promise.allSettled([one.claim(),two.claim()]);assert.equal(results.filter(r=>r.status==='fulfilled').length,1);
+    const results=await Promise.allSettled([one.claim(),two.claim()]);assert.equal(results.filter(r=>r.status==='fulfilled').length,1,JSON.stringify(results.map(r=>r.status==='fulfilled'?'claimed':String(r.reason))));
     const active=results[0].status==='fulfilled'?one:two;
     await active.assert();
     const clone=new ForgejoFence(path.join(dir,'cold-clone'),identity,instance,f.repo.id,1);

@@ -89,10 +89,24 @@ export class DocumentWorkflow extends RequestWorkflow {
   async stageChanges(id:string,sequence:number,actor:Executor,input:ChangedFile[]){
     this.actor(actor);check(actor.role==='writer'||actor.role==='chief','FORBIDDEN',403);const row=this.mutableRow(id);
     check(row.documentBase&&row.acceptedBy&&(!row.pr||row.pr.state==='closed')&&!row.publication&&['working','uncertain'].includes(row.execution),'NOT_WORKING',409);const files=changeFiles(this.binding,input);
+    // Validate all local prerequisites before reserving an external effect. Rework
+    // may reuse bytes from this request's immutable prior Git change sets, never its approvals.
+    const contents=new Map<string,Buffer>();
+    const history=this.store.db.prepare("SELECT payload FROM events WHERE request_id=? AND kind IN ('changeset-proof','changeset-superseded-proof','rejected-document-proof') ORDER BY rowid DESC").all(id) as {payload:string}[];
+    for(const file of files){
+      let bytes:Buffer|undefined;
+      try{bytes=this.blobs.read(id,row.revision,row.attempt,file.after);}catch(error){if(!(error instanceof RequestError)||error.code!=='DOCUMENT_CONTENT_REQUIRED')throw error;}
+      if(!bytes)for(const event of history){const proof=JSON.parse(event.payload);
+        if(proof.revision!==row.revision||proof.policyHash!==row.policyHash||!proof.changes)continue;
+        const changes=verifiedChanges(this.binding,proof.changes);
+        if(changes.files.some(f=>f.path===file.path&&f.after===file.after&&f.bytes===file.bytes)){bytes=await this.documents.git.read(this.binding,changes.sha,file.path);break;}
+      }
+      check(bytes,'DOCUMENT_CONTENT_REQUIRED',409);check(bytes.length===file.bytes&&fingerprint(bytes.toString('utf8'))===file.after,'DOCUMENT_BLOB_MISMATCH',409);contents.set(file.after,bytes);
+    }
     await this.prepare(row,actor);const branch=await this.documents.branch(this.binding),reservation=this.reservation(id,sequence,'document-stage',{files},actor);
     try{
       const changes=await withRequestEffect(this.binding,()=>this.effectActor(id,reservation.row.sequence,actor),()=>this.documents.git.stage(this.binding,id,row.attempt,row.documentBase!,
-        branch,files,digest=>this.blobs.read(id,row.revision,row.attempt,digest),actor.id,row.changes));
+        branch,files,digest=>contents.get(digest)!,actor.id,row.changes));
       return this.finishStage(id,reservation.row.sequence,reservation.effect,changes);
     }catch(error){return this.fail(id,reservation.effect,error);}
   }

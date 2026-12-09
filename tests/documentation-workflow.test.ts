@@ -140,3 +140,17 @@ test('a definitive provider merge-not-ready response is retried as the same dura
   assert.equal(f.store.effects(id).find(e=>e.operation==='document-merge')!.state,'prepared');assert.equal(f.store.get(id)!.anomaly,undefined);
   await f.flow.recover(id,who=>f.actor(who));assert.equal(calls,2);assert.equal(f.store.effects(id).filter(e=>e.operation==='document-merge').length,1);assert.equal(f.store.effects(id).filter(e=>e.operation==='publish').length,1);
 });
+
+test('missing transfer bytes fail before reserving an external effect; rework reuses only proven Git bytes',async t=>{
+  const f=fixture(t),received=await f.submit({policyHash:policyHash(f.binding.policy)}),id=received.request;await f.flow.register(id,()=>{});await f.flow.take(id,f.store.get(id)!.sequence,f.actor('chief'));
+  const text='# Proven bytes\n',digest=fingerprint(text),file={path:'pages/reuse.md',operation:'create' as const,before:null,after:digest,bytes:Buffer.byteLength(text)};
+  const before=f.store.effects(id).length;
+  await assert.rejects(f.flow.stageChanges(id,f.store.get(id)!.sequence,f.actor('writer-1'),[file]),/DOCUMENT_CONTENT_REQUIRED/);
+  assert.equal(f.store.effects(id).length,before);assert.equal(f.store.get(id)!.execution,'working');assert.equal(f.store.get(id)!.anomaly,undefined);
+  f.flow.upload(id,f.store.get(id)!.sequence,f.actor('writer-1'),{digest,bytes:file.bytes,offset:0,base64:Buffer.from(text).toString('base64')});await f.flow.stageChanges(id,f.store.get(id)!.sequence,f.actor('writer-1'),[file]);
+  const prior=f.store.get(id)!.changes!.sha;for(const role of ['writer','analyst','editor'])for(let n=1;n<=2;n++)await f.flow.attest(id,f.store.get(id)!.sequence,f.actor(role+'-'+n),'Verified current SHA');
+  await f.flow.finalPr(id,f.store.get(id)!.sequence,f.actor('editor-1'));await f.flow.reject(id,f.store.get(id)!.sequence,f.actor('chief'));assert.equal(readdirSync(f.blobs.root).length,0);
+  f.providerV2.git.read=async()=>Buffer.from('substituted Git bytes');await assert.rejects(f.flow.stageChanges(id,f.store.get(id)!.sequence,f.actor('writer-1'),[file]),/DOCUMENT_BLOB_MISMATCH/);assert.equal(f.store.get(id)!.execution,'working');
+  f.providerV2.git.read=async(_b,sha,path)=>{assert.equal(sha,prior);assert.equal(path,file.path);return Buffer.from(text);};
+  await f.flow.stageChanges(id,f.store.get(id)!.sequence,f.actor('writer-1'),[file]);assert.equal(f.store.get(id)!.approvals.length,0);assert.equal(f.store.get(id)!.attempt,2);
+});

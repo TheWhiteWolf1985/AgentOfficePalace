@@ -1,6 +1,6 @@
 import { closeSync, existsSync, fchmodSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, renameSync,rmSync,writeSync,unlinkSync,writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { check } from './contract.js';
+import { check, RequestError } from './contract.js';
 import { CHANGE_LIMITS } from './changes.js';
 import { fingerprint } from './security.js';
 
@@ -63,7 +63,8 @@ export class DocumentBlobs {
   }
   read(request:string,revision:number,attempt:number,hash:string){
     check(/^[a-f0-9]{64}$/.test(hash),'INVALID_DOCUMENT_BLOB');const file=path.join(this.folder(request,revision,attempt),hash);
-    const stat=lstatSync(file);check(stat.isFile()&&!stat.isSymbolicLink()&&stat.size<=CHANGE_LIMITS.fileBytes,'INVALID_DOCUMENT_BLOB');
+    let stat;try{stat=lstatSync(file);}catch(error){if((error as NodeJS.ErrnoException).code==='ENOENT')throw new RequestError('DOCUMENT_CONTENT_REQUIRED',409);throw error;}
+    check(stat.isFile()&&!stat.isSymbolicLink()&&stat.size<=CHANGE_LIMITS.fileBytes,'INVALID_DOCUMENT_BLOB');
     const bytes=readFileSync(file);check(Buffer.from(bytes.toString('utf8')).equals(bytes)&&fingerprint(bytes.toString('utf8'))===hash,'DOCUMENT_BLOB_DIGEST_MISMATCH',409);return bytes;
   }
   /** Transfer buffers only: call after a durable rejection/reset or verified completion.

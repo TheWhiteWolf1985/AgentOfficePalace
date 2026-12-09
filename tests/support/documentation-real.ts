@@ -42,16 +42,20 @@ try{
   const marker=path.join(DOC_QA,'real-external-done.json');
   for(let n=0;n<1800&&!existsSync(marker)&&!interrupted;n++)await new Promise(r=>setTimeout(r,1000));
   if(!existsSync(marker))throw Error('External browser/MCP acceptance not completed');const id=JSON.parse(readFileSync(marker,'utf8')).request;
-  const registered=store.get(id);if(!registered||registered.office!==e.binding.id||registered.acceptedBy&&registered.acceptedBy!==ids[0]||registered.changes||registered.pr||registered.delivery)throw Error('External receipt not ready');
+  const registered=store.get(id);if(!registered||registered.office!==e.binding.id||registered.acceptedBy&&registered.acceptedBy!==ids[0]||registered.delivery||registered.issue?.state==='closed')throw Error('External receipt not ready');
   const resume=registered.acceptedBy===ids[0];
+  const rejections=(store.db.prepare("SELECT count(*) n FROM events WHERE request_id=? AND kind='rejected-document-proof'").get(id) as {n:number}).n;
+  if(rejections>1)throw Error('Preserve unexpected rejection history');
   if(existsSync(path.join(DOC_QA,'STOP-REAL-TEST'))){
-    if(!resume||registered.execution!=='working'||!existsSync(path.join(DOC_QA,'transcripts-blocked-capability/manifest.json')))throw Error('Stop marker requires explicit drained capability recovery');
-    const {renameSync}=await import('node:fs');renameSync(path.join(DOC_QA,'STOP-REAL-TEST'),path.join(DOC_QA,'STOP-REAL-TEST.capability-repaired'));
+    const reason=rejections?'rework':'capability';
+    if(!resume||registered.execution!=='working'||!existsSync(path.join(DOC_QA,'transcripts-blocked-'+reason+'/manifest.json')))throw Error('Stop marker requires explicit drained recovery');
+    const {renameSync}=await import('node:fs');renameSync(path.join(DOC_QA,'STOP-REAL-TEST'),path.join(DOC_QA,'STOP-REAL-TEST.'+reason+'-repaired'));
   }
   const recovery='Controlled document writing is now available through office_request operation write-document. Read the updated policy; do not use shell, Node or the obsolete document-upload helper. Follow the actual returned cursor and manifest entry. Preserve the same request/issue and all history. ';
   status('starting-workers',{request:id,resume});for(const worker of ids.slice(1)){const error=floor.workers.resume(worker,resume?recovery+'Wait for a new request from your real Office lead.':undefined);if(error)throw Error(error);}
   for(let n=0;n<240&&!floor.workers.list().filter((w:any)=>w.id!==ids[0]).every((w:any)=>['idle','done'].includes(w.status)&&!w.paused);n++)await new Promise(r=>setTimeout(r,1000));
-  {const error=floor.workers.resume(ids[0],resume?recovery+'Resume request '+id+' from its current state. You already took it and delegated the nine colleagues. '+chain:undefined);if(error)throw Error(error);}
+  const checkpoint=rejections?' The first PR is ALREADY rejected and closed. Current attempt is two. Do NOT reject another PR or restart the first attempt. If a change set is already staged, retain its SHA and collect all nine fresh reviews, then continue with the second PR, approval, merge, automatic publication and delivery. The earlier workflow instructions describe the whole test, not steps to repeat.':'';
+  {const error=floor.workers.resume(ids[0],resume?recovery+'Resume request '+id+' from its current state. You already took it and delegated the nine colleagues. '+chain+checkpoint:undefined);if(error)throw Error(error);}
   let ready=false;for(let n=0;n<240&&!interrupted;n++){if(floor.workers.list().every((w:any)=>w.sessionId&&!['starting','offline','exited'].includes(w.status)&&!w.paused)){ready=true;break;}await new Promise(r=>setTimeout(r,1000));}
   if(!ready)throw Error('Real workers not ready');
   const inspect=JSON.parse(await docker(['inspect',...ids.map(id=>'aop-codex-'+id)]));

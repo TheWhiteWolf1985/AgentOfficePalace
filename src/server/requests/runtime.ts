@@ -119,6 +119,7 @@ export async function startRequestRuntime(dataDir:string, officeExists:(b:Office
       if(running||stopped||!controlled||!service.healthy())return;running=true;
       try{for(const b of bindings)for(const row of store!.pending(b.id)) {
         if(stopped)break;
+        const processRequest=async()=>{
         if(store!.effects(row.id).some(e=>e.operation==='register'&&e.state!=='done'))
           await service.workflow(b.id).register(row.id,()=>{check(!stopped,'STOPPING',503);authority.receipt(row);}).catch(error=>failed(row.id,error));
         if(store!.get(row.id)?.issue)for(const effect of store!.effects(row.id).filter(e=>e.operation==='clarify'&&e.state!=='done')) {
@@ -135,6 +136,8 @@ export async function startRequestRuntime(dataDir:string, officeExists:(b:Office
             check(!stopped,'STOPPING',503);payload.action==='clarify'?authority.clarification(current,payload.authorization):authority.receipt(current);
           });}catch(error){failed(row.id,error);}
         }
+        };
+        if(executors)await executors.recover(row.id,processRequest);else await processRequest();
       }}catch{service.failClosed();console.warn('Office request recovery unavailable; mutations suspended.');}finally{running=false;}
     };
     const socket=process.platform==='win32'?'\\\\.\\pipe\\aop-requests-'+config.instance:path.join(directory,'requests.sock');

@@ -118,3 +118,13 @@ test('chief notification is durable, waits for availability, never means accepta
   assert.throws(()=>notify.deliver(pending,f.store.effects(next.request).find(e=>e.operation==='notify-chief')!,()=>f.authority.receipt(pending)),/UNAUTHORIZED/);
   assert.equal(sent,1);
 });
+
+test('executor effects and recovery are FIFO serialized per request without blocking other requests',async t=>{
+  const f=requestFixture(t),submitted=await f.submit(),flow=f.service.workflow('documents');let row=await flow.register(submitted.request,()=>{});row=await flow.take(row.id,row.sequence,f.actor('chief','chief'));
+  const api=new RequestExecutors(f.store,[f.binding],()=>flow,()=>[{id:'chief',office:'documents',role:'chief'}],()=>true,r=>f.authority.receipt(r));
+  const events:string[]=[];let release!:()=>void;const gate=new Promise<void>(r=>release=r);
+  const held=api.recover(row.id,async()=>{events.push('recovery-start');await gate;events.push('recovery-end');});
+  await new Promise(r=>setImmediate(r));const observe=f.provider.issue.bind(f.provider);f.provider.issue=async(...args)=>{events.push('executor');return observe(...args);};const read=api.call('chief','documents',{operation:'read',request:row.id});
+  const next=api.recover(row.id,async()=>{events.push('next-recovery');});await api.recover('unrelated',async()=>{events.push('other');});
+  assert.deepEqual(events,['recovery-start','other']);release();await Promise.all([held,read,next]);assert.deepEqual(events,['recovery-start','other','recovery-end','executor','next-recovery']);await api.stop();
+});
