@@ -5,7 +5,7 @@ import path from 'node:path';
 import { check, LIMITS, type RequestRow } from './contract.js';
 import { canonical, fingerprint } from './security.js';
 
-export const OPERATIONAL_SCHEMA = 1;
+export const OPERATIONAL_SCHEMA = 2;
 const schema = [
   'CREATE TABLE meta(version INTEGER NOT NULL, checksum TEXT NOT NULL, instance TEXT NOT NULL) STRICT;',
   'CREATE TABLE requests(id TEXT PRIMARY KEY, office TEXT NOT NULL, requester TEXT NOT NULL, sequence INTEGER NOT NULL, payload TEXT NOT NULL) STRICT;',
@@ -28,19 +28,25 @@ export class RequestStore {
     try {
       this.db.pragma('foreign_keys=ON');
       const version = this.db.pragma('user_version', { simple: true });
-      check(version === 0 || version === OPERATIONAL_SCHEMA, 'OPERATIONAL_SCHEMA_INCOMPATIBLE', 409);
+      check(version === 0 || version === 1 || version === OPERATIONAL_SCHEMA, 'OPERATIONAL_SCHEMA_INCOMPATIBLE', 409);
       if (!readonly) { this.db.pragma('journal_mode=WAL'); this.db.pragma('synchronous=FULL'); chmodSync(file,0o600); }
       if (version === 0) {
         check(!readonly && this.db.prepare("SELECT name FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%'").all().length === 0, 'UNRECOGNIZED_STORE');
         this.db.transaction(() => {
           this.db.exec(schema);
           this.db.prepare('INSERT INTO meta VALUES(?,?,?)').run(OPERATIONAL_SCHEMA,fingerprint(schema),instance);
-          this.db.pragma('user_version=1');
+          this.db.pragma('user_version='+OPERATIONAL_SCHEMA);
         }).immediate();
       }
       const meta = this.db.prepare('SELECT * FROM meta').all() as {version:number;checksum:string;instance:string}[];
-      check(meta.length === 1 && meta[0].version === OPERATIONAL_SCHEMA && meta[0].checksum === fingerprint(schema) && meta[0].instance === instance, 'STORE_IDENTITY_MISMATCH',409);
+      check(meta.length === 1 && meta[0].version === (version||OPERATIONAL_SCHEMA) && meta[0].checksum === fingerprint(schema) && meta[0].instance === instance, 'STORE_IDENTITY_MISMATCH',409);
       check(this.db.pragma('integrity_check',{simple:true}) === 'ok' && (this.db.pragma('foreign_key_check') as unknown[]).length === 0, 'STORE_CORRUPT',503);
+      if(version===1&&!readonly){
+        const folder=path.join(dir,'backups');mkdirSync(folder,{recursive:true,mode:0o700});check(realpathSync(folder)===folder&&!lstatSync(folder).isSymbolicLink(),'INVALID_BACKUP_DIRECTORY');
+        const destination=path.join(folder,'operations-schema1-'+randomUUID()+'.sqlite3');
+        this.db.prepare('VACUUM INTO ?').run(destination);chmodSync(destination,0o600);
+        this.db.transaction(()=>{this.db.prepare('UPDATE meta SET version=?').run(OPERATIONAL_SCHEMA);this.db.pragma('user_version='+OPERATIONAL_SCHEMA);}).immediate();
+      }
     } catch (e) { this.db.close(); throw e; }
   }
   close() { this.db.close(); }

@@ -23,7 +23,23 @@ export function fields(value: Record<string, unknown>, allowed: readonly string[
 }
 export interface Policy {
   id: string; revision: number; guidance: string; approved: boolean;
-  required: readonly ['analysis', 'editing']; publication: 'tracker-default-branch';
+  required: readonly ['analysis', 'editing']; publication: 'tracker-default-branch' | 'verified-git-target';
+  documentation?: DocumentationPolicy;
+}
+export interface DocumentationPolicy {
+  version: 1; target: string; allowed: string[]; protected: string[]; sources: string[];
+  reviewers: { writing: number; analysis: number; editing: number };
+  maxFiles: number; maxFileBytes: number; maxTotalBytes: number;
+}
+export interface ChangedFile {
+  path: string; operation: 'create'|'update'; before: string|null; after: string; bytes: number;
+}
+export interface ChangeSet {
+  version: 1; base: string; sha: string; digest: string; files: ChangedFile[]; author: string;
+}
+export interface PublicationReceipt {
+  version: 1; target: string; request: string; revision: number; attempt: number; base: string;
+  merge: string; changeSet: string; files: {path:string;sha256:string}[]; verifiedAt: number; digest: string;
 }
 export interface OfficeBinding {
   id: string; name: string; chief: string; provider: 'forgejo'; server: string; repositoryId: number;
@@ -53,14 +69,18 @@ export interface RequestRow {
   clarifications: { by: string; text: string; at: number }[];
   policyHash: string; receivedAt: number; execution: 'received' | 'registering' | 'awaiting-chief' | 'working' | 'review' | 'publishing' | 'stopped' | 'uncertain';
   issue?: TrackerFacts; acceptedBy?: string; attempt: number; artifact?: { sha: string; path: string; digest: string };
-  approvals: { stage: 'analysis' | 'editing'; actor: string; revision: number; policyHash: string; sha: string; evidence: string }[];
-  pr?: { id: number; sha: string; state: 'open' | 'closed' | 'merged' };
+  approvals: { stage: 'writing' | 'analysis' | 'editing'; actor: string; revision: number; policyHash: string; sha: string; evidence: string }[];
+  pr?: { id: number; sha: string; state: 'open' | 'closed' | 'merged';openedBy?:string;creator?:string;merge?:string };
   delivery?: { sha: string; path: string; digest: string; evidence: Record<string, string>; observedAt: number };
   anomaly?: string;
   delegates?: {id:string;role:'writer'|'analyst'|'editor';revision:number;policyHash:string}[];
   authorization?:string;
   blocked?:{code:string;at:number};
   linkedIssue?:number;
+  changes?:ChangeSet;
+  documentBase?:string;
+  chiefApproval?:{actor:string;sha:string;revision:number;policyHash:string;review:number};
+  publication?:{target:string;merge:string;state:'pending'|'blocked'|'verified';receipt?:PublicationReceipt;error?:string};
 }
 export interface Provider {
   assertOwner(binding: OfficeBinding, instance: string): Promise<void>;

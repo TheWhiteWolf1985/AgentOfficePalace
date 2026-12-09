@@ -3,6 +3,8 @@ import type { RequestStore } from './store.js';
 import { RequestWorkflow, type Executor } from './workflow.js';
 import { approvedPolicy } from './policy.js';
 import { COMPLETION_CONTRACT, requestCompletion, type TrackerObservation } from './completion.js';
+import { DocumentWorkflow } from './document-workflow.js';
+import type { ChangedFile } from './contract.js';
 
 export interface ExecutionIdentity { id:string;office:string;role:Executor['role'];revoked?:boolean }
 /** Identity comes from an authenticated hook, never arguments or the language model. */
@@ -40,6 +42,9 @@ export class RequestExecutors {
       return value;
   }
   async stop(){this.stopped=true;await Promise.allSettled([...this.active]);}
+  recoveryActor(worker:string,office:string,row:RequestRow):Executor {
+    const actor=this.actor(worker,office);return {...actor,authorized:()=>{try{this.requestAuthorization(row);return actor.authorized();}catch{return false;}}};
+  }
   async peer(office:string,request:string,from:string,to:string,revision?:number,reading=false) {
     const source=this.actor(from,office),target=this.actor(to,office),row=this.store.get(request),binding=this.bindings.find(b=>b.id===office);
     check(row&&binding&&row.office===office&&row.acceptedBy===binding.chief&&(reading||!row.anomaly&&!row.delivery&&row.execution==='working'),'NOT_FOUND',404);
@@ -53,7 +58,14 @@ export class RequestExecutors {
   private async run(worker:string,office:string,input:unknown) {
     const a=object(input);fields(a,['operation','request','sequence','arguments']);
     let actor=this.actor(worker,office);const binding=this.bindings.find(b=>b.id===office);check(binding,'NOT_FOUND',404);
-    if(a.operation==='policy'){fields(a,['operation']);return {office,policy:approvedPolicy(binding),operations:{
+    if(a.operation==='policy'){fields(a,['operation']);const documents=binding.policy.publication==='verified-git-target';return {office,policy:approvedPolicy(binding),operations:documents?{
+      list:{arguments:{after:'optional request cursor'}},read:{arguments:{clarificationAfter:'optional cursor'}},take:{role:'chief',arguments:{}},delegate:{role:'chief',arguments:{worker:'Office worker ID'}},
+      'source-list':{arguments:{prefix:'optional authorized path prefix',after:'optional path cursor'}},'source-read':{arguments:{file:'authorized Markdown path',offset:'byte offset, default 0',proposed:'boolean, false=accepted base; true=current proposed SHA'}},
+      upload:{role:'writer or chief',helper:'node /office-bridge/office-workers.mjs document-upload REQUEST CURRENT_SEQUENCE /workspace/FILE.md; this uses the same authenticated API, never Git or a provider credential',arguments:{digest:'full UTF-8 SHA256',bytes:'total file bytes <= configured maximum',offset:'byte offset',base64:'chunk <=24576 decoded bytes; prefer the helper to avoid model base64 generation'}},
+      'stage-changes':{role:'writer or chief',arguments:{files:'complete cumulative create/update manifest with path,operation,before SHA256 or null,after SHA256,bytes; all contents uploaded first'}},
+      attest:{role:'writer/analyst/editor',arguments:{evidence:'review of current immutable changes SHA'}},'final-pr':{role:'editor',arguments:{}},approve:{role:'chief',arguments:{}},
+      reject:{role:'chief',arguments:{}},revise:{role:'chief',arguments:{}},'refresh-base':{role:'chief',arguments:{}},merge:{role:'chief',arguments:{}},deliver:{role:'chief',arguments:{evidence:'every exact success criterion -> verified artifact/publication evidence'}},complete:{role:'chief',arguments:{}}
+    }:{
       list:{arguments:{after:'optional request cursor'}},read:{arguments:{clarificationAfter:'optional nonnegative cursor',includeArtifact:'optional boolean; verified UTF-8 content at recorded SHA and digest'}},
       take:{role:'chief',arguments:{}},delegate:{role:'chief',arguments:{worker:'Office worker ID'}},
       stage:{role:'writer or chief',arguments:{file:'documents/<request ID>.md',content:'UTF-8 Markdown, at most 16000 bytes'}},
@@ -76,15 +88,26 @@ export class RequestExecutors {
     if(a.operation==='read'){
       const args=object(a.arguments??{});fields(args,['clarificationAfter','includeArtifact']);check(args.includeArtifact===undefined||typeof args.includeArtifact==='boolean','INVALID_ARGUMENT');
       if(args.includeArtifact&&row.artifact){
+        check(binding.policy.publication!=='verified-git-target','USE_SOURCE_READ',409);
         const content=await this.workflow(office).readArtifact(row.artifact);check(actor.authorized(),'FORBIDDEN',403);
         check(this.store.get(id)?.sequence===row.sequence,'REVISION_CONFLICT',409);return {...row,artifactContent:content};
       }
       return row;
     }
+    if(a.operation==='source-list'||a.operation==='source-read'){
+      const flow=this.workflow(office);check(flow instanceof DocumentWorkflow,'DOCUMENTATION_PROFILE_REQUIRED',409);const args=object(a.arguments??{});
+      if(a.operation==='source-list'){fields(args,['prefix','after']);for(const key of ['prefix','after'])check(args[key]===undefined||typeof args[key]==='string'&&(args[key] as string).length<=512,'INVALID_ARGUMENT');}
+      else {fields(args,['file','offset','proposed']);check(typeof args.file==='string'&&(args.offset===undefined||Number.isSafeInteger(args.offset))&&(args.proposed===undefined||typeof args.proposed==='boolean'),'INVALID_ARGUMENT');}
+      return flow.source(id,actor,args);
+    }
     const identity=actor;actor={...identity,authorized:()=>{try{this.requestAuthorization(row);return identity.authorized();}catch{return false;}}};
     check(actor.authorized(),'FORBIDDEN',403);
     check(Number.isSafeInteger(a.sequence)&&a.sequence===row.sequence,'REVISION_CONFLICT',409);
     const args=object(a.arguments??{}),flow=this.workflow(office),sequence=a.sequence as number;
+    if(a.operation==='upload'){fields(args,['digest','bytes','offset','base64']);check(flow instanceof DocumentWorkflow,'DOCUMENTATION_PROFILE_REQUIRED',409);return flow.upload(id,sequence,actor,args as any);}
+    if(a.operation==='stage-changes'){fields(args,['files']);check(flow instanceof DocumentWorkflow&&Array.isArray(args.files),'DOCUMENTATION_PROFILE_REQUIRED',409);return flow.stageChanges(id,sequence,actor,args.files as ChangedFile[]);}
+    if(a.operation==='approve'){fields(args,[]);check(flow instanceof DocumentWorkflow,'DOCUMENTATION_PROFILE_REQUIRED',409);return flow.approve(id,sequence,actor);}
+    if(a.operation==='refresh-base'){fields(args,[]);check(flow instanceof DocumentWorkflow,'DOCUMENTATION_PROFILE_REQUIRED',409);return flow.refreshBase(id,sequence,actor);}
     if(a.operation==='take'){fields(args,[]);return flow.take(id,sequence,actor);}
     if(a.operation==='delegate') {
       fields(args,['worker']);check(chief&&row.acceptedBy===worker&&row.execution==='working'&&!row.anomaly,'FORBIDDEN',403);

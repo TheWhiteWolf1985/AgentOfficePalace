@@ -30,6 +30,8 @@ install -m755 deploy/debian/agent-office-proxy.py "$work/package/distribution/ag
 install -m644 deploy/debian/{office-forgejo.py,register-reader.mjs} "$work/package/distribution/"
 install -m644 deploy/debian/request-adapter.py "$work/package/distribution/"
 install -m644 deploy/debian/request-state.py "$work/package/distribution/"
+mkdir -p "$work/package/distribution/publisher"
+install -m644 deploy/publisher/receiver.py "$work/package/distribution/publisher/"
 forgejo=forgejo-17.0.2-linux-amd64
 curl --fail --silent --show-error --location --retry 3 --proto '=https' --proto-redir '=https' \
   "https://codeberg.org/forgejo/forgejo/releases/download/v17.0.2/$forgejo" -o "$work/package/distribution/forgejo"

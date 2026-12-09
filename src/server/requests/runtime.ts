@@ -10,11 +10,16 @@ import { OfficeRequests } from './service.js';
 import { listenRequests } from './http.js';
 import { officePackageSource } from '../office-package-export.js';
 import { guardOffice } from './guards.js';
-import { CONTROLLED_BUILD_QUALIFIED } from './qualification.js';
+import { CONTROLLED_BUILD_QUALIFIED,DOCUMENTATION_BUILD_QUALIFIED } from './qualification.js';
 import { ForgejoFence } from './fence.js';
 import { ForgejoProtection } from './protection.js';
 import { RequestExecutors, type ExecutionIdentity } from './executors.js';
 import { RequestNotifications,type ChiefNotification } from './notifications.js';
+import { DocumentProvider,type ForgejoActor } from './document-provider.js';
+import { DocumentGit } from './document-git.js';
+import { DocumentBlobs } from './document-blobs.js';
+import { DocumentWorkflow } from './document-workflow.js';
+import { SshPublisher,type PublisherTarget } from './publisher.js';
 
 const prepared=new Map<string,(()=>void)[]>();
 /** Fail-closed restrictions are installed before any restored queue or worker starts. */
@@ -50,13 +55,28 @@ export async function startRequestRuntime(dataDir:string, officeExists:(b:Office
   const controlled=config.mode==='controlled';
   if(controlled){check(CONTROLLED_BUILD_QUALIFIED&&prepared.has(dataDir)&&currentWorker&&isolation?.()&&notification,'CONTROLLED_RUNTIME_NOT_QUALIFIED',409);bindings.forEach(approvedPolicy);}
   const binding=bindings[0];
+  const documents=controlled&&binding.policy.publication==='verified-git-target';
+  if(documents)check(DOCUMENTATION_BUILD_QUALIFIED,'DOCUMENTATION_RUNTIME_NOT_QUALIFIED',409);
+  const actors=():ForgejoActor[]=>{
+    const entries=JSON.parse(privateFile(config.documentActorsFile));check(Array.isArray(entries)&&entries.length>=2&&entries.length<=10,'INVALID_DOCUMENT_ACTORS');
+    check(new Set(entries.map(a=>a.worker)).size===entries.length&&new Set(entries.map(a=>a.login)).size===entries.length,'INVALID_DOCUMENT_ACTORS');
+    for(const a of entries)check(a&&typeof a.worker==='string'&&typeof a.login==='string'&&/^[\w.-]{1,100}$/.test(a.login)&&['chief','editor'].includes(a.role)&&typeof a.tokenFile==='string','INVALID_DOCUMENT_ACTORS');
+    check(entries.filter(a=>a.role==='chief'&&a.worker===binding.chief).length===1&&entries.some(a=>a.role==='editor'),'INVALID_DOCUMENT_ACTORS');
+    return entries.map(a=>({...a,token:()=>privateFile(a.tokenFile).trim()}));
+  };
+  const initialActors=documents?actors():undefined;
   const fence=controlled?new ForgejoFence(path.join(dataDir,'requests','owner.git'),{
     server:config.server,repository:binding.repository,login:config.controllerLogin,token:()=>privateFile(config.trackerTokenFile).trim(),ca:config.caFile
   },config.instance,binding.repositoryId,binding.owner.generation):undefined;
-  const protection=controlled?new ForgejoProtection(config.server,()=>privateFile(config.auditTokenFile).trim(),config.controllerLogin,config.administrativeOwner,undefined,config.organizationAudit):undefined;
-  const provider=new RequestForgejo(config.server,()=>privateFile(config.trackerTokenFile).trim(),fence?async b=>{
+  const protection=controlled?new ForgejoProtection(config.server,()=>privateFile(config.auditTokenFile).trim(),config.controllerLogin,config.administrativeOwner,undefined,config.organizationAudit,
+    initialActors?{chief:initialActors.find(a=>a.role==='chief')!.login,editors:initialActors.filter(a=>a.role==='editor').map(a=>a.login)}:undefined):undefined;
+  const ownership=fence?async(b:OfficeBinding)=>{
     await protection!.assert(b);await fence.assert();
-  }:undefined);
+  }:undefined;
+  const documentGit=documents?new DocumentGit(path.join(dataDir,'requests','documents.git'),{server:config.server,repository:binding.repository,login:config.controllerLogin,token:()=>privateFile(config.trackerTokenFile).trim(),ca:config.caFile}):undefined;
+  const provider=documents?new DocumentProvider(config.server,()=>privateFile(config.trackerTokenFile).trim(),ownership!,documentGit!,actors):new RequestForgejo(config.server,()=>privateFile(config.trackerTokenFile).trim(),ownership);
+  const publisher=documents?new SshPublisher(JSON.parse(privateFile(config.publisherFile)) as PublisherTarget):undefined;
+  const blobs=documents?new DocumentBlobs(path.join(dataDir,'requests','blobs')):undefined;
   const ledger=path.join(dataDir,'requests','operations.sqlite3');
   const store=controlled||existsSync(ledger)?new RequestStore(ledger,config.instance,!controlled):undefined;
   const directory=path.join(dataDir,'request-gateway');mkdirSync(directory,{recursive:true,mode:0o755});
@@ -72,7 +92,9 @@ export async function startRequestRuntime(dataDir:string, officeExists:(b:Office
     if(controlled)identities();
     if(fence){await protection!.assert(binding);await provider.auditLedger(binding,store!);await fence.claim();claimed=true;}
     const gates=controlled?{providerFence:true,providerGuards:true,allIngresses:true,recovery:true,policyMapping:true,distribution:true}:CLOSED_GATES;
-    const service=new OfficeRequests(config.instance,authority,bindings,provider,store,gates,Date.now,officePackageSource());
+    if(documents)await publisher!.inspect(binding,config.instance);
+    const documentFlow=documents?new DocumentWorkflow(store!,provider as DocumentProvider,binding,config.instance,blobs!,publisher!):undefined;
+    const service=new OfficeRequests(config.instance,authority,bindings,provider,store,gates,Date.now,officePackageSource(),documentFlow?()=>documentFlow:undefined);
     const executors=controlled?new RequestExecutors(store!,bindings,id=>service.workflow(id),identities,currentWorker!,row=>authority.receipt(row)):undefined;
     let running=false,stopped=false,pumping:Promise<void>|undefined;
     const failed=(id:string,error:unknown)=>{
@@ -91,6 +113,10 @@ export async function startRequestRuntime(dataDir:string, officeExists:(b:Office
           const payload=JSON.parse(effect.payload);
           await service.workflow(b.id).syncClarification(row.id,effect.id,()=>{check(!stopped,'STOPPING',503);authority.clarification(row,payload.authorization);}).catch(error=>failed(row.id,error));
         }
+        if(documentFlow&&store!.effects(row.id).some(e=>e.operation.startsWith('document-')&&e.state!=='done'))
+          await documentFlow.recover(row.id,(id,r)=>executors!.recoveryActor(id,r.office,r)).catch(error=>failed(row.id,error));
+        if(documentFlow&&store!.effects(row.id).some(e=>e.operation==='publish'&&e.state!=='done'))
+          await documentFlow.publish(row.id,()=>{check(!stopped,'STOPPING',503);authority.receipt(store!.get(row.id)!);}).catch(error=>failed(row.id,error));
         for(const effect of store!.effects(row.id).filter(e=>e.operation==='notify-chief'&&e.state==='prepared')) {
           const current=store!.get(row.id)!,payload=JSON.parse(effect.payload);
           try{new RequestNotifications(store!,b,notification!).deliver(current,effect,()=>{
@@ -111,7 +137,7 @@ export async function startRequestRuntime(dataDir:string, officeExists:(b:Office
         await pumping;await stoppingExecutors;await stoppingService;
         // An uncertain effect keeps the lease fenced. Recovery is an explicit operator action.
         try{
-          const drained=store&&!store.db.prepare("SELECT id FROM effects WHERE operation!='notify-chief' AND state IN ('started','uncertain') LIMIT 1").get();
+          const drained=store&&!store.db.prepare("SELECT id FROM effects WHERE operation NOT IN ('notify-chief','publish') AND state IN ('started','uncertain') LIMIT 1").get();
           if(fence&&drained)await fence.release(true);
         }finally{if(store?.db.open)store.close();}
       };

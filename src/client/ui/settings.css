@@ -41,3 +41,8 @@
 .volume input[type=range]::-moz-range-thumb { width: 18px; height: 18px; border-radius: 50%; border: 3px solid var(--ink); background: var(--paper); box-shadow: 0 2px 0 var(--ink); }
 .volume input[type=range]:focus-visible::-webkit-slider-thumb { border-color: var(--accent); }
 .volume.muted input[type=range], .volume.muted .vol-pct { opacity: .45; }
+.office-requests { display: grid; gap: 1rem; }
+.office-requests section { display: grid; gap: .75rem; border-top: 2px solid currentColor; padding-top: 1rem; }
+.office-requests label { display: grid; gap: .35rem; }
+.office-requests input, .office-requests textarea, .office-requests select { max-width: 100%; box-sizing: border-box; }
+.office-requests pre { overflow-wrap: anywhere; }

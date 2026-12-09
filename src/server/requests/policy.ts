@@ -1,10 +1,11 @@
 import { check, text,fields, LIMITS, type Policy, type OfficeBinding } from './contract.js';
 import { canonical, fingerprint } from './security.js';
+import { documentation } from './changes.js';
 
 export function policyHash(policy: Policy) { return fingerprint(canonical(policy)); }
 export function approvedPolicy(binding: OfficeBinding) {
   const p = binding.policy;
-  fields(p as unknown as Record<string,unknown>,['id','revision','guidance','approved','required','publication']);
+  fields(p as unknown as Record<string,unknown>,['id','revision','guidance','approved','required','publication','documentation']);
   check(binding.provider === 'forgejo' && Number.isSafeInteger(binding.repositoryId) && binding.repositoryId > 0, 'BINDING_UNSUPPORTED', 409);
   text(p.id, 100);
   check(typeof p.guidance === 'string', 'INVALID_POLICY_GUIDANCE', 409);
@@ -14,7 +15,9 @@ export function approvedPolicy(binding: OfficeBinding) {
   // independent of request text and artifact limits.
   text(p.guidance, LIMITS.policyBytes);
   check(p.approved === true && Number.isSafeInteger(p.revision) && p.revision > 0 &&
-    canonical(p.required) === canonical(['analysis', 'editing']) && p.publication === 'tracker-default-branch', 'POLICY_UNSUPPORTED', 409);
+    canonical(p.required) === canonical(['analysis', 'editing']) && ['tracker-default-branch','verified-git-target'].includes(p.publication), 'POLICY_UNSUPPORTED', 409);
+  if(p.publication==='verified-git-target')documentation(binding);
+  else check(p.documentation===undefined,'POLICY_UNSUPPORTED',409);
   return { ...p, hash: policyHash(p), obligations: [
     { id: 'chief-intake', enforcement: 'automatic' },
     { id: 'analysis', enforcement: 'authorized-attestation' },

@@ -1,5 +1,6 @@
 import { check, type OfficeBinding, type Provider, type RequestRow, type TrackerFacts } from './contract.js';
 import { policyHash } from './policy.js';
+import { documentation } from './changes.js';
 
 export type TrackerFreshness = 'current' | 'recorded' | 'unavailable' | 'unobserved';
 export interface TrackerObservation { facts?: TrackerFacts; freshness: TrackerFreshness }
@@ -44,6 +45,14 @@ export function requestCompletion(row: RequestRow, binding: OfficeBinding, obser
   }
   if (row.issue?.state !== 'closed' || row.execution !== 'stopped') return uncertain('CLOSURE_NOT_RECONCILED');
   const artifact = row.artifact, delivery = row.delivery;
+  if(binding.policy.publication==='verified-git-target'){
+    const policy=documentation(binding),changes=row.changes,receipt=row.publication?.receipt,approval=row.chiefApproval;
+    if(!changes||row.publication?.state!=='verified'||!receipt||receipt.merge!==row.pr?.merge||receipt.changeSet!==changes.digest||receipt.request!==row.id||
+      receipt.revision!==row.revision||receipt.attempt!==row.attempt||!approval||approval.actor!==binding.chief||approval.actor===row.pr?.openedBy||
+      approval.sha!==changes.sha||approval.revision!==row.revision||approval.policyHash!==row.policyHash||
+      !(['writing','analysis','editing'] as const).every(stage=>new Set(row.approvals.filter(a=>a.stage===stage&&a.sha===changes.sha&&a.revision===row.revision&&a.policyHash===row.policyHash).map(a=>a.actor)).size>=policy.reviewers[stage]))
+      return uncertain('TARGET_PUBLICATION_EVIDENCE_CONFLICT');
+  }
   const reviewed = binding.policy.required.every(stage => row.approvals.some(a => a.stage === stage &&
     a.revision === row.revision && a.policyHash === row.policyHash && a.sha === artifact?.sha));
   if (!artifact || row.acceptedBy !== binding.chief || row.pr?.state !== 'merged' || row.pr.sha !== artifact.sha ||

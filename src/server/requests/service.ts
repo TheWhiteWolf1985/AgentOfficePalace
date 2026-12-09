@@ -16,7 +16,8 @@ export class OfficeRequests {
   failClosed(){this.failure='PERSISTENCE_UNAVAILABLE';}
   constructor(readonly instance: string, private authority: RequestAuthority, private bindings: OfficeBinding[],
     private provider: Provider, private store?: RequestStore, private gates: Gates = CLOSED_GATES, private now = Date.now,
-    private software: {version:string;commit:string|null} = {version:'development-unqualified',commit:null}) {
+    private software: {version:string;commit:string|null} = {version:'development-unqualified',commit:null},
+    private workflowFactory?:(binding:OfficeBinding)=>RequestWorkflow) {
     check(new Set(bindings.map(b=>b.id)).size===bindings.length,'DUPLICATE_OFFICE');
     for(const b of bindings){
       check(/^[a-z0-9][a-z0-9_-]{0,99}$/.test(b.id),'INVALID_OFFICE');text(b.name,100);text(b.chief,100);
@@ -44,7 +45,7 @@ export class OfficeRequests {
     if(op==='identity') {
       fields(a,[]);check(p.grant.actions.includes('discover'),'NOT_FOUND',404);
       return {instance:this.instance,contract:CONTRACT,software:this.software,runtimeFailure:this.failure??null,capabilities:{read:true,mutations:!this.failure&&!!this.store&&Object.values(this.gates).every(v=>v===true)},
-        profiles:['tracker-documentation-v1'],providers:['forgejo'],nativeRequests:false,allowedActions:p.grant.actions,
+        profiles:[...new Set(this.bindings.map(b=>b.policy.publication==='verified-git-target'?'tracker-documentation-v2':'tracker-documentation-v1'))],providers:['forgejo'],nativeRequests:false,allowedActions:p.grant.actions,
         artifact:{format:'markdown',path:'documents/<request-id>.md',maxBytes:LIMITS.maxText},recoveryInventoryLimit:100,
         limits:LIMITS,unmetGates:Object.entries(this.gates).filter(([,v])=>!v).map(([k])=>k)};
     }
@@ -96,7 +97,7 @@ export class OfficeRequests {
       const note=text(a.text),key=text(a.key,100);check(Number.isSafeInteger(a.sequence),'REVISION_REQUIRED');
       auth();const result=this.store!.amend(canonical([this.instance,b.id,p.subject,'clarify',r.id]),key,{note,sequence:a.sequence},r.id,a.sequence as number,
         row=>{
-          check(!row.delivery&&row.clarifications.length<100,'CLARIFICATION_NOT_AVAILABLE',409);
+          check(!row.delivery&&!row.publication&&row.pr?.state!=='merged'&&row.clarifications.length<100,'CLARIFICATION_NOT_AVAILABLE',409);
           row.clarifications.push({by:p.subject,text:note,at:this.now()});row.revision++;row.approvals=[];
           if(row.acceptedBy){row.execution='stopped';row.anomaly='CLARIFICATION_REQUIRES_REVIEW';}
           this.store!.enqueue(row.id,'clarify',{authorization:p.id,subject:p.subject,note,revision:row.revision});
@@ -108,6 +109,6 @@ export class OfficeRequests {
   }
   workflow(office: string) {
     this.mutable();const b=this.bindings.find(b=>b.id===office);check(b&&b.owner.instance===this.instance,'OWNER_UNVERIFIED',409);
-    return new RequestWorkflow(this.store!,this.provider,b,this.instance,this.now);
+    return this.workflowFactory?.(b)??new RequestWorkflow(this.store!,this.provider,b,this.instance,this.now);
   }
 }

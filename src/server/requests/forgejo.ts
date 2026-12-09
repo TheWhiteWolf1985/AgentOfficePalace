@@ -5,15 +5,15 @@ import type { RequestStore } from './store.js';
 
 /** Pinned destination, redirects forbidden. Read token belongs to this backend, never to the adapter. */
 export class RequestForgejo implements Provider {
-  constructor(private server: string, private token: ()=>string, private owner?: (b:OfficeBinding,instance:string)=>Promise<void>,
-    private fetcher: typeof fetch = fetch) {
+  constructor(protected server: string, protected token: ()=>string, protected owner?: (b:OfficeBinding,instance:string)=>Promise<void>,
+    protected fetcher: typeof fetch = fetch) {
     const url=new URL(server);check(url.protocol==='https:'&&!url.username&&!url.password&&!url.search&&!url.hash&&url.pathname==='/','INVALID_TRACKER_SERVER');
   }
-  private async api(b: OfficeBinding, suffix: string, method='GET', body?:object,missing=false):Promise<any> {
+  protected async api(b: OfficeBinding, suffix: string, method='GET', body?:object,missing=false,credential?:()=>string):Promise<any> {
     check(b.server===this.server&&/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(b.repository),'TRACKER_BINDING_MISMATCH');
     if(method!=='GET')authorizeRequestEffect(b);
     const response=await this.fetcher(new URL('/api/v1/repos/'+b.repository+suffix,this.server),{
-      method,headers:{Authorization:'token '+this.token(),'Content-Type':'application/json'},redirect:'error',
+      method,headers:{Authorization:'token '+(credential??this.token)(),'Content-Type':'application/json'},redirect:'error',
       signal:AbortSignal.timeout(LIMITS.timeoutMs),...(body?{body:JSON.stringify(body)}:{})});
     if(missing&&method==='GET'&&response.status===404){await response.body?.cancel();return undefined;}
     check(response.ok,'TRACKER_UNAVAILABLE',503);
@@ -135,7 +135,7 @@ export class RequestForgejo implements Provider {
   /** Startup/restore is read-only until remote effects are accounted for by the retained ledger. */
   async auditLedger(b:OfficeBinding,store:RequestStore) {
     const known=store.audit(b.id),byId=new Map(known.map(item=>[item.row.id,item]));
-    check(known.every(item=>item.effects.every(e=>e.operation==='notify-chief'||e.state!=='started'&&e.state!=='uncertain')),'RECOVERY_REQUIRED',409);
+    check(known.every(item=>item.effects.every(e=>e.operation==='notify-chief'||b.policy.publication==='verified-git-target'&&e.operation==='publish'||e.state!=='started'&&e.state!=='uncertain')),'RECOVERY_REQUIRED',409);
     const pages=async(suffix:string)=>{
       const result:any[]=[];
       for(let page=1;page<=3;page++) {

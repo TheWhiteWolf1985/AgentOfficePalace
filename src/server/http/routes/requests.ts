@@ -1,6 +1,6 @@
 import type { Route } from '../router.js';
 import { readBody,sameOrigin,isSecure,send } from '../util.js';
-import { OPERATIONS,RequestError,check,object,fields,type Operation } from '../../requests/contract.js';
+import { OPERATIONS,LIMITS,RequestError,check,object,fields,type Operation } from '../../requests/contract.js';
 import { redact } from '../../requests/http.js';
 
 /** Named browser account explicitly provisioned with requester scopes. Shared password is insufficient. */
@@ -15,6 +15,6 @@ export const requestsRoute:Route={path:'/api/requests/command',auth:'session',me
     const account=session.account.id;
     const result=redact(await ctx.requestServices.service.browser(body.operation as Operation,body.arguments??{},account,
       ()=>!!ctx.accounts.get(account)&&ctx.auth.fromRequest(req)?.account?.id===account));
-    check(Buffer.byteLength(JSON.stringify(result))<=65536,'RESPONSE_LIMIT',503);send(res,200,result);
+    check(Buffer.byteLength(JSON.stringify(result))<=LIMITS.responseBytes,'RESPONSE_LIMIT',503);send(res,200,result);
   }catch(error){send(res,error instanceof RequestError?error.status:503,{error:error instanceof RequestError?error.code:'REQUESTS_UNAVAILABLE'});}
 }};

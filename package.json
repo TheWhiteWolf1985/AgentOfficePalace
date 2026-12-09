@@ -60,6 +60,6 @@
   },
   "agentOfficeConfigurationSchema": 7,
   "agentOfficeRequestContract": 1,
-  "agentOfficeOperationalSchema": 1,
+  "agentOfficeOperationalSchema": 2,
   "agentOfficeControlledRequests": true
 }

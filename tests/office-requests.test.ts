@@ -118,7 +118,7 @@ test('provider transfer fences previous generation; clones with default gates ca
 test('new schema is rejected and backup opens with exact records',async t=>{
   const f=requestFixture(t),r=await f.submit();const copy=path.join(f.dir,'snapshot.sqlite3');await f.store.backup(copy);
   const restore=new RequestStore(copy,f.instance);assert.equal(restore.get(r.request)?.id,r.request);restore.close();
-  f.store.db.pragma('user_version=2');assert.throws(()=>new RequestStore(f.file,f.instance),/OPERATIONAL_SCHEMA_INCOMPATIBLE/);
+  f.store.db.pragma('user_version=99');assert.throws(()=>new RequestStore(f.file,f.instance),/OPERATIONAL_SCHEMA_INCOMPATIBLE/);
 });
 test('authorization rechecked after awaited tracker read and before delivery disclosure',async t=>{
   const f=requestFixture(t),r=await f.submit();await f.service.workflow('documents').register(r.request,()=>{});

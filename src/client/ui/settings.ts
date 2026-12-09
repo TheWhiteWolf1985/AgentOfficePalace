@@ -15,6 +15,7 @@ import { choiceRow } from './settings-rows';
 import { languageSelect } from './language';
 import { floorManagementPanel } from './floor-management';
 import { officePackagePanel } from './office-package';
+import { officeRequestsPanel } from './office-requests';
 import { connectionsPanel } from './connections';
 import { PANES, type SettingsPane } from './settings-panes';
 import { updatesPanel, updatesTitle } from './software-updates';
@@ -470,6 +471,7 @@ export function openSettings(net: Net, settings: Settings, onChange: (s: Setting
   const plugins = store.me.admin ? pluginsPanel() : undefined;
   const floors = store.me.admin ? floorManagementPanel() : undefined;
   const officeTransfer = store.me.admin ? officePackagePanel() : undefined;
+  const requests=store.me.account?officeRequestsPanel():undefined;
   const managementActions = h('div.agent-management-actions');
   const management = store.me.admin ? agentManagementPanel(managementActions, true) : undefined;
   const receptionSign = receptionSignPanel();
@@ -480,6 +482,7 @@ export function openSettings(net: Net, settings: Settings, onChange: (s: Setting
     ],
     floors: [floors?.element ?? h('p', {}, uiText('Administrator access required'))],
     'office-transfer': [officeTransfer?.element ?? h('p', {}, uiText('Administrator access required'))],
+    requests:[requests?.element??h('p',{},'Accedi con un account personale autorizzato.')],
     connections: [connections?.element ?? h('p', {}, uiText('Administrator access required'))],
     updates: updates ? [updates.element] : [],
     plugins: [plugins?.element ?? h('p', {}, uiText('Administrator access required'))],
@@ -519,7 +522,8 @@ export function openSettings(net: Net, settings: Settings, onChange: (s: Setting
   const nav = h('nav.settings-nav', { role: 'tablist', 'aria-orientation': 'vertical', 'aria-label': uiText('Settings') });
   const tabs = new Map<SettingsPane, HTMLButtonElement>();
   const bodies = new Map<SettingsPane, HTMLElement>();
-  const visiblePanes = updates ? [...PANES, { id: 'updates' as const, icon: '⬇️', label: updatesTitle(), blurb: '' }] : PANES;
+  const availablePanes=PANES.filter(p=>p.id!=='requests'||!!requests);
+  const visiblePanes = updates ? [...availablePanes, { id: 'updates' as const, icon: '⬇️', label: updatesTitle(), blurb: '' }] : availablePanes;
   for (const p of visiblePanes) {
     const tab = h('button.settings-tab', { type: 'button', role: 'tab', onclick: () => show(p.id) }, h('span.icon', { 'aria-hidden': 'true' }, p.icon), h('span', {}, p.label)) as HTMLButtonElement;
     tabs.set(p.id, tab);
@@ -528,10 +532,11 @@ export function openSettings(net: Net, settings: Settings, onChange: (s: Setting
   }
   const show = (id: SettingsPane) => {
     lastPane = id;
-    apply.element.hidden = ['atrium-logo', 'connections', 'management', 'floors', 'office-transfer', 'plugins', 'updates'].includes(id);
+    apply.element.hidden = ['atrium-logo', 'connections', 'management', 'floors', 'office-transfer', 'plugins', 'updates', 'requests'].includes(id);
     managementActions.hidden = id !== 'management';
     if (id === 'floors') floors?.load();
     if (id === 'office-transfer') officeTransfer?.load();
+    if(id==='requests')requests?.load();
     if (id === 'updates') updates?.load(); else updates?.dispose();
     if (id === 'plugins') void plugins?.load();
     if (id === 'management') management?.load();

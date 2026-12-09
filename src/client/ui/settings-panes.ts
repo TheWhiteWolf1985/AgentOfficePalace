@@ -1,7 +1,7 @@
 import { t as uiText } from '../../shared/i18n';
 
 /** The categories down the side of ⚙️ Settings. */
-export type SettingsPane = 'you' | 'language' | 'graphics' | 'sound' | 'notify' | 'building' | 'atrium-logo' | 'workers' | 'connections' | 'management' | 'floors' | 'office-transfer' | 'plugins' | 'updates';
+export type SettingsPane = 'you' | 'language' | 'graphics' | 'sound' | 'notify' | 'building' | 'atrium-logo' | 'workers' | 'connections' | 'management' | 'floors' | 'office-transfer' | 'plugins' | 'updates' | 'requests';
 
 export const PANES: { id: SettingsPane; icon: string; label: string; blurb: string }[] = [
   { id: 'language', icon: '🌐', label: uiText('Language'), blurb: uiText('Choose the language of this interface.') },
@@ -12,6 +12,7 @@ export const PANES: { id: SettingsPane; icon: string; label: string; blurb: stri
   { id: 'building', icon: '🏢', label: uiText('Building'), blurb: uiText('The sky and where new floors are cloned.') },
   { id: 'floors', icon: '🗂️', label: uiText('Floor management'), blurb: uiText('Office repositories and workspace folders.') },
   { id: 'office-transfer', icon: '📦', label: uiText('Import/Export'), blurb: uiText('Transfer office configurations between installations.') },
+  { id: 'requests', icon: '📨', label: 'Incarichi', blurb: 'Richieste, regole dell’ufficio e consegne associate al tuo account.' },
   { id: 'atrium-logo', icon: '🖼️', label: uiText('Atrium logo'), blurb: uiText('Centered text or your company logo, visible to everyone in the building.') },
   { id: 'workers', icon: '🤖', label: uiText('Workers'), blurb: uiText('What workers start on, how many run at once, when they go home and what the office tells them.') },
   { id: 'management', icon: '👥', label: uiText('Agent management'), blurb: uiText('Individual agents, properties and repository identities across all offices.') },

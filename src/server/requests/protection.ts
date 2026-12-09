@@ -3,7 +3,7 @@ import { check, LIMITS, type OfficeBinding } from './contract.js';
 /** Read-only audit credential of a dedicated, non-admin, single-repository owner. */
 export class ForgejoProtection {
   constructor(private server:string,private auditToken:()=>string,private controller:string,private administrativeOwner:string,
-    private fetcher:typeof fetch=fetch,private organization?:{auditor:string;owners:string[]}) {}
+    private fetcher:typeof fetch=fetch,private organization?:{auditor:string;owners:string[]},private documentActors?:{chief:string;editors:string[]}) {}
   private async get(b:OfficeBinding,suffix:string,global=false):Promise<any> {
     check(b.server===this.server&&/^[\w.-]+\/[\w.-]+$/.test(b.repository),'TRACKER_BINDING_MISMATCH');
     const response=await this.fetcher(new URL('/api/v1'+(global?suffix:'/repos/'+b.repository+suffix),this.server),{
@@ -51,12 +51,20 @@ export class ForgejoProtection {
         check(permission.permission==='write','UNGUARDED_PROVIDER_WRITER',409);writers.push(user.login);
       }
     }
-    check(writers.length===1&&writers[0]===this.controller,
+    const expected=this.documentActors?[this.controller,this.documentActors.chief,...this.documentActors.editors]:[this.controller];
+    check(new Set(expected).size===expected.length&&JSON.stringify([...writers].sort())===JSON.stringify([...expected].sort()),
       'UNGUARDED_PROVIDER_WRITER',409);
     const protections=await this.get(b,'/branch_protections');
     check(Array.isArray(protections)&&protections.length===2,'UNSAFE_BRANCH_PROTECTION',409);
     for(const branch of [repo.default_branch,'aop-control']) {
       const rule=protections.find(r=>(r.rule_name??r.branch_name)===branch);
+      if(this.documentActors&&branch===repo.default_branch){
+        check(rule&&!rule.enable_push&&rule.enable_merge_whitelist&&rule.apply_to_admins&&
+          JSON.stringify(rule.merge_whitelist_usernames)===JSON.stringify([this.documentActors.chief])&&!rule.merge_whitelist_teams?.length&&
+          rule.required_approvals===1&&rule.enable_approvals_whitelist&&JSON.stringify(rule.approvals_whitelist_username)===JSON.stringify([this.documentActors.chief])&&
+          !rule.approvals_whitelist_teams?.length&&rule.dismiss_stale_approvals&&rule.block_on_rejected_reviews&&rule.block_on_outdated_branch,
+          'UNSAFE_DOCUMENT_BRANCH_PROTECTION',409);continue;
+      }
       check(rule&&rule.enable_push&&rule.enable_push_whitelist&&rule.enable_merge_whitelist&&rule.apply_to_admins&&
         JSON.stringify(rule.push_whitelist_usernames)===JSON.stringify([this.controller])&&
         JSON.stringify(rule.merge_whitelist_usernames)===JSON.stringify([this.controller])&&

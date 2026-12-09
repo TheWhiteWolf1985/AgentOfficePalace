@@ -22,7 +22,7 @@ def prepare(data, target, controlled=False, backup=True):
         raise ValueError('La release non supporta gli incarichi controllati: downgrade bloccato')
     with closing(sqlite3.connect(file.as_uri() + '?mode=ro', uri=True)) as db:
         version = db.execute('pragma user_version').fetchone()[0]
-        if version != supported or db.execute('pragma quick_check').fetchall() != [('ok',)]:
+        if not (version == supported or version == 1 and supported == 2) or db.execute('pragma quick_check').fetchall() != [('ok',)]:
             raise ValueError('Schema o integrita del registro incarichi non compatibili')
         if db.execute("select id from effects where state in ('started','uncertain') limit 1").fetchone():
             raise ValueError('Riconciliare gli effetti incerti prima di aggiornare o ripristinare')

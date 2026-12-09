@@ -8,25 +8,25 @@ import { observeRequestTracker } from './completion.js';
 export interface Executor { id: string; office: string; role: 'chief' | 'analyst' | 'editor' | 'writer'; authorized: () => boolean }
 /** Called by trusted application services, never exposed as an external MCP operation. */
 export class RequestWorkflow {
-  constructor(private store: RequestStore, private provider: Provider, private binding: OfficeBinding, private instance: string, private now = Date.now) {}
+  constructor(protected store: RequestStore, protected provider: Provider, protected binding: OfficeBinding, protected instance: string, protected now = Date.now) {}
   async assertOwner(){await this.provider.assertOwner(this.binding,this.instance);}
   async trackerObservation(row:RequestRow){return observeRequestTracker(this.provider,this.binding,row);}
   async readArtifact(artifact:NonNullable<RequestRow['artifact']>) {
     check(this.provider.readArtifact,'ARTIFACT_CONTENT_UNAVAILABLE',409);return this.provider.readArtifact(this.binding,artifact);
   }
-  private row(id: string) { const r=this.store.get(id);check(r && r.office===this.binding.id,'NOT_FOUND',404);return r; }
-  private actor(actor: Executor, role?: Executor['role']) {
+  protected row(id: string) { const r=this.store.get(id);check(r && r.office===this.binding.id,'NOT_FOUND',404);return r; }
+  protected actor(actor: Executor, role?: Executor['role']) {
     check(actor.authorized() && actor.office===this.binding.id && (!role || actor.role===role),'FORBIDDEN',403);
     if (role==='chief') check(actor.id===this.binding.chief,'FORBIDDEN',403);
   }
-  private effectActor(id:string,sequence:number,actor:Executor,role?:Executor['role']) {
+  protected effectActor(id:string,sequence:number,actor:Executor,role?:Executor['role']) {
     this.actor(actor,role);check(this.row(id).sequence===sequence,'REVISION_CONFLICT',409);
   }
-  private current(r: RequestRow) {
+  protected current(r: RequestRow) {
     check(!r.anomaly && r.policyHash===policyHash(this.binding.policy),'RECONCILIATION_REQUIRED',409);
     check(r.issue?.state==='open','TRACKER_NOT_OPEN',409);
   }
-  private async fresh(r:RequestRow) {
+  protected async fresh(r:RequestRow) {
     check(r.issue,'NOT_REGISTERED',409);const issue=await this.provider.issue(this.binding,r.issue.number);
     check(issue.issueId===r.issue.issueId&&issue.repositoryId===this.binding.repositoryId&&issue.server===this.binding.server,'TRACKER_BINDING_MISMATCH',409);
     check(issue.state==='open','TRACKER_NOT_OPEN',409);

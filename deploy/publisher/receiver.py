@@ -1,0 +1,272 @@
+"""Fixed publisher protocol for a dedicated non-root Git checkout owner. No shell API."""
+import argparse
+import base64
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import selectors
+import sqlite3
+import stat
+import subprocess
+import sys
+import time
+import unicodedata
+
+MAX_INPUT = 65536
+MAX_FILES = 32
+MAX_FILE = 1048576
+MAX_TOTAL = 4194304
+
+
+class Closed(Exception):
+    pass
+
+
+def require(value, code):
+    if not value:
+        raise Closed(code)
+
+
+def canonical(value):
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(',', ':'))
+
+
+def digest(value):
+    return hashlib.sha256(value if isinstance(value, bytes) else canonical(value).encode()).hexdigest()
+
+
+def private_file(path):
+    path = Path(path)
+    s = path.lstat()
+    require(s.st_uid == os.getuid() and stat.S_ISREG(s.st_mode) and not s.st_mode & 0o077 and s.st_size <= 262144, 'PRIVATE_CONFIGURATION_REQUIRED')
+    return path.read_text()
+
+
+def safe_path(value):
+    require(isinstance(value, str) and 0 < len(value.encode()) <= 512 and
+            unicodedata.normalize('NFC', value) == value and
+            not value.startswith(('/', '.')) and not re.search(r'[\\\x00-\x1f\x7f:]', value) and
+            all(p not in ('', '.', '..', '.git', '.ssh', '.codex', '.agents') for p in value.split('/')), 'INVALID_DOCUMENT_PATH')
+
+
+def matching(value, rules):
+    return any(value.startswith(r) if r.endswith('/') else value == r for r in rules)
+
+
+def git(repo, args, env, limit=4194304):
+    child = subprocess.Popen(['git', '-C', str(repo), *args], stdin=subprocess.DEVNULL,
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
+    selector = selectors.DefaultSelector()
+    selector.register(child.stdout, selectors.EVENT_READ, True)
+    selector.register(child.stderr, selectors.EVENT_READ, False)
+    output = bytearray()
+    deadline = time.monotonic() + 30
+    try:
+        while selector.get_map():
+            require(time.monotonic() < deadline, 'TARGET_GIT_TIMEOUT')
+            for key, _ in selector.select(0.2):
+                chunk = os.read(key.fileobj.fileno(), 65536)
+                if not chunk:
+                    selector.unregister(key.fileobj)
+                elif key.data:
+                    output.extend(chunk)
+                    require(len(output) <= limit, 'TARGET_OUTPUT_LIMIT')
+        require(child.wait(timeout=2) == 0, 'TARGET_GIT_REJECTED')
+        return bytes(output)
+    finally:
+        selector.close()
+        if child.poll() is None:
+            child.kill()
+            child.wait()
+        child.stdout.close()
+        child.stderr.close()
+
+
+class Receiver:
+    def __init__(self, config, runner=git):
+        self.cfg = config
+        require(config.get('version') == 1 and os.getuid() != 0, 'DEDICATED_NON_ROOT_OWNER_REQUIRED')
+        require(re.fullmatch(r'[a-z0-9][a-z0-9_-]{0,99}', config.get('id', '')) is not None, 'INVALID_TARGET')
+        self.repo = Path(config['checkout'])
+        self.state = Path(config['state'])
+        require(self.repo.is_absolute() and self.repo.resolve() == self.repo and self.state.is_absolute() and
+                self.state.resolve() == self.state and not self.state.is_relative_to(self.repo), 'INVALID_TARGET_PATH')
+        require(re.fullmatch(r'https://[^/@\s?#]+/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\.git', config['remote']) is not None, 'INVALID_TARGET_REMOTE')
+        require(re.fullmatch(r'[A-Za-z0-9_-][A-Za-z0-9_./-]{0,150}', config['branch']) is not None and '..' not in config['branch'], 'INVALID_TARGET_BRANCH')
+        self.scope = {k: config[k] for k in ['allowed', 'protected', 'maxFiles', 'maxFileBytes', 'maxTotalBytes']}
+        require(0 < config['maxFiles'] <= MAX_FILES and 0 < config['maxFileBytes'] <= MAX_FILE and 0 < config['maxTotalBytes'] <= MAX_TOTAL, 'INVALID_TARGET_LIMIT')
+        require(config['allowed'] and len(config['allowed']) <= 128 and len(config['protected']) <= 128, 'INVALID_TARGET_SCOPE')
+        for rule in config['allowed'] + config['protected']:
+            safe_path(rule.rstrip('/'))
+        self.run = runner
+        self.env = {k: os.environ[k] for k in ['PATH', 'HOME', 'LANG'] if k in os.environ}
+        options = [('credential.helper', ''), ('core.hooksPath', '/dev/null'), ('http.followRedirects', 'false'),
+                   ('http.sslVerify', 'true'), ('core.autocrlf', 'false'), ('core.fsmonitor', 'false')]
+        if config.get('tokenFile'):
+            token = private_file(config['tokenFile']).strip()
+            require(0 < len(token) <= 1024 and '\n' not in token, 'INVALID_READ_CREDENTIAL')
+            options.append(('http.extraHeader', 'Authorization: Basic ' + base64.b64encode((config['login'] + ':' + token).encode()).decode()))
+        if config.get('caFile'):
+            options.append(('http.sslCAInfo', config['caFile']))
+        for i, (k, v) in enumerate(options):
+            self.env['GIT_CONFIG_KEY_' + str(i)] = k
+            self.env['GIT_CONFIG_VALUE_' + str(i)] = v
+        self.env.update(GIT_CONFIG_COUNT=str(len(options)), GIT_CONFIG_GLOBAL='/dev/null', GIT_CONFIG_NOSYSTEM='1', GIT_TERMINAL_PROMPT='0')
+
+    def command(self, *args, limit=4194304):
+        return self.run(self.repo, list(args), self.env, limit)
+
+    def custody(self):
+        # This enforces filesystem custody against other non-administrative UIDs.
+        # Provisioning must also reserve this service UID for the forced command;
+        # root and independently privileged writers remain outside that guarantee.
+        for directory in [self.repo, self.state]:
+            require(directory.is_dir() and directory.stat().st_uid == os.getuid() and not directory.stat().st_mode & 0o022, 'TARGET_NOT_EXCLUSIVE')
+        require(not self.state.stat().st_mode & 0o077, 'PRIVATE_STATE_REQUIRED')
+        for directory, folders, files in os.walk(self.repo, followlinks=False):
+            for name in folders + files:
+                s = (Path(directory) / name).lstat()
+                require(s.st_uid == os.getuid() and not s.st_mode & 0o022 and
+                        (stat.S_ISDIR(s.st_mode) or stat.S_ISREG(s.st_mode)), 'TARGET_NOT_EXCLUSIVE')
+        require((self.repo / '.git').is_dir() and not (self.repo / '.git').is_symlink(), 'TARGET_CHECKOUT_REQUIRED')
+        require(self.command('config', '--get', 'remote.origin.url').decode().strip() == self.cfg['remote'], 'TARGET_REMOTE_MISMATCH')
+        require(self.command('symbolic-ref', 'HEAD').decode().strip() == 'refs/heads/' + self.cfg['branch'], 'TARGET_BRANCH_MISMATCH')
+        # Reject executable local Git extensions even if no selected file changes them.
+        raw = self.command('config', '--local', '--list').decode()
+        require(not re.search(r'(?im)^(filter\.|alias\.|include\.|includeif\.|core\.sshcommand=|core\.fsmonitor=(?!false$))', raw), 'UNSAFE_TARGET_GIT_CONFIG')
+
+    def head(self):
+        return self.command('rev-parse', 'HEAD').decode().strip()
+
+    def clean(self):
+        require(not self.command('status', '--porcelain=v1', '-z', '--untracked-files=all'), 'TARGET_DIRTY')
+
+    def physical(self, files):
+        result = []
+        for f in files:
+            path = self.repo / f['path']
+            for parent in [path, *path.parents]:
+                if parent == self.repo:
+                    break
+                require(not parent.is_symlink(), 'TARGET_SYMLINK')
+            require(path.is_file() and path.stat().st_size == f['bytes'], 'TARGET_FILE_MISMATCH')
+            require(digest(path.read_bytes()) == f['after'], 'TARGET_FILE_MISMATCH')
+            result.append({'path': f['path'], 'sha256': f['after']})
+        return result
+
+    def validate(self, job):
+        require(set(job) == {'version', 'target', 'instance', 'office', 'request', 'revision', 'attempt', 'repositoryId', 'base', 'merge', 'changeSet', 'files'}, 'INVALID_PUBLICATION_JOB')
+        require(job['version'] == 1 and job['target'] == self.cfg['id'] and job['instance'] == self.cfg['instance'] and
+                job['office'] == self.cfg['office'] and job['repositoryId'] == self.cfg['repositoryId'], 'TARGET_BINDING_MISMATCH')
+        require(re.fullmatch(r'[a-f0-9-]{36}', job['request']) and all(type(job[k]) is int and job[k] > 0 for k in ['revision', 'attempt']), 'INVALID_PUBLICATION_JOB')
+        require(all(re.fullmatch(r'[a-f0-9]{40,64}', job[k]) for k in ['base', 'merge']) and re.fullmatch(r'[a-f0-9]{64}', job['changeSet']), 'INVALID_PUBLICATION_JOB')
+        files = job['files']
+        require(type(files) is list and 0 < len(files) <= self.cfg['maxFiles'], 'CHANGESET_FILE_LIMIT')
+        names = set()
+        for f in files:
+            require(set(f) == {'path', 'operation', 'before', 'after', 'bytes'}, 'INVALID_CHANGED_FILE')
+            safe_path(f['path'])
+            require(f['path'].lower().endswith('.md') and matching(f['path'], self.cfg['allowed']) and
+                    not matching(f['path'], self.cfg['protected']) and f['path'].split('/')[-1].lower() not in ['agents.md', 'office_rules.md', 'second_brain.md'], 'DOCUMENT_PATH_FORBIDDEN')
+            require(f['path'].lower() not in names, 'DUPLICATE_DOCUMENT_PATH')
+            names.add(f['path'].lower())
+            require((f['operation'] == 'create' and f['before'] is None or f['operation'] == 'update' and isinstance(f['before'], str) and re.fullmatch(r'[a-f0-9]{64}', f['before'])) and
+                    re.fullmatch(r'[a-f0-9]{64}', f['after']) and type(f['bytes']) is int and 0 <= f['bytes'] <= self.cfg['maxFileBytes'], 'INVALID_CHANGED_FILE')
+        require(sum(f['bytes'] for f in files) <= self.cfg['maxTotalBytes'], 'CHANGESET_BYTE_LIMIT')
+        require(files == sorted(files, key=lambda x: x['path'].encode('utf-8')) and digest({'version': 1, 'base': job['base'], 'files': files}) == job['changeSet'], 'CHANGESET_DIGEST_MISMATCH')
+
+    def apply(self, operation, job=None):
+        self.custody()
+        if operation == 'inspect':
+            self.clean()
+            return {'version': 1, 'target': self.cfg['id'], 'instance': self.cfg['instance'], 'office': self.cfg['office'],
+                    'repositoryId': self.cfg['repositoryId'], 'remote': self.cfg['remote'], 'branch': self.cfg['branch'],
+                    'scopeDigest': digest(self.scope), 'head': self.head(), 'exclusive': 'dedicated-owner'}
+        require(operation in ['publish', 'verify'], 'UNSUPPORTED_PUBLISHER_OPERATION')
+        self.validate(job)
+        key = job['request'] + ':' + str(job['revision']) + ':' + str(job['attempt']) + ':' + job['merge']
+        with sqlite3.connect(self.state / 'publications.sqlite3') as db:
+            db.execute('pragma synchronous=FULL')
+            db.execute('create table if not exists jobs(id text primary key,fingerprint text not null,receipt text)')
+            row = db.execute('select fingerprint,receipt from jobs where id=?', (key,)).fetchone()
+            require(not row or row[0] == digest(job), 'PUBLICATION_KEY_CONFLICT')
+            self.clean()
+            current = self.head()
+            require(current in [job['base'], job['merge']], 'TARGET_DIVERGED')
+            self.command('fetch', '--no-tags', 'origin', 'refs/heads/' + self.cfg['branch'])
+            require(self.command('rev-parse', 'FETCH_HEAD').decode().strip() == job['merge'], 'REMOTE_ADVANCED')
+            if operation == 'verify':
+                require(row and row[1] and current == job['merge'], 'PUBLICATION_NOT_VERIFIED')
+                self.physical(job['files'])
+                return json.loads(row[1])
+            if not row:
+                db.execute('insert into jobs values(?,?,NULL)', (key, digest(job)))
+                db.commit()
+            raw = self.command('diff', '--raw', '--no-abbrev', '--no-renames', '-z', job['base'], job['merge']).split(b'\0')
+            actual = []
+            for i in range(0, len(raw) - 1, 2):
+                fields = raw[i].decode().split()
+                require(len(fields) == 5 and fields[1] == '100644' and
+                        (fields[4] == 'A' and fields[0] == ':000000' or fields[4] == 'M' and fields[0] == ':100644'), 'UNSUPPORTED_TARGET_CHANGE')
+                name = raw[i + 1].decode('utf-8', errors='strict')
+                actual.append((name, 'create' if fields[4] == 'A' else 'update'))
+            require(sorted(actual, key=lambda x: x[0].encode('utf-8')) == [(f['path'], f['operation']) for f in job['files']], 'TARGET_CHANGESET_MISMATCH')
+            for f in job['files']:
+                after = self.command('show', job['merge'] + ':' + f['path'], limit=self.cfg['maxFileBytes'])
+                require(len(after) == f['bytes'] and digest(after) == f['after'], 'TARGET_CHANGESET_MISMATCH')
+                if f['operation'] == 'update':
+                    require(digest(self.command('show', job['base'] + ':' + f['path'], limit=self.cfg['maxFileBytes'])) == f['before'], 'TARGET_BASE_MISMATCH')
+                if current == job['base']:
+                    local = self.repo / f['path']
+                    require(not local.is_symlink(), 'TARGET_SYMLINK')
+                    if f['operation'] == 'create':
+                        require(not local.exists(), 'TARGET_LOCAL_CONFLICT')
+                    else:
+                        require(local.is_file() and digest(local.read_bytes()) == f['before'], 'TARGET_BASE_MISMATCH')
+            if current == job['base']:
+                self.command('merge', '--ff-only', '--no-overwrite-ignore', job['merge'])
+            require(self.head() == job['merge'], 'TARGET_SHA_MISMATCH')
+            self.clean()
+            files = self.physical(job['files'])
+            if row and row[1]:
+                return json.loads(row[1])
+            receipt = {'version': 1, 'target': self.cfg['id'], 'request': job['request'], 'revision': job['revision'], 'attempt': job['attempt'],
+                       'base': job['base'], 'merge': job['merge'], 'changeSet': job['changeSet'], 'files': files, 'verifiedAt': int(time.time() * 1000)}
+            receipt['digest'] = digest(receipt)
+            db.execute('update jobs set receipt=? where id=?', (canonical(receipt), key))
+            db.commit()
+            return receipt
+
+
+def serve(config_file, payload):
+    os.umask(0o077)
+    require(set(payload) <= {'operation', 'job'} and 'operation' in payload, 'INVALID_PUBLISHER_COMMAND')
+    cfg = json.loads(private_file(config_file))
+    receiver = Receiver(cfg)
+    lock = receiver.state / 'writer.lock'
+    require(not lock.is_symlink(), 'INVALID_WRITER_LOCK')
+    with lock.open('a') as held:
+        os.fchmod(held.fileno(), 0o600)
+        try:
+            fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise Closed('PUBLISHER_BUSY')
+        return receiver.apply(payload['operation'], payload.get('job'))
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--config', required=True, type=Path)
+    args = parser.parse_args()
+    try:
+        raw = sys.stdin.buffer.read(MAX_INPUT + 1)
+        require(len(raw) <= MAX_INPUT, 'PUBLISHER_INPUT_LIMIT')
+        result = serve(args.config, json.loads(raw.decode('utf-8', errors='strict')))
+        print(canonical({'ok': True, 'result': result}))
+    except Exception as error:
+        code = str(error) if isinstance(error, Closed) else 'PUBLISHER_UNAVAILABLE'
+        print(canonical({'ok': False, 'error': code}))
+        raise SystemExit(1)
