@@ -2,6 +2,12 @@
 
 Approved plan: https://chatgpt.com/space/page_15504f4518048191b3fe7df0639516fd
 
+## Final candidate: 9 December 2026
+
+**GO for the bounded candidate and an independently authorized adoption trial; not an automatic production GO.** The frozen application is **0.1.366**, code commit **`c29f6965b6a1b3c2101746c326bcd3b444a03dcc`**, branch **`codex/documentation-production`**. The report-only commit after that code does not change or rebuild the frozen package. Nothing has been merged to main, tagged, published as an RC or installed in the company environment by this task.
+
+The final acceptance section below supersedes the explicitly historical checkpoints. Production OFFICE_RULES mapping, real target writer custody, capacity and the coordinator's installation/acceptance remain open adoption gates. VM108 and VM107 were never contacted. Ordinary VM112 remains on its pre-test RC27/0.1.357; the candidate ran in the separate synthetic namespace.
+
 ## Mandate and baseline
 
 Development and isolated qualification only. VM108 and VM107 are excluded from all connections and writes. All Office VMs in the development LAN are test systems; VM112 may host synthetic fixtures. No company documents, policies or credentials enter this checkout or its fixtures. No stable release, main merge or production rollout is implied.
@@ -30,9 +36,9 @@ Baseline: main RC27/2721aa2; bounded policy fix RC28/878c052; native plugin 0.1.
 
 ## Qualification status
 
-IN PROGRESS. No new capability is qualified or enabled by this document. Production-specific OFFICE_RULES mapping, writer custody and target integration require the coordinator's independent verification on the actual environment; tests here use a neutral equivalent contract only.
+Candidate qualification is complete within the evidence and limits below. Production-specific OFFICE_RULES mapping, writer custody and target integration require the coordinator's independent verification on the actual environment; tests here use a neutral equivalent contract only. The build qualification constant is not authorization to provision a binding or a proof that a particular company's rules are enforced.
 
-## Development checkpoint, 9 December
+## Historical development checkpoint, 9 December
 
 Implemented behind a closed qualification gate: bounded create/update manifests; private UTF-8 chunk uploads; one backend Git object store; requester browser UI on the existing command service; distinct editor/chief provider operations; SHA-bound writing/analysis/editing quorums; automatic publication outbox; fixed SSH receiver with fast-forward, physical hashes and durable receipts. The legacy profile remains separately supported.
 
@@ -70,7 +76,7 @@ Delivery now supports authenticated, bounded file retrieval with optional `file`
 
 Ownership transfer is an operator procedure, never automatic failover. Stop/drain and isolate the old backend; revoke/remove **all** its controller, chief and editor provider capabilities (including PATs, password/API and Git access), verify denial at the provider, advance the provider fence generation, provision distinct replacement actors and protections, then activate the replacement. Revoking only the controller PAT does not fence separately held actor passwords. Do not copy/restore an operational identity into a running second owner. No request or issue history is deleted during transfer.
 
-Real Codex acceptance, native client/browser integration on the isolated runtime, final distribution image/provenance, install/update/restore and the candidate GO/NO-GO remain in progress. No company target or policy has been qualified here.
+At that checkpoint, real Codex acceptance, native client/browser integration on the isolated runtime, final distribution image/provenance, install/update/restore and the candidate GO/NO-GO remained in progress. Their final results are recorded below. No company target or policy has been qualified here.
 
 Mechanical enablement gate: the final deterministic three-file dry run passed, including authenticated requester delivery download. Full former-principal fencing passed against Forgejo. The official Linux packer produced a clean first-party archive and three checked container images. Rootless adapter acceptance passed clean install, successful update, bad-image rollback and kill/restart recovery while preserving private files. `DOCUMENTATION_BUILD_QUALIFIED` now allows explicitly provisioned test bindings to run the real-agent acceptance; default installations remain off and no production environment is certified by that flag.
 
@@ -80,7 +86,7 @@ All ten actual Office Codex containers authenticated and participated in the fir
 
 The corrected executor contract offers `write-document` with literal UTF-8 chunks (at most 16,000 bytes), a stable draft key and the returned byte cursor. An atomic private draft journal binds content and cursor, survives restart and rejects conflicting retries. The backend computes SHA256, byte count and base preimage; its returned manifest entry is passed to the existing protected `stage-changes`. Revised text uses a new draft key. File, aggregate, scope, role and buffer quotas still apply; no shell, arbitrary filesystem or Git access is granted. The obsolete Node upload helper has been removed. Programmatic binary upload remains separate.
 
-Targeted correction tests passed (25/25); full qualification and the real chain must be rerun before a final candidate verdict. Resume keeps the original issue, acceptance, delegates and transcripts; no ledger or provider history is reset.
+Targeted correction tests passed (25/25); full qualification and the real chain then required rerunning before a final candidate verdict. Resume kept the original issue, acceptance, delegates and transcripts; no ledger or provider history was reset.
 
 Controlled source reads also return literal Markdown for large files, in UTF-8-aligned chunks of at most 16,000 bytes. Following `next` reconstructs the complete source without shell or base64 decoding; the full-file hash and byte count stay stable. A cursor inside a Unicode character is rejected. This closes the corresponding read-side capability gap for maintenance of existing long pages.
 
@@ -94,4 +100,100 @@ Executor commands and the background pump now share a per-request FIFO queue; un
 
 Final review found that reusing a worker could retain a full legacy checkout in its `/workspace` mount, independently of the protected source API. Controlled workers now use a separate empty read-only workspace. Prior workspaces remain on the host and are never copied into that mount; existing compute is recreated if its mount does not satisfy this boundary. A nonempty isolated directory fails closed. Legacy unconfigured offices retain their current writable independent checkouts. Adoption must also use clean controlled sessions and backend-only provider credentials: no filesystem change can erase information already present in an old conversation.
 
-The expanded deterministic regression now preserves existing index links, reads/writes large Unicode chunks and reuses unchanged rework bytes from the immutable Git proof. Its first expanded run completed publication correctly but its old one-chunk download assertion failed for the newly enlarged file; the harness now follows delivery cursors and verifies the reassembled bytes. The failed harness result is retained; a fresh complete run is required.
+The expanded deterministic regression now preserves existing index links, reads/writes large Unicode chunks and reuses unchanged rework bytes from the immutable Git proof. Its first expanded run completed publication correctly but its old one-chunk download assertion failed for the newly enlarged file; the harness now follows delivery cursors and verifies the reassembled bytes. The failed harness result is retained; the fresh complete 366 run passed as recorded below.
+
+## Final acceptance and version boundaries
+
+The following are observed results, not promises inferred from a green flag. Private raw evidence is retained under the task-owned VM112 directory `/var/lib/agent-office-palace/doc-qa-20261209`; sanitized summaries are in the development checkout's ignored `AI/EXECUTION/DOCUMENTATION_PRODUCTION_20261209`. Neither directory belongs in a software distribution. Credentials, grants, private configuration, transcripts and database/WAL/SHM/backup files were not added to Git or images.
+
+| Check | Version actually exercised | Result and evidence |
+| --- | --- | --- |
+| Full Linux regression | 366 | 1,070 tests: **1,063 pass, 0 fail, 7 skip**; `qualification-366-general.log` and `final-evidence.json`. |
+| Actual Forgejo matrix | 365 | **6 pass, 0 fail**: all former principals fenced; protected editor/chief/rework/lost reply; personal and organization owner CAS; legacy ten-executor flow; configured startup/revocation/unavailable chief/restart. The request/provider implementation is unchanged in 366. |
+| Remaining general-suite skip | Not executed | One optional legacy HTTP/password-fixture case, `forgejo-agent-live.test.ts`; its exact additional fixture was not provisioned. The other six skipped cases are the separately executed live matrix above. No skipped test is counted as a pass. |
+| Receiver subprocess suite | 366 | **4 pass**, including termination after physical fast-forward and before saving the receipt. Uses actual Git and SQLite. |
+| Forced-command SSH transport | Earlier candidate, receiver unchanged | Unicode beyond 16 KB, identical replay receipt, denial of shell/forwarding and incorrect pinned host key. |
+| Deterministic complete workflow | 366 | Actual SDK, SQLite, Forgejo and SSH; three files including a 31 KB Unicode page; rejected PR/new PR on the same issue; all ten roles; preserved index links; unchanged bytes reused from the immutable Git proof; all delivered chunks reassembled and SHA-checked. |
+| Fault/recovery workflow | 366 | Graceful restart after merge; database save failure after target publication; retry reuses the physical receipt. Both a pre-request ledger and a pre-merge backup of the same request are refused. No merge is reapplied. |
+| Ten actual Codex agents | 365 | Completed issue 7, PR 8 rejected/closed, PR 9 editor-created and distinct-chief-approved/merged; automatic physical publication and chief delivery. This is a real LLM run, not the deterministic executor fixture. |
+| Controlled filesystem, actual Codex | 366 | Policy tool invoked; real Docker mount is separate, empty and read-only; old source and `.git` invisible; kernel refuses a write; previous host workspace preserved. No business mutations in this smoke check. The full ten-agent chain was not repeated after this isolated filesystem hardening. |
+| Native Codex requester | Intake on 362, delivery on 365 | Codex **0.174.0-alpha.17** native `app-server`, actual plugin 1.1 and eight MCP tools. Discovery/policy/submit/replay/status/clarification and final downloads succeed. Zero `turn/start` calls; isolated profile. This is not a manual company Desktop UI acceptance. |
+| Browser requester | Intake on 362, delivery on 365 | Actual Office application/3D page, named requester, Settings → Requests; clarification of the same request and final file downloads with hashes; no page errors. |
+| Rootless adapter lifecycle | Earlier candidate, exact image unchanged in 366 | Clean install, update, bad-image rollback and kill/restart; private files preserved. Exact image ID `sha256:fce7b8002501ce5ea8f48ab335351ea1a32bae1fa93013178139e16bcfc5e8c2`. |
+| Official build and packaging | 366 | Typecheck, application build, official Linux packer and three images/16 layers checked for forbidden data pass. |
+| Clean packaged installation | 366 | Health/login 200; configuration SQLite schema 7, all seven tables empty, no office, agent, Codex login or MCP activation by default. Installer/configuration/adapter/Git-scratch regressions pass. Five root-owned tunnel tests pass. |
+| Packaged operational migration | 366 | Schema 1 → 2 keeps rows, idempotency keys and effects, takes a private consistent backup; the old schema-1-only application refuses schema 2. |
+
+The final deterministic request is `df7202ea-3759-43fa-9bc3-18ab785609d4`; external immutable issue ID `51` (not a displayed issue number), first PR 14; physical receipt `1bf8a2c6548217aeead17b25e0d0cabf751666ee5a6930a00ecfc6bbb4a49bde`.
+
+An earlier organization CAS assertion under concurrent real-agent load observed zero successful owners rather than one: **no double owner was observed**. Its isolated rerun and subsequent full six-case matrix passed. The original failure and diagnostics remain preserved; its root cause was not established and is not relabeled as an environment pass. The expanded Unicode dry run's first failure was a one-chunk assertion in the test downloader after successful business publication; the corrected complete 366 rerun passed. Earlier stopped real-agent runs are likewise retained as evidence of the defects described above.
+
+## Real chain and complete chief transcript
+
+Synthetic request `c9a64f73-ff16-4b7f-93e8-4e3ab79694ad` stayed on **issue 7** throughout both attempts. PR **8** was rejected and closed. All nine colleagues attested each attempt's exact SHA; no approval carried over. The authorized editor created PR **9**, and the distinct chief approved that exact SHA and performed the protected merge.
+
+- Proposed SHA: `b27b68836954642b2fb35202e8a750e4ee01c91c`.
+- Merged and physically published SHA: `f2bfbe1176ce10269f80cdbf9e2157c21a6b7c32`.
+- Physical receipt: `b62b3daa6ae5de298e13ba842d31b4a89ac2e85bfa03d900df93678b9c2fd082`.
+- Updated `indexes/Home.md`; created `pages/real-chain-a.md` and `pages/real-chain-b.md`. Existing index links remained present.
+- Only after publication verification and chief delivery did the issue close.
+
+All **10 complete JSONL transcripts**, totaling **5,795,682 bytes**, are retained in the private QA namespace's `transcripts/`. The chief's chain snapshot is **957,286 bytes**, SHA-256 **`83ba728709f381ea71b29fc919eb3228f0e74d33e31db8d60aa3bfc6b9b8a7e8`**, with 19 assistant messages and a final `task_complete`. Its last answer explicitly reports the issue, both PRs, proposed/merged SHAs and verified receipt. This immutable snapshot precedes the separate workspace smoke. Earlier interrupted transcripts remain in `transcripts-blocked-capability/` and `transcripts-blocked-rework/`; nothing is substituted with a summary claiming a complete transcript.
+
+## Frozen handoff artifacts
+
+Private VM112 delivery directory: `/var/lib/agent-office-palace/doc-qa-20261209/candidate-v0.1.366`. This is a locally produced official-format candidate, not an uploaded release. The manifest's `v0.1.366` tag field is packer metadata; it does not mean a Git tag or GitHub release exists.
+
+| Artifact | Bytes | SHA-256 |
+| --- | ---: | --- |
+| `release.json` | Manifest | `082847e13e4fee96e7399ff302aa8f2a56df907d2a615192237607d1b89c107d` |
+| `agent-office-linux-amd64.tgz` | 154510192 | `de412baa496fd119c684c1a14a2a95262cbf0b5bf23d0f300af63fe574a2d352` |
+| `codex-agent-linux-amd64.tgz` | 380049956 | `f82b33f8c41ffa7ec4503602d7dbdd3a1db0f5bcdacb114db9ec285e5518a018` |
+| `agent-office-release.py` | 27312 | `fcee3b0c318dec56a05b087ab311e1f728baf238f82363f8db3d1b0767514238` |
+| Generic plugin `agent-office-plugin-0.1.1-generic.zip` | 9366 | `d544e5951226af5f8f5f16c6c0622a7fe25edfe4194923804d13960d4b87a987` |
+
+Codex image ID: `sha256:fb6c1e4f437e95950c633a0dfd1566e3769bb2e828ded6b21abe9da55a6f95d0`. Requester adapter tag: `aop-requests:release-c29f6965b6a1b3c2101746c326bcd3b444a03dcc`; exact image ID is in the acceptance table. Plugin/skills image tag: `aop-plugin-skills:509b2be08fd0ec13657fde84de99cdbf4e39100745d43b4b93e29db5ba3935d7`.
+
+The generic plugin is in the development checkout's ignored task folder, has eight verified entries and is deliberately unbound (`office.invalid`, zero instance UUID). It contains no grant or private CA key. Use the existing [plugin README](../integrations/codex/plugin/README.md) to bind it to a newly provisioned destination instance. Do not transfer the QA-bound ZIP, a VM112 requester access file, identity or credentials to another instance.
+
+## Installation and adoption checklist
+
+1. The coordinator receives the **complete** frozen delivery directory through an authorized private transfer, verifies the manifest hash above and every listed asset before execution. Repository code, package and evidence refer to c29/366; a subsequent report-only commit is separate.
+2. Before any real installation, obtain its explicit window, stop/drain as required, inventory configuration/operational schema and effects, take consistent backups, verify disk space and old-worker/provider capabilities. No automatic transfer of the active owner identity. Do not restore an older ChatGPT refresh token.
+3. In a separately authorized destination window, the official local delivery path is supported: `bash /absolute/delivery/install.sh --update /absolute/delivery`. This was not executed on a company VM. An update does not provision requester grants, target access, policies or controlled offices. Publishing through the GUI update channel requires a later authorized RC with its release wrapper and hashes regenerated for that tag.
+4. Map the **whole unchanged approved OFFICE_RULES** to structured automatic gates and authorized human attestations; refuse any unsupported mandatory rule. Check role assignment, exact-SHA revision semantics, requester visibility and the numerical capacities below. The lab's neutral policy is not the company policy.
+5. Explicitly provision new minimum-scope requester grants and TLS trust for the correct instance, backend-only restricted editor/chief identities, protected branches, verified exclusive owner and clean controlled sessions. Fence every former capability before an ownership transfer; do not activate both old and new holders. Keep the adapter nonprivileged and separate from connector secrets.
+6. The coordinator configures the actual target's dedicated non-root writer and forced-command receiver, fixed remote/branch, clean checkout, allowed/protected paths and limits; verifies the pinned SSH identity and excludes other writers. The target credential is read-only. Provisioning/verification of a real VM107 target is outside this lab task.
+7. First prove an independently authorized harmless request: native discovery/policy, browser or MCP submission, clarification, ten-role handling, rejection/rework on the same issue, new PR, protected approval/merge, automatic publication, physical receipt and chief delivery. Check files, indices and SHAs at the real destination before allowing ordinary use. No real wiki document is created by this report.
+
+## Reproducible regression and recovery
+
+Versioned entry points: `tests/support/documentation-dry-run.ts`, `documentation-real.ts`, `documentation-workspace-smoke.ts`, `documentation-publisher-probe.ts`, `documentation-owner-recovery.ts`, and `deploy/publisher/test-receiver.py`. The shared fixture is `documentation-environment.ts`; it requires its explicit task marker and private synthetic provisioning. They are **test utilities, not company migration commands**. No fixture credentials are committed. Set `AOP_DOCUMENTATION_QA` only to the fixture root defined by that helper and use a fresh bounded `AOP_DOC_RUN` per complete dry run; never reset an old operational ledger to rerun it.
+
+On the provisioned, quiescent Linux fixture with its pinned CA and supported Node/npm tools, the actual commands used for the final general suite and receiver were:
+
+```bash
+node --import tsx --import=#tests/css --test tests/*.test.ts
+python3 -B deploy/publisher/test-receiver.py
+```
+
+Run the integration helpers using the same `node --import tsx` loader only after provisioning their isolated Forgejo/SSH/Docker fixture, correct TLS trust and explicit opt-in. The real-agent helper requires an authorized ChatGPT shared login and exclusive broker custody; stop/drain the ordinary test broker first and restore it in a `finally` path. Never run two brokers against the same rotating credential store. A manual Desktop/company-client acceptance remains distinct from native `app-server` evidence.
+
+Expected fault behavior: issue remains open and delivery incomplete after merge while publication is pending; a lost reply or save failure reconciles the already existing physical receipt. Dirty/divergent remote/checkout, changed preimages, ambiguous external effects, a foreign owner, failed authorization or missing gates block dependent operations. Resolve the cause and resume the same request; do not force a success or recreate the issue/merge. When ownership is uncertain, stop/drain and isolate the old holder, revoke all controller/editor/chief capabilities and verify denial before an explicit fenced transfer. Preserve attempts, issue and PR history.
+
+Prefer fixing forward. An old binary cannot open operational schema 2; swapping its image is not a safe downgrade. A compatible application can resume verified pending effects after a graceful restart. Restoring a consistent backup additionally requires fencing and reconciling all tracker/publication effects since that backup; stale whole-ledger and same-request pre-merge backups were both rejected in the regression. Do not rewrite Git, delete issue history, blindly restore the ledger or roll back the published checkout. Content correction is another approved PR/publication.
+
+## Explicit limits and remaining adoption gates
+
+- First finite profile: Forgejo, one controlled office/binding, create/update Markdown pages and indices. No rename, delete, bulk migration, native trackerless mode or universal workflow language.
+- At most 32 changed files, 1 MiB per file, 4 MiB per change set; binary upload chunks 24 KiB, literal model chunks 16,000 UTF-8 bytes; transfer store 64 MiB/512 blobs. Existing unrelated files are not included in the change set.
+- Recovery inventory is bounded at 100 requests per pilot binding. Provider PR/review reconciliation requires a response of **fewer than 50 records**; reaching that bound blocks with `RECONCILIATION_LIMIT`. Do not interpret this as 100 successful two-PR cycles or unlimited operation. Preflight the actual repository's history and retention/adoption strategy; an exceeded bound is a NO-GO, not permission to drop history.
+- The company policy's semantic completeness, real physical publication, writer custody, actual capacity and manual installed-client trial are not certified by synthetic tests. New controlled sessions cannot erase private content already present in an old conversation.
+- One optional legacy HTTP fixture test remains unexecuted. The full actual-agent chain is version 365; 366's workspace change has targeted actual-Codex/kernel evidence plus the complete deterministic and general regressions, not another full ten-agent run.
+- No production secrets, database or credentials are synchronized between environments. No RC is published here; GUI-based installation elsewhere awaits a separately authorized release and adoption window.
+
+## Cleanup and final state
+
+All task controllers and ten synthetic agent containers are stopped/removed, and the task adapter is removed. The isolated Forgejo process is stopped; its synthetic database/repos, receiver receipts, ledger, source, full transcripts and private provisioning are preserved for inspection. Superseded candidate and empty clean-install directories 362–365 were removed only after task/path/empty-state checks; manifests remain archived. Frozen 366 remains. Ephemeral completed credential recovery journals were removed only after checking former-principal-denial proofs; active private fixture configuration is retained.
+
+Ordinary Office/Forgejo/Nginx are active. Final `/api/health` and `/login.html` checks returned **200**. The operational test database reports `quick_check=ok` with no uncertain effects. The protected original checkout remains at `2721aa2c2994dde1048c33aa5f7d71bb42fdaf75` with its **413 pre-existing paths** unchanged by this task. Nineteen unrelated policy-blocked historical temporary directories were not touched. No background agent or task from this candidate is left running.
