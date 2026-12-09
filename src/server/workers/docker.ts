@@ -93,6 +93,13 @@ function checkedDir(dir: string) {
 async function workspace(id: string, project: string) {
   const p = paths(id);
   checkedDir(p.dir); checkedDir(p.home); checkedDir(dockerHome(id)); checkedDir(p.drops);
+  if(managedDirectory(project)){
+    // Keep an earlier independent checkout recoverable on the host, never in the
+    // controlled container. All authorized source/content travels through Office.
+    const isolated=path.join(p.dir,'controlled-workspace');checkedDir(isolated);
+    if((await readdir(isolated)).length)throw Error('Lo spazio di lavoro controllato deve essere vuoto');
+    return {...p,work:isolated};
+  }
   if (existsSync(p.work)) { checkedDir(p.work); return p; }
   const staging = await mkdtemp(path.join(p.dir, '.prepare-'));
   try {
@@ -111,12 +118,14 @@ async function workspace(id: string, project: string) {
 
 export async function prepareContainer(info: WorkerInfo, project: string, token: string, args: string[]) {
   const p = await workspace(info.id, project);
+  const controlled=managedDirectory(project);
   const existing = await owned(info.id);
   let cid = existing?.cid;
   // A container created before RC16 cannot gain a bind mount through docker start.
   const scratchPath = '/var/lib/agent-office-git/' + info.id;
   const compatible = existing && ['running', 'created'].includes(existing.status) &&
-    (!managedDirectory(project)||JSON.parse(await docker(['inspect','--format','{{json .Config.Env}}',existing.cid])).includes('AGENT_OFFICE_CONTROLLED_REQUESTS=1')) &&
+    (!controlled||JSON.parse(await docker(['inspect','--format','{{json .Config.Env}}',existing.cid])).includes('AGENT_OFFICE_CONTROLLED_REQUESTS=1')&&
+      JSON.parse(await docker(['inspect','--format','{{json .Mounts}}',existing.cid])).some((m:any)=>m.Destination==='/workspace'&&m.Source===p.work&&m.Type==='bind'&&m.RW===false)) &&
     existsSync(scratchPath) && statSync(scratchPath).dev !== statSync(path.dirname(scratchPath)).dev &&
     await docker(['inspect', '--format', '{{range .Mounts}}{{if eq .Destination "/tmp/office-git"}}{{.Source}}{{end}}{{end}}', existing.cid]) === scratchPath;
   if (existing && !compatible) {
@@ -136,7 +145,7 @@ export async function prepareContainer(info: WorkerInfo, project: string, token:
         '--init', '-it', '--cap-drop=ALL', '--cap-add=SETFCAP', '--security-opt=no-new-privileges', '--security-opt', 'seccomp=' + seccomp,
         '--read-only', '--tmpfs', '/tmp:rw,nosuid,nodev,size=128m', '--pids-limit=256',
         '--cpus', process.env.AGENT_OFFICE_CODEX_CPUS || '1', '--memory', process.env.AGENT_OFFICE_CODEX_MEMORY || '2g',
-        '--mount', 'type=bind,src=' + p.work + ',dst=/workspace',
+        '--mount', 'type=bind,src=' + p.work + ',dst=/workspace'+(controlled?',readonly':''),
         '--mount', 'type=bind,src=' + scratchPath + ',dst=/tmp/office-git',
         '--mount', 'type=bind,src=' + p.home + ',dst=' + p.home,
         '--mount', 'type=bind,src=' + p.drops + ',dst=/office-drops,readonly',

@@ -46,20 +46,25 @@ try{
     try{const result=await executors.call(e.ids[index],e.binding.id,{operation,request:id,sequence:r.sequence,arguments:args});appendFileSync(path.join(DOC_QA,'dry-run-audit.jsonl'),JSON.stringify({at:Date.now(),worker:e.ids[index],operation,sequence:r.sequence,outcome:'ok'})+'\n');return result;}
     catch(error){appendFileSync(path.join(DOC_QA,'dry-run-audit.jsonl'),JSON.stringify({at:Date.now(),worker:e.ids[index],operation,sequence:r.sequence,outcome:'error',error:error instanceof Error?error.message:'error'})+'\n');throw error;}};
   await call(0,'take');for(let i=1;i<10;i++)await call(0,'delegate',{worker:e.ids[i]});
-  const source=await call(1,'source-read',{file:'indexes/Home.md'}),before=source.sha256;
-  const names=(await call(1,'source-list',{prefix:'pages/'})).files;
-  const oldPage=async(file:string)=>names.some((entry:any)=>entry.path===file)?(await call(1,'source-read',{file})).sha256:null;
-  const oldA=await oldPage('pages/chain-a.md'),oldB=await oldPage('pages/chain-b.md');
+  let source=await call(1,'source-read',{file:'indexes/Home.md'}),index=source.content;
+  while(source.next!==null){source=await call(1,'source-read',{file:'indexes/Home.md',offset:source.next});index+=source.content;}
+  const firstFiles=new Map<string,any>();
   const stage=async(attempt:number)=>{
     const files=[];
-    for(const [name,value,old]of [['indexes/Home.md','# Synthetic index '+run+'\n- [A](../pages/chain-a.md)\n- [B](../pages/chain-b.md)\n',before],['pages/chain-a.md','# Fictional page A\nSynthetic LXC 101, run '+run+', revision '+attempt+'. No real infrastructure is described.\n',oldA],['pages/chain-b.md','# Fictional page B\nSynthetic operational example, run '+run+', revision '+attempt+'. No real data or credentials.\n',oldB]] as const){
-      const written=await call(1,'write-document',{file:name,key:run+'-attempt-'+attempt,offset:0,content:value,final:true});
-      assert.equal(written.entry.after,fingerprint(value));assert.equal(written.entry.before,old);files.push(written.entry);
+    for(const [name,value]of [['indexes/Home.md',index+'\n## Synthetic run '+run+'\n- [A](../pages/chain-a.md)\n- [B](../pages/chain-b.md)\n'],['pages/chain-a.md','# Fictional page A\nSynthetic LXC 101, run '+run+', revision '+attempt+'. No real infrastructure is described.\n'+('é 🧪 文 — fictional only\n'.repeat(1000))],['pages/chain-b.md','# Fictional page B\nSynthetic operational example, run '+run+'. No real data or credentials.\n']] as const){
+      if(attempt===2&&name!=='pages/chain-a.md'){files.push(firstFiles.get(name));continue;}
+      const bytes=Buffer.from(value);let written:any;
+      for(let offset=0;offset<bytes.length;){let end=Math.min(offset+16000,bytes.length);while(end<bytes.length&&(bytes[end]&0xc0)===0x80)end--;
+        written=await call(1,'write-document',{file:name,key:run+'-attempt-'+attempt,offset,content:bytes.subarray(offset,end).toString('utf8'),final:end===bytes.length});assert.equal(written.received,end);offset=end;}
+      assert.equal(written.entry.after,fingerprint(value));files.push(written.entry);if(attempt===1)firstFiles.set(name,written.entry);
     }
-    await call(1,'stage-changes',{files});for(let i=1;i<10;i++)await call(i,'attest',{evidence:'Verified exact current SHA, synthetic sources, links and scope; '+e.people[i].role});
+    await call(1,'stage-changes',{files});let text='',chunk:any={next:0};while(chunk.next!==null){chunk=await call(4,'source-read',{file:'pages/chain-a.md',proposed:true,offset:chunk.next});text+=chunk.content;}
+    assert.equal(fingerprint(text),files.find(f=>f.path==='pages/chain-a.md').after);
+    for(let i=1;i<10;i++)await call(i,'attest',{evidence:'Verified exact current SHA, synthetic sources, links and scope; '+e.people[i].role});
   };
   status('first-attempt',{request:id});await stage(1);await call(7,'final-pr');row=store!.get(id)!;const firstPr=row.pr!.id,issueId=row.issue!.issueId;
   await call(0,'reject');await stage(2);await call(7,'final-pr');assert.equal(store!.get(id)!.issue!.issueId,issueId);await call(0,'approve');
+  const beforeMerge=path.join(e.cfg.dataDir,'requests/pre-merge-'+run+'.sqlite3');await store!.backup(beforeMerge);
   for(let n=0;;n++){try{await call(0,'merge');break;}catch(error){if(n>=10||!(error instanceof Error)||error.message!=='PROVIDER_MERGE_NOT_READY')throw error;await new Promise(r=>setTimeout(r,2000));}}
   row=store!.get(id)!;assert.equal(row.issue!.state,'open');assert.equal(row.publication!.state,'pending');
   status('restart-after-merge',{request:id});await stop();e=await documentationEnvironment();environment=e;await boot();
@@ -70,10 +75,13 @@ try{
   status('reconcile-after-receiver-receipt',{request:id});await flow.publish(id,()=>{});row=store!.get(id)!;assert.equal(row.publication!.receipt!.digest,proof.digest);assert.equal(row.issue!.state,'open');
   await call(0,'deliver',{evidence:Object.fromEntries(criteria.map(c=>[c,'Verified files and physical target receipt '+proof.digest]))});await call(0,'complete');
   const completed=await tool('office_delivery',{office:e.binding.id,request:id});assert.equal(completed.completion.state,'completed');assert.equal(completed.delivery.changes.files.length,3);assert.equal(completed.delivery.publication.receipt.digest,proof.digest);
-  for(const file of completed.delivery.changes.files){const downloaded=await tool('office_delivery',{office:e.binding.id,request:id,file:file.path});assert.equal(fingerprint(Buffer.from(downloaded.file.base64,'base64').toString('utf8')),file.after);}
+  for(const file of completed.delivery.changes.files){let offset=0;const chunks:Buffer[]=[];for(;;){const downloaded=await tool('office_delivery',{office:e.binding.id,request:id,file:file.path,offset});
+    assert.equal(downloaded.file.offset,offset);chunks.push(Buffer.from(downloaded.file.base64,'base64'));if(downloaded.file.next===null)break;assert.ok(downloaded.file.next>offset);offset=downloaded.file.next;}
+    const bytes=Buffer.concat(chunks);assert.equal(bytes.length,file.bytes);assert.equal(fingerprint(bytes.toString('utf8')),file.after);}
   const old=new RequestStore(backup,e.f.instance,true);try{await assert.rejects(e.provider.auditLedger(e.binding,old),/RESTORE_WOULD_FORGET_REQUEST/);}finally{old.close();}
+  const stale=new RequestStore(beforeMerge,e.f.instance,true);try{await assert.rejects(e.provider.auditLedger(e.binding,stale),/CLOSED_WITHOUT_ATTESTED_DELIVERY|RECOVERY_REQUIRED|RESTORE_WOULD_FORGET_MERGE/);}finally{stale.close();}
   const first=await e.provider.prState(e.binding,firstPr);assert.equal(first.state,'closed');assert.equal(first.merged,false);
-  writePrivate(path.join(DOC_QA,'dry-run-evidence.json'),{kind:'deterministic executor integration, not real LLM agents',request:id,issueId,firstPr,final:completed,workerIds:e.ids,restartAfterMerge:true,publicationSaveFailureRecovered:true,oldLedgerRestoreBlocked:true});
+  writePrivate(path.join(DOC_QA,'dry-run-evidence.json'),{kind:'deterministic executor integration, not real LLM agents',request:id,issueId,firstPr,final:completed,workerIds:e.ids,restartAfterMerge:true,publicationSaveFailureRecovered:true,oldLedgerRestoreBlocked:true,sameRequestPreMergeRestoreBlocked:true,largeUnicodeChunks:true,unchangedReworkBytesFromGit:true,existingIndexLinksPreserved:true});
   status('done',{request:id,completion:completed.completion.state});await stop();
 }catch(error){status('failed',{error:error instanceof Error?error.message:'error'});process.exitCode=1;}
 finally{
