@@ -26,17 +26,6 @@ let hooks = '';
 let cookie = '';
 const PASSWORD = 'dispatch-test';
 
-function freePort(): Promise<number> {
-  return new Promise((resolve, reject) => {
-    const s = net.createServer();
-    s.once('error', reject);
-    s.listen(0, '127.0.0.1', () => {
-      const { port } = s.address() as net.AddressInfo;
-      s.close(() => resolve(port));
-    });
-  });
-}
-
 /** A browser's end of the office's WebSocket: everything it was sent, taken in order by type. */
 class Browser {
   private inbox: ServerMsg[] = [];
@@ -153,13 +142,13 @@ before(async () => {
   chmodSync(claude, 0o755);
 
   for (const k of Object.keys(process.env)) if (k.startsWith('AGENT_OFFICE_')) delete process.env[k];
-  const port = await freePort();
   mkdirSync(path.join(home, '.agent-office', 'maps'), { recursive: true });
   writeFileSync(path.join(home, '.agent-office', 'map.json'), JSON.stringify({ pick: 'castle' }));
   writeFileSync(path.join(home, '.agent-office', 'maps', 'legacy.json'), '{invalid retired map');
-  const cfg = loadConfig([project, '--home', home, '--projects', path.join(tmp, 'projects'), '--port', String(port), '--password', PASSWORD, '--no-open', '--weather', 'clear', '--agent', claude]);
-  office = await startServer(cfg, { publicDir });
-  base = `http://127.0.0.1:${port}`;
+  const cfg = loadConfig([project, '--home', home, '--projects', path.join(tmp, 'projects'), '--password', PASSWORD, '--no-open', '--weather', 'clear', '--agent', claude]);
+  // Allocate at listen(), without closing a probe that another process can reuse.
+  office = await startServer({ ...cfg, port: 0 }, { publicDir });
+  base = `http://127.0.0.1:${(office.server.address() as net.AddressInfo).port}`;
   hooks = `http://127.0.0.1:${office.hookPort}`;
 });
 
@@ -703,9 +692,8 @@ test('with zero project floors the meeting board survives reconnect and a gracef
   // Shutdown must flush the two-second pending scene, before a replacement server reads it.
   const publicDir = office.publicDir;
   const stopped = once(office.server, 'close'); office.shutdown(); office.server.closeAllConnections(); await stopped;
-  const port = await freePort();
-  const cfg = loadConfig([path.join(tmp, 'project'), '--home', path.join(tmp, 'home'), '--projects', path.join(tmp, 'projects'), '--port', String(port), '--password', PASSWORD, '--no-open', '--weather', 'clear', '--agent', path.join(tmp, 'bin/claude')]);
-  office = await startServer(cfg, { publicDir }); base = `http://127.0.0.1:${port}`;
+  const cfg = loadConfig([path.join(tmp, 'project'), '--home', path.join(tmp, 'home'), '--projects', path.join(tmp, 'projects'), '--password', PASSWORD, '--no-open', '--weather', 'clear', '--agent', path.join(tmp, 'bin/claude')]);
+  office = await startServer({ ...cfg, port: 0 }, { publicDir }); base = `http://127.0.0.1:${(office.server.address() as net.AddressInfo).port}`;
   const login = await post('/api/login', { password: PASSWORD }, { origin: base });
   assert.equal(login.status, 200); cookie = login.headers.get('set-cookie')!.split(';')[0];
   const again = await Browser.open('?name=Restored&floor=%40roof');
