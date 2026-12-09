@@ -4,7 +4,7 @@ import { RequestStore } from './store.js';
 import { DocumentProvider } from './document-provider.js';
 import { DocumentBlobs } from './document-blobs.js';
 import { SshPublisher } from './publisher.js';
-import { documentation, changeFiles, changeDigest, verifiedChanges, CHANGE_LIMITS } from './changes.js';
+import { documentation, documentAllowed, changeFiles, changeDigest, verifiedChanges, CHANGE_LIMITS } from './changes.js';
 import { canonical, fingerprint } from './security.js';
 import { withRequestEffect } from './effects.js';
 import { policyHash } from './policy.js';
@@ -74,6 +74,15 @@ export class DocumentWorkflow extends RequestWorkflow {
     this.actor(actor);check(actor.role==='writer'||actor.role==='chief','FORBIDDEN',403);const row=this.row(id);this.current(row);
     check(row.sequence===sequence&&row.execution==='working'&&row.documentBase,'NOT_WORKING',409);
     return this.blobs.upload(id,row.revision,row.attempt,args.digest,args.bytes,args.offset,args.base64);
+  }
+  async writeDocument(id:string,sequence:number,actor:Executor,args:{file:string;key:string;offset:number;content:string;final:boolean}){
+    this.actor(actor);check(actor.role==='writer'||actor.role==='chief','FORBIDDEN',403);const row=this.row(id);this.current(row);
+    check(row.sequence===sequence&&row.execution==='working'&&row.documentBase,'NOT_WORKING',409);
+    const policy=documentation(this.binding);documentAllowed(policy,args.file);
+    const result=this.blobs.writeText(id,row.revision,row.attempt,args.file,args.key,args.offset,args.content,args.final,policy.maxFileBytes);
+    if(!result.complete)return result;
+    const before=await this.documents.git.previous(this.binding,row.documentBase,args.file);this.actor(actor);check(this.row(id).sequence===sequence,'REVISION_CONFLICT',409);
+    return {...result,entry:{path:args.file,operation:before===null?'create':'update',before,after:result.digest!,bytes:result.bytes!}};
   }
   async stageChanges(id:string,sequence:number,actor:Executor,input:ChangedFile[]){
     this.actor(actor);check(actor.role==='writer'||actor.role==='chief','FORBIDDEN',403);const row=this.mutableRow(id);

@@ -44,9 +44,10 @@ export class OfficeRequests {
   private async run(op: Operation, a: Record<string,unknown>, p: Principal, auth:()=>Principal) {
     if(op==='identity') {
       fields(a,[]);check(p.grant.actions.includes('discover'),'NOT_FOUND',404);
+      const legacy=this.bindings.every(b=>b.policy.publication==='tracker-default-branch');
       return {instance:this.instance,contract:CONTRACT,software:this.software,runtimeFailure:this.failure??null,capabilities:{read:true,mutations:!this.failure&&!!this.store&&Object.values(this.gates).every(v=>v===true)},
         profiles:[...new Set(this.bindings.map(b=>b.policy.publication==='verified-git-target'?'tracker-documentation-v2':'tracker-documentation-v1'))],providers:['forgejo'],nativeRequests:false,allowedActions:p.grant.actions,
-        artifact:{format:'markdown',path:'documents/<request-id>.md',maxBytes:LIMITS.maxText},recoveryInventoryLimit:100,
+        artifact:legacy?{format:'markdown',path:'documents/<request-id>.md',maxBytes:LIMITS.maxText}:{format:'per-office-policy',details:'artifactsByProfile',fileRetrieval:'office_delivery file/offset'},recoveryInventoryLimit:100,
         artifactsByProfile:{'tracker-documentation-v1':{format:'single-markdown',maxBytes:LIMITS.maxText},'tracker-documentation-v2':{format:'markdown-change-set',operations:['create','update'],limitsSource:'approved office policy',publication:'verified-git-target'}},
         limits:LIMITS,unmetGates:Object.entries(this.gates).filter(([,v])=>!v).map(([k])=>k)};
     }

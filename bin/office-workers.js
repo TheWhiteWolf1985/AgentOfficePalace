@@ -10,8 +10,7 @@
 import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 import { request } from 'node:http';
-import { realpathSync,lstatSync,readFileSync } from 'node:fs';
-import { createHash } from 'node:crypto';
+import { realpathSync } from 'node:fs';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
@@ -38,7 +37,6 @@ const USAGE = `Usage:
   office-workers pr --none [--worker <name|id>] take that pull request off the worker again
   office-workers tools                          list shared plugins and enabled skills
   office-workers use NAME [JSON]                call a shared tool or read a skill
-  office-workers document-upload REQUEST SEQUENCE /workspace/FILE.md
                                                 upload UTF-8 bytes through controlled request authorization
   office-workers mcp                            serve these as MCP tools on stdio`;
 
@@ -99,7 +97,6 @@ export function parseArgs(argv) {
     return { cmd: 'mcp' };
   }
   if (cmd === 'tools' && !rest.length) return { cmd };
-  if(cmd==='document-upload'&&rest.length===3&&/^[a-f0-9-]{36}$/.test(rest[0])&&/^[1-9][0-9]*$/.test(rest[1]))return {cmd,request:rest[0],sequence:Number(rest[1]),file:rest[2]};
   if (cmd === 'use' && rest.length >= 1 && rest.length <= 2) {
     return { cmd, name: rest[0], arguments: JSON.parse(rest[1] ?? '{}') };
   }
@@ -485,7 +482,7 @@ export async function handleMcp(msg, io) {
     inputSchema:{type:'object',properties:{operation:{enum:['info','checkout','push','read','open','approve','reject','merge']},number:{type:'integer'},sha:{type:'string'},title:{type:'string'},body:{type:'string'},head:{type:'string'},bundle:{type:'string'}},required:['operation'],additionalProperties:false}
   });
   if(io.env.AGENT_OFFICE_HOOK_SOCKET&&io.env.AGENT_OFFICE_CONTROLLED_REQUESTS==='1')workerTools.push({name:'office_request',description:'Operate only a controlled Office request assigned to your authenticated worker. Read/list first; use exact sequence. The configured chief takes and delegates requests. Read completion.state for the request outcome; execution is technical only. Artifact staging and attestations never substitute for publication.',
-    inputSchema:{type:'object',properties:{operation:{enum:['list','policy','read','take','delegate','stage','attest','final-pr','reject','revise','merge','deliver','complete','source-list','source-read','upload','stage-changes','approve']},request:{type:'string'},sequence:{type:'integer'},arguments:{type:'object'}},required:['operation'],additionalProperties:false}});
+    inputSchema:{type:'object',properties:{operation:{enum:['list','policy','read','take','delegate','stage','attest','final-pr','reject','revise','merge','deliver','complete','source-list','source-read','upload','write-document','stage-changes','approve','refresh-base']},request:{type:'string'},sequence:{type:'integer'},arguments:{type:'object'}},required:['operation'],additionalProperties:false}});
   if(controlled){const tell=workerTools.find(t=>t.name==='tell_worker');tell.inputSchema={...tell.inputSchema,properties:{...tell.inputSchema.properties,officeRequest:{type:'string',minLength:36,maxLength:36}},required:[...tell.inputSchema.required,'officeRequest']};}
   const tools = [...workerTools, ...(controlled?[]:[{
     name: 'list_office_tools', description: 'Start here for PDF attachments, OCR, document skills or connected services. List the tools enabled for the whole office and their arguments.',
@@ -592,16 +589,6 @@ export async function main(argv, io = {}) {
       return 0;
     }
     officeEnv(env);
-    if(cmd.cmd==='document-upload'){
-      if(env.AGENT_OFFICE_CONTROLLED_REQUESTS!=='1'||!env.AGENT_OFFICE_HOOK_SOCKET)throw Error('Controlled container identity required');
-      const file=path.resolve(cmd.file),stat=lstatSync(file),real=realpathSync(file);
-      if(file!==real||!real.startsWith('/workspace/')||!stat.isFile()||stat.isSymbolicLink()||!file.toLowerCase().endsWith('.md')||stat.size>1_048_576)throw Error('Use a regular UTF-8 Markdown file inside /workspace, at most 1 MiB');
-      const bytes=readFileSync(file);new TextDecoder('utf-8',{fatal:true}).decode(bytes);const digest=createHash('sha256').update(bytes).digest('hex');
-      let result;
-      for(let offset=0;offset<bytes.length||offset===0;offset+=24576)result=await call('requests',{operation:'upload',request:cmd.request,sequence:cmd.sequence,
-        arguments:{digest,bytes:bytes.length,offset,base64:bytes.subarray(offset,offset+24576).toString('base64')}},ctx);
-      if(!result?.complete)throw Error('Document upload incomplete');out(JSON.stringify({digest,bytes:bytes.length,complete:true}));return 0;
-    }
     if (cmd.cmd === 'tools' || cmd.cmd === 'use') {
       out(JSON.stringify(await call(cmd.cmd, { name: cmd.name, arguments: cmd.arguments }, ctx), null, 2));
       return 0;

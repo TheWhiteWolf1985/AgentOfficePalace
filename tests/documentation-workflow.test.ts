@@ -68,6 +68,7 @@ test('multi-file ten-person review, editor PR, rejection same issue and automati
   const proofs=f.store.db.prepare("SELECT kind,payload FROM events WHERE request_id=? AND kind IN ('rejected-document-proof','document-review-proof','completed-document-proof')").all(id) as {kind:string;payload:string}[];
   assert.equal(proofs.filter(e=>e.kind==='document-review-proof').length,12);assert.ok(proofs.some(e=>e.kind==='rejected-document-proof'&&JSON.parse(e.payload).changes.sha));assert.ok(proofs.some(e=>e.kind==='completed-document-proof'&&JSON.parse(e.payload).publication.receipt.digest));
   const service=new OfficeRequests(f.instance,f.authority,[f.binding],f.providerV2,f.store,OPEN_TEST_GATES,()=>100,undefined,()=>f.flow);
+  const identity=await service.call('identity',{},f.caller) as any;assert.equal(identity.artifact.format,'per-office-policy');assert.equal(identity.artifact.path,undefined);assert.equal(identity.artifactsByProfile['tracker-documentation-v2'].publication,'verified-git-target');
   f.providerV2.git.read=async()=>Buffer.from('# Synthetic page\n');
   const read=(file='pages/one.md',offset=0,caller=f.caller)=>service.call('delivery',{office:f.binding.id,request:id,file,offset},caller) as Promise<any>;
   assert.equal(Buffer.from((await read()).file.base64,'base64').toString(),'# Synthetic page\n');
@@ -87,6 +88,21 @@ test('blob chunks are byte-preserving, replay-safe, bounded and reject substitut
   assert.deepEqual(f.blobs.read(id,1,1,hash),bytes);
   assert.throws(()=>f.blobs.upload(id,1,1,'a'.repeat(64),1,0,'Yg=='),/DIGEST_MISMATCH/);
   assert.throws(()=>f.blobs.upload(id,1,1,hash,1048577,0,b.toString('base64')),/INVALID_DOCUMENT_CHUNK/);
+});
+
+test('controlled text writing needs no shell and preserves Unicode, cursor retries and drafts across restart',async t=>{
+  const f=fixture(t),received=await f.submit({policyHash:policyHash(f.binding.policy)}),id=received.request;await f.flow.register(id,()=>{});await f.flow.take(id,f.store.get(id)!.sequence,f.actor('chief'));
+  f.providerV2.git.previous=async()=>null;const sequence=f.store.get(id)!.sequence,chunk='é🧪\n'.repeat(2000),size=Buffer.byteLength(chunk);
+  const write=(offset:number,content=chunk,final=false,who='writer-1',file='pages/text.md')=>f.flow.writeDocument(id,sequence,f.actor(who),{file,key:'draft-1',offset,content,final});
+  assert.equal((await write(0)).received,size);assert.equal((await write(0)).received,size);
+  await assert.rejects(write(0,'substitution'),/DOCUMENT_TEXT_CONFLICT/);await assert.rejects(write(1),/DOCUMENT_TEXT_OFFSET/);
+  const restarted=new DocumentBlobs(f.blobs.root);assert.equal(restarted.writeText(id,1,1,'pages/text.md','draft-1',size,chunk,false,1048576).received,size*2);
+  const ready=await write(size*2,chunk,true);assert.equal(ready.complete,true);assert.equal(ready.entry!.bytes,size*3);assert.equal(ready.entry!.after,fingerprint(chunk.repeat(3)));assert.equal(ready.entry!.before,null);
+  assert.equal((await write(size*2,chunk,true)).entry!.after,ready.entry!.after);
+  assert.equal(f.blobs.read(id,1,1,ready.entry!.after).toString('utf8'),chunk.repeat(3));
+  await assert.rejects(write(0,'blocked',true,'analyst-1'),/FORBIDDEN/);await assert.rejects(write(0,'blocked',true,'writer-1','sources/facts.md'),/DOCUMENT_PATH_FORBIDDEN/);
+  await assert.rejects(write(0,'blocked',true,'writer-1','pages/private/secret.md'),/DOCUMENT_PATH_FORBIDDEN/);await assert.rejects(write(0,'x'.repeat(16001)),/INVALID_DOCUMENT_TEXT/);
+  await f.flow.stageChanges(id,sequence,f.actor('writer-1'),[ready.entry!]);await assert.rejects(write(0),/NOT_WORKING/);
 });
 
 test('changed multi-file SHA invalidates all reviews and clarification recovers closing the old PR before rework',async t=>{

@@ -23,6 +23,9 @@ test('real Git changeset creates and updates only the manifest, recovers one bra
   const runner:GitRun=async(args,input,extra)=>git(['--git-dir',bare,...args.map(a=>a==='https://forgejo.invalid/test/documents.git'?remote:a)],input,extra);
   const d=new DocumentGit(bare,{server:'https://forgejo.invalid/',repository:'test/documents',login:'controller',token:()=>''},runner);
   const base=await d.head('main'),texts=new Map<string,Buffer>();const content=(s:string)=>{const b=Buffer.from(s),hash=fingerprint(s);texts.set(hash,b);return {after:hash,bytes:b.length};};
+  assert.equal(await d.previous(f.binding,base,'pages/old.md'),fingerprint('# Old\n'));
+  assert.equal(await d.previous(f.binding,base,'pages/new.md'),null);
+  await assert.rejects(d.previous(f.binding,base,'sources/source.md'),/FORBIDDEN/);
   const files=[{path:'pages/new.md',operation:'create' as const,before:null,...content('# New 🧪\n')},{path:'pages/old.md',operation:'update' as const,before:fingerprint('# Old\n'),...content('# Updated\n')}];
   const id='00000000-0000-4000-8000-000000000001';let effects=0;
   const staged=await withRequestEffect(f.binding,()=>effects++,()=>d.stage(f.binding,id,1,base,'main',files,hash=>texts.get(hash)!,'writer'));

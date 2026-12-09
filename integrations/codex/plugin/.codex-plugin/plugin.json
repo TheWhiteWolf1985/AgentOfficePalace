@@ -1,6 +1,6 @@
 {
   "name": "agent-office-palace",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Presenta e segui incarichi negli uffici autorizzati di Agent Office Palace.",
   "author": { "name": "Agent Office Palace" },
   "license": "MIT",

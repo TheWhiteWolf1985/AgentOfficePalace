@@ -53,7 +53,8 @@ try{
   const stage=async(attempt:number)=>{
     const files=[];
     for(const [name,value,old]of [['indexes/Home.md','# Synthetic index '+run+'\n- [A](../pages/chain-a.md)\n- [B](../pages/chain-b.md)\n',before],['pages/chain-a.md','# Fictional page A\nSynthetic LXC 101, run '+run+', revision '+attempt+'. No real infrastructure is described.\n',oldA],['pages/chain-b.md','# Fictional page B\nSynthetic operational example, run '+run+', revision '+attempt+'. No real data or credentials.\n',oldB]] as const){
-      const digest=fingerprint(value);await call(1,'upload',{digest,bytes:Buffer.byteLength(value),offset:0,base64:Buffer.from(value).toString('base64')});files.push({path:name,operation:old?'update':'create',before:old,after:digest,bytes:Buffer.byteLength(value)});
+      const written=await call(1,'write-document',{file:name,key:run+'-attempt-'+attempt,offset:0,content:value,final:true});
+      assert.equal(written.entry.after,fingerprint(value));assert.equal(written.entry.before,old);files.push(written.entry);
     }
     await call(1,'stage-changes',{files});for(let i=1;i<10;i++)await call(i,'attest',{evidence:'Verified exact current SHA, synthetic sources, links and scope; '+e.people[i].role});
   };

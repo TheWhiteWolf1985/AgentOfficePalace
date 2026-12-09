@@ -49,9 +49,15 @@ export class DocumentGit {
   }
   async read(binding:OfficeBinding,sha:string,file:string){
     documentAllowed(documentation(binding),file,false);check(gitSha(sha),'INVALID_BASE_COMMIT');
-    const tree=(await this.run(['ls-tree',sha,'--',file])).toString();check(tree.startsWith('100644 blob '),'SOURCE_NOT_REGULAR',409);
+    const tree=(await this.run(['--literal-pathspecs','ls-tree','-z',sha,'--',file])).toString();check(tree.startsWith('100644 blob ')&&tree.endsWith('\t'+file+'\0')&&tree.split('\0').length===2,'SOURCE_NOT_REGULAR',409);
     const bytes=await this.run(['show',sha+':'+file],undefined,undefined,documentation(binding).maxFileBytes);
     try{new TextDecoder('utf-8',{fatal:true}).decode(bytes);}catch{throw new RequestError('DOCUMENT_NOT_UTF8',409);}return bytes;
+  }
+  async previous(binding:OfficeBinding,sha:string,file:string){
+    documentAllowed(documentation(binding),file);check(gitSha(sha),'INVALID_BASE_COMMIT');
+    const tree=(await this.run(['--literal-pathspecs','ls-tree','-z',sha,'--',file])).toString();
+    if(!tree)return null;check(tree.startsWith('100644 blob ')&&tree.endsWith('\t'+file+'\0')&&tree.split('\0').length===2,'SOURCE_NOT_REGULAR',409);
+    return fingerprint((await this.read(binding,sha,file)).toString('utf8'));
   }
   stage(binding:OfficeBinding,request:string,attempt:number,base:string,branch:string,files:ChangedFile[],content:(digest:string)=>Buffer,actor:string,previous?:ChangeSet){
     return this.exclusive(async()=>{
