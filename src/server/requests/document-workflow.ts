@@ -67,8 +67,10 @@ export class DocumentWorkflow extends RequestWorkflow {
     this.actor(actor);check(this.row(id).sequence===row.sequence,'REVISION_CONFLICT',409);
     if(!Buffer.isBuffer(result))return result;
     const offset=args.offset??0;check(Number.isSafeInteger(offset)&&offset>=0&&offset<=result.length,'INVALID_CURSOR');
-    return {path:args.file,sha,bytes:result.length,sha256:fingerprint(result.toString('utf8')),offset,...(result.length<=16000?{content:result.toString('utf8')}:{}),base64:result.subarray(offset,offset+CHANGE_LIMITS.chunkBytes).toString('base64'),
-      next:offset+CHANGE_LIMITS.chunkBytes<result.length?offset+CHANGE_LIMITS.chunkBytes:null};
+    check(offset===result.length||(result[offset]&0xc0)!==0x80,'INVALID_CURSOR');
+    let end=Math.min(offset+16000,result.length);while(end<result.length&&(result[end]&0xc0)===0x80)end--;
+    const chunk=result.subarray(offset,end);
+    return {path:args.file,sha,bytes:result.length,sha256:fingerprint(result.toString('utf8')),offset,content:chunk.toString('utf8'),base64:chunk.toString('base64'),next:end<result.length?end:null};
   }
   upload(id:string,sequence:number,actor:Executor,args:{digest:string;bytes:number;offset:number;base64:string}){
     this.actor(actor);check(actor.role==='writer'||actor.role==='chief','FORBIDDEN',403);const row=this.row(id);this.current(row);

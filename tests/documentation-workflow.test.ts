@@ -105,6 +105,14 @@ test('controlled text writing needs no shell and preserves Unicode, cursor retri
   await f.flow.stageChanges(id,sequence,f.actor('writer-1'),[ready.entry!]);await assert.rejects(write(0),/NOT_WORKING/);
 });
 
+test('controlled source reads expose complete large Unicode Markdown without shell or base64 decoding',async t=>{
+  const f=fixture(t),received=await f.submit({policyHash:policyHash(f.binding.policy)}),id=received.request;await f.flow.register(id,()=>{});await f.flow.take(id,f.store.get(id)!.sequence,f.actor('chief'));
+  const text='é🧪文\n'.repeat(8000),bytes=Buffer.from(text);f.providerV2.git.read=async()=>bytes;
+  let offset=0,result='';for(;;){const r:any=await f.flow.source(id,f.actor('writer-1'),{file:'pages/large.md',offset});
+    assert.equal(r.offset,offset);assert.equal(r.sha256,fingerprint(text));assert.equal(r.bytes,bytes.length);assert.ok(Buffer.byteLength(r.content)<=16000);assert.equal(Buffer.from(r.base64,'base64').toString('utf8'),r.content);assert.ok(!r.content.includes('�'));result+=r.content;if(r.next===null)break;assert.ok(r.next>offset);offset=r.next;}
+  assert.equal(result,text);await assert.rejects(f.flow.source(id,f.actor('writer-1'),{file:'pages/large.md',offset:1}),/INVALID_CURSOR/);
+});
+
 test('changed multi-file SHA invalidates all reviews and clarification recovers closing the old PR before rework',async t=>{
   const f=fixture(t),received=await f.submit({policyHash:policyHash(f.binding.policy)}),id=received.request;await f.flow.register(id,()=>{});await f.flow.take(id,f.store.get(id)!.sequence,f.actor('chief'));
   const stage=async(value:string)=>{const r=f.store.get(id)!,digest=fingerprint(value);f.flow.upload(id,r.sequence,f.actor('writer-1'),{digest,bytes:Buffer.byteLength(value),offset:0,base64:Buffer.from(value).toString('base64')});
