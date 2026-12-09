@@ -17,12 +17,28 @@ export function officeRequestsPanel(){
     finally{busy=false;for(const button of [submit,refresh,clarify])button.disabled=false;for(const field of [office,title,criteria,issue,request,note])field.disabled=false;}}
   async function policy(){policyHash='';sequence=undefined;rules.textContent='';if(!office.value)return;
     const result=await call('policy',{office:office.value});policyHash=result.policy.hash;rules.textContent=result.policy.guidance;status.textContent='Regole dell’ufficio caricate.';}
+  async function download(file:{path:string;after:string;bytes:number}){
+    const parts:Uint8Array<ArrayBuffer>[]=[];let offset=0;
+    do{const result=await call('delivery',{office:office.value,request:request.value.trim(),file:file.path,offset}),chunk=result.file;
+      if(chunk.path!==file.path||chunk.sha256!==file.after||chunk.bytes!==file.bytes||chunk.offset!==offset)throw Error('Consegna non coerente');
+      const bytes=Uint8Array.from(atob(chunk.base64),(c:string)=>c.charCodeAt(0));parts.push(bytes);offset+=bytes.length;
+      if(chunk.next===null)break;if(chunk.next!==offset||!bytes.length||offset>file.bytes)throw Error('Sequenza consegna non valida');
+    }while(offset<file.bytes);
+    const blob=new Blob(parts,{type:'text/markdown;charset=utf-8'}),buffer=await blob.arrayBuffer();
+    const digest=[...new Uint8Array(await crypto.subtle.digest('SHA-256',buffer))].map(n=>n.toString(16).padStart(2,'0')).join('');
+    if(buffer.byteLength!==file.bytes||digest!==file.after)throw Error('Verifica integrità consegna fallita');
+    const url=URL.createObjectURL(blob),link=h('a',{href:url,download:file.path.split('/').pop()!});link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+    status.textContent='File scaricato e SHA-256 verificato.';
+  }
   async function read(){checkRequest();const result=await call('status',{office:office.value,request:request.value.trim()});sequence=result.sequence;
     const delivery=await call('delivery',{office:office.value,request:request.value.trim()});
     outcome.replaceChildren(h('p',{},'Presa in carico: '+(result.intake==='taken'?'confermata dal Capo':'in attesa')),h('p',{},'Stato incarico: '+result.completion.state),
       h('p',{},result.completion.explanation),h('p',{},'Issue: '+(result.tracker?'#'+result.tracker.number+' · '+result.tracker.state:'registrazione in corso')));
     if(result.blocked||result.anomaly)outcome.append(h('p',{},'Richiede attenzione: '+(result.anomaly??result.blocked.code)));
-    if(delivery.delivery){const d=delivery.delivery;outcome.append(h('p',{},'Consegna verificata: '+d.sha),h('pre',{style:'white-space:pre-wrap'},Object.entries(d.evidence).map(([c,e])=>c+': '+e).join('\n')));}
+    if(delivery.delivery){const d=delivery.delivery;outcome.append(h('p',{},'Consegna verificata: '+d.sha),h('pre',{style:'white-space:pre-wrap'},Object.entries(d.evidence).map(([c,e])=>c+': '+e).join('\n')));
+      if(d.changes)for(const file of d.changes.files){const button=h('button.btn',{type:'button'},'Scarica '+file.path);button.addEventListener('click',()=>void work(()=>download(file)));
+        outcome.append(h('p',{},file.path+' · '+file.operation+' · SHA256 '+file.after+' ',button));}
+      if(d.publication?.receipt)outcome.append(h('p',{},'Pubblicato su '+d.publication.target+' · commit '+d.publication.merge+' · ricevuta '+d.publication.receipt.digest));}
     status.textContent='Stato aggiornato. Un turno agente concluso non equivale alla consegna.';}
   function checkRequest(){if(!office.value||!request.value.trim())throw Error('Seleziona ufficio e identificativo incarico');}
   office.addEventListener('change',()=>void work(policy));

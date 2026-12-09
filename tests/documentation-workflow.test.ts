@@ -10,7 +10,11 @@ import { policyHash } from '../src/server/requests/policy.js';
 import { requestCompletion } from '../src/server/requests/completion.js';
 import { requestFixture } from './support/request-fixture.js';
 import type { RequestRow } from '../src/server/requests/contract.js';
+import {RequestError} from '../src/server/requests/contract.js';
 import path from 'node:path';
+import {readdirSync} from 'node:fs';
+import {OfficeRequests} from '../src/server/requests/service.js';
+import {OPEN_TEST_GATES} from './support/request-fixture.js';
 
 /** State-machine doubles only; live provider/protection/SSH qualification is separate. */
 function fixture(t:any){
@@ -19,9 +23,9 @@ function fixture(t:any){
   const p=f.binding.policy.documentation;
   const provider={assertOwner:f.provider.assertOwner.bind(f.provider),findIssue:f.provider.findIssue.bind(f.provider),createIssue:f.provider.createIssue.bind(f.provider),issue:f.provider.issue.bind(f.provider),
     recordNote:async()=>{},branch:async()=>'main',head:async()=>merged?merge:base,closePr:f.provider.closePr.bind(f.provider),
-    git:{stage:async(_b:any,_id:any,_attempt:any,_base:any,_branch:any,files:any,content:any,author:any)=>{for(const file of files)assert.equal(fingerprint(content(file.after).toString('utf8')),file.after);return {version:1,base,sha,digest:changeDigest(base,files),files,author};}},
+    git:{stage:async(_b:any,_id:any,_attempt:any,_base:any,_branch:any,files:any,content:any,author:any)=>{for(const file of files)assert.equal(fingerprint(content(file.after).toString('utf8')),file.after);const digest=changeDigest(base,files);return {version:1,base,sha:digest.slice(0,40),digest,files,author};}},
     openBy:async(_b:any,worker:string,s:string)=>({...await f.provider.openPr(f.binding,s,''),openedBy:worker,creator:worker+'-forgejo'}),
-    approveBy:async()=>7,mergeBy:async()=>{merged=true;return merge;},closeIssue:async(_b:any,issue:any)=>{f.provider.issues.find(i=>i.number===issue.number)!.state='closed';return {...issue,state:'closed'};}
+    approveBy:async()=>7,mergeBy:async()=>{merged=true;return merge;},closeBy:async(_b:any,row:RequestRow)=>{const issue=row.issue!;f.provider.issues.find(i=>i.number===issue.number)!.state='closed';return {...issue,state:'closed'};}
   } as unknown as DocumentProvider;
   const publisher=new SshPublisher({id:'synthetic',host:'target.invalid',user:'publisher',port:22,keyFile:'/private/key',knownHostsFile:'/private/known',remote:'https://forgejo.invalid/test/documents.git',branch:'main'},async(command:any)=>{
     if(command.operation==='inspect')return {version:1,target:'synthetic',instance:f.instance,office:f.binding.id,repositoryId:1,remote:'https://forgejo.invalid/test/documents.git',branch:'main',exclusive:'dedicated-owner',head:merged&&published?merge:base,
@@ -60,6 +64,17 @@ test('multi-file ten-person review, editor PR, rejection same issue and automati
   await f.flow.complete(id,r.sequence,f.actor('chief'));r=f.store.get(id)!;
   assert.equal(requestCompletion(r,f.binding,{facts:r.issue,freshness:'current'}).state,'completed');
   assert.equal(f.provider.prs.length,2);assert.equal(f.provider.prs[0].state,'closed');
+  assert.equal(readdirSync(f.blobs.root).length,0,'Only transient upload buffers are retired after verified completion');
+  const proofs=f.store.db.prepare("SELECT kind,payload FROM events WHERE request_id=? AND kind IN ('rejected-document-proof','document-review-proof','completed-document-proof')").all(id) as {kind:string;payload:string}[];
+  assert.equal(proofs.filter(e=>e.kind==='document-review-proof').length,12);assert.ok(proofs.some(e=>e.kind==='rejected-document-proof'&&JSON.parse(e.payload).changes.sha));assert.ok(proofs.some(e=>e.kind==='completed-document-proof'&&JSON.parse(e.payload).publication.receipt.digest));
+  const service=new OfficeRequests(f.instance,f.authority,[f.binding],f.providerV2,f.store,OPEN_TEST_GATES,()=>100,undefined,()=>f.flow);
+  f.providerV2.git.read=async()=>Buffer.from('# Synthetic page\n');
+  const read=(file='pages/one.md',offset=0,caller=f.caller)=>service.call('delivery',{office:f.binding.id,request:id,file,offset},caller) as Promise<any>;
+  assert.equal(Buffer.from((await read()).file.base64,'base64').toString(),'# Synthetic page\n');
+  await assert.rejects(read('pages/private/secret.md'),/NOT_FOUND/);await assert.rejects(read('pages/one.md',-1),/INVALID_CURSOR/);
+  await assert.rejects(read('pages/one.md',0,{...f.caller,token:f.bob.token}),/NOT_FOUND/);
+  f.providerV2.git.read=async()=>Buffer.from('substituted');await assert.rejects(read(),/DELIVERY_CONTENT_CHANGED/);
+  f.providerV2.git.read=async()=>{f.grants[0].revoked=true;return Buffer.from('# Synthetic page\n');};await assert.rejects(read(),/UNAUTHORIZED/);
 });
 
 test('blob chunks are byte-preserving, replay-safe, bounded and reject substituted data',t=>{
@@ -72,4 +87,32 @@ test('blob chunks are byte-preserving, replay-safe, bounded and reject substitut
   assert.deepEqual(f.blobs.read(id,1,1,hash),bytes);
   assert.throws(()=>f.blobs.upload(id,1,1,'a'.repeat(64),1,0,'Yg=='),/DIGEST_MISMATCH/);
   assert.throws(()=>f.blobs.upload(id,1,1,hash,1048577,0,b.toString('base64')),/INVALID_DOCUMENT_CHUNK/);
+});
+
+test('changed multi-file SHA invalidates all reviews and clarification recovers closing the old PR before rework',async t=>{
+  const f=fixture(t),received=await f.submit({policyHash:policyHash(f.binding.policy)}),id=received.request;await f.flow.register(id,()=>{});await f.flow.take(id,f.store.get(id)!.sequence,f.actor('chief'));
+  const stage=async(value:string)=>{const r=f.store.get(id)!,digest=fingerprint(value);f.flow.upload(id,r.sequence,f.actor('writer-1'),{digest,bytes:Buffer.byteLength(value),offset:0,base64:Buffer.from(value).toString('base64')});
+    return f.flow.stageChanges(id,r.sequence,f.actor('writer-1'),[{path:'pages/one.md',operation:'create',before:null,after:digest,bytes:Buffer.byteLength(value)}]);};
+  await stage('# First\n');await assert.rejects(f.flow.attest(id,f.store.get(id)!.sequence,f.actor('analyst-1'),'Premature analysis'),/PRIOR_REVIEWS_REQUIRED/);
+  const review=async()=>{for(const role of ['writer','analyst','editor'])for(let n=1;n<=2;n++)await f.flow.attest(id,f.store.get(id)!.sequence,f.actor(role+'-'+n),'Verified current SHA');};
+  await review();const old=f.store.get(id)!.changes!.sha;await stage('# Second\n');assert.notEqual(f.store.get(id)!.changes!.sha,old);assert.equal(f.store.get(id)!.approvals.length,0);
+  await assert.rejects(f.flow.finalPr(id,f.store.get(id)!.sequence,f.actor('editor-1')),/REVIEWS_REQUIRED/);await review();await f.flow.finalPr(id,f.store.get(id)!.sequence,f.actor('editor-1'));
+  let r=f.store.get(id)!;await f.service.call('clarify',{office:f.binding.id,request:id,text:'Keep the original title',sequence:r.sequence,key:'clarification-1'},f.caller);
+  const effect=f.store.effects(id).find(e=>e.operation==='clarify')!;await f.flow.syncClarification(id,effect.id,()=>{});
+  const close=f.providerV2.closePr.bind(f.providerV2);let lose=true;f.providerV2.closePr=async(...args)=>{await close(...args);if(lose){lose=false;throw Error('CLOSE_RESPONSE_LOST');}};
+  await assert.rejects(f.flow.revise(id,f.store.get(id)!.sequence,f.actor('chief')),/CLOSE_RESPONSE_LOST/);await f.flow.recover(id,who=>f.actor(who));
+  r=f.store.get(id)!;assert.equal(r.revision,2);assert.equal(r.attempt,2);assert.equal(r.execution,'working');assert.equal(r.changes,undefined);assert.equal(r.pr,undefined);assert.equal(r.approvals.length,0);assert.equal(f.provider.prs[0].state,'closed');assert.equal(f.provider.issues.length,1);
+});
+
+test('a definitive provider merge-not-ready response is retried as the same durable intent',async t=>{
+  const f=fixture(t),received=await f.submit({policyHash:policyHash(f.binding.policy)}),id=received.request;await f.flow.register(id,()=>{});await f.flow.take(id,f.store.get(id)!.sequence,f.actor('chief'));
+  const value='# Retry-safe merge\n',digest=fingerprint(value);f.flow.upload(id,f.store.get(id)!.sequence,f.actor('writer-1'),{digest,bytes:Buffer.byteLength(value),offset:0,base64:Buffer.from(value).toString('base64')});
+  await f.flow.stageChanges(id,f.store.get(id)!.sequence,f.actor('writer-1'),[{path:'pages/retry.md',operation:'create',before:null,after:digest,bytes:Buffer.byteLength(value)}]);
+  for(const role of ['writer','analyst','editor'])for(let n=1;n<=2;n++)await f.flow.attest(id,f.store.get(id)!.sequence,f.actor(role+'-'+n),'Verified current SHA');
+  await f.flow.finalPr(id,f.store.get(id)!.sequence,f.actor('editor-1'));await f.flow.approve(id,f.store.get(id)!.sequence,f.actor('chief'));
+  const merge=f.providerV2.mergeBy.bind(f.providerV2);let calls=0;
+  f.providerV2.mergeBy=async(...args)=>{assert.equal(args[3],true);if(++calls===1)throw new RequestError('PROVIDER_MERGE_NOT_READY',409);return merge(...args);};
+  await assert.rejects(f.flow.merge(id,f.store.get(id)!.sequence,f.actor('chief')),/PROVIDER_MERGE_NOT_READY/);
+  assert.equal(f.store.effects(id).find(e=>e.operation==='document-merge')!.state,'prepared');assert.equal(f.store.get(id)!.anomaly,undefined);
+  await f.flow.recover(id,who=>f.actor(who));assert.equal(calls,2);assert.equal(f.store.effects(id).filter(e=>e.operation==='document-merge').length,1);assert.equal(f.store.effects(id).filter(e=>e.operation==='publish').length,1);
 });

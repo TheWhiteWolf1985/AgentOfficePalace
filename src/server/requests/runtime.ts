@@ -57,12 +57,15 @@ export async function startRequestRuntime(dataDir:string, officeExists:(b:Office
   const binding=bindings[0];
   const documents=controlled&&binding.policy.publication==='verified-git-target';
   if(documents)check(DOCUMENTATION_BUILD_QUALIFIED,'DOCUMENTATION_RUNTIME_NOT_QUALIFIED',409);
+  let actorBindings:string|undefined;
   const actors=():ForgejoActor[]=>{
     const entries=JSON.parse(privateFile(config.documentActorsFile));check(Array.isArray(entries)&&entries.length>=2&&entries.length<=10,'INVALID_DOCUMENT_ACTORS');
     check(new Set(entries.map(a=>a.worker)).size===entries.length&&new Set(entries.map(a=>a.login)).size===entries.length,'INVALID_DOCUMENT_ACTORS');
-    for(const a of entries)check(a&&typeof a.worker==='string'&&typeof a.login==='string'&&/^[\w.-]{1,100}$/.test(a.login)&&['chief','editor'].includes(a.role)&&typeof a.tokenFile==='string','INVALID_DOCUMENT_ACTORS');
+    for(const a of entries)check(a&&typeof a.worker==='string'&&typeof a.login==='string'&&/^[\w.-]{1,100}$/.test(a.login)&&['chief','editor'].includes(a.role)&&typeof a.passwordFile==='string','INVALID_DOCUMENT_ACTORS');
     check(entries.filter(a=>a.role==='chief'&&a.worker===binding.chief).length===1&&entries.some(a=>a.role==='editor'),'INVALID_DOCUMENT_ACTORS');
-    return entries.map(a=>({...a,token:()=>privateFile(a.tokenFile).trim()}));
+    const snapshot=JSON.stringify(entries.map(a=>[a.worker,a.login,a.role,a.passwordFile]));
+    check(actorBindings===undefined||actorBindings===snapshot,'DOCUMENT_ACTOR_BINDING_CHANGED',409);actorBindings=snapshot;
+    return entries.map(a=>({...a,password:()=>privateFile(a.passwordFile).trim()}));
   };
   const initialActors=documents?actors():undefined;
   const fence=controlled?new ForgejoFence(path.join(dataDir,'requests','owner.git'),{
@@ -90,12 +93,21 @@ export async function startRequestRuntime(dataDir:string, officeExists:(b:Office
       return entries as ExecutionIdentity[];
     };
     if(controlled)identities();
-    if(fence){await protection!.assert(binding);await provider.auditLedger(binding,store!);await fence.claim();claimed=true;}
     const gates=controlled?{providerFence:true,providerGuards:true,allIngresses:true,recovery:true,policyMapping:true,distribution:true}:CLOSED_GATES;
-    if(documents)await publisher!.inspect(binding,config.instance);
     const documentFlow=documents?new DocumentWorkflow(store!,provider as DocumentProvider,binding,config.instance,blobs!,publisher!):undefined;
     const service=new OfficeRequests(config.instance,authority,bindings,provider,store,gates,Date.now,officePackageSource(),documentFlow?()=>documentFlow:undefined);
     const executors=controlled?new RequestExecutors(store!,bindings,id=>service.workflow(id),identities,currentWorker!,row=>authority.receipt(row)):undefined;
+    if(fence){
+      await protection!.assert(binding);
+      if(documentFlow){
+        // No listener or agent capability is exposed until recovery and the remote
+        // inventory pass. A crashed holder still requires explicit provider fencing.
+        await fence.claim();claimed=true;
+        for(const row of store!.pending(binding.id))if(store!.effects(row.id).some(e=>e.operation.startsWith('document-')&&e.state!=='done'))
+          await documentFlow.recover(row.id,(id,r)=>executors!.recoveryActor(id,r.office,r));
+        await provider.auditLedger(binding,store!);
+      }else{await provider.auditLedger(binding,store!);await fence.claim();claimed=true;}
+    }
     let running=false,stopped=false,pumping:Promise<void>|undefined;
     const failed=(id:string,error:unknown)=>{
       try{
@@ -144,7 +156,7 @@ export async function startRequestRuntime(dataDir:string, officeExists:(b:Office
       stopPromise=finish();return stopPromise;
     }};
   }catch(e){
-    try{if(claimed&&fence&&store&&!store.db.prepare("SELECT id FROM effects WHERE operation!='notify-chief' AND state IN ('started','uncertain') LIMIT 1").get())await fence.release(true);}
+    try{if(claimed&&fence&&store&&!store.db.prepare("SELECT id FROM effects WHERE operation NOT IN ('notify-chief','publish') AND state IN ('started','uncertain') LIMIT 1").get())await fence.release(true);}
     finally{store?.close();}throw e;
   }
 }

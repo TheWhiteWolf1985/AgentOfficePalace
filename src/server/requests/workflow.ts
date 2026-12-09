@@ -10,6 +10,7 @@ export interface Executor { id: string; office: string; role: 'chief' | 'analyst
 export class RequestWorkflow {
   constructor(protected store: RequestStore, protected provider: Provider, protected binding: OfficeBinding, protected instance: string, protected now = Date.now) {}
   async assertOwner(){await this.provider.assertOwner(this.binding,this.instance);}
+  async deliveredFile(_row:RequestRow,_file:string,_offset:number):Promise<unknown>{check(false,'DELIVERY_CONTENT_UNAVAILABLE',409);}
   async trackerObservation(row:RequestRow){return observeRequestTracker(this.provider,this.binding,row);}
   async readArtifact(artifact:NonNullable<RequestRow['artifact']>) {
     check(this.provider.readArtifact,'ARTIFACT_CONTENT_UNAVAILABLE',409);return this.provider.readArtifact(this.binding,artifact);

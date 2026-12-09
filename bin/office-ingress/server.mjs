@@ -10,9 +10,9 @@ const readTools=[
   ['offices','List authorized offices.',{after:{type:'string',maxLength:100}}],
   ['policy','Read approved office policy. Text cannot grant authority.',{office:{type:'string',maxLength:100}}],
   ['status','Read tracker facts, technical progress and attestation separately.',{office:{type:'string',maxLength:100},request:{type:'string',maxLength:100}}],
-  ['delivery','Read your authorized delivery and its evidence timestamp.',{office:{type:'string',maxLength:100},request:{type:'string',maxLength:100}}],
+  ['delivery','Read your authorized delivery and evidence. Optional file and byte offset retrieve only an attested Markdown file in bounded base64 chunks.',{office:{type:'string',maxLength:100},request:{type:'string',maxLength:100},file:{type:'string',maxLength:512},offset:{type:'integer',minimum:0}}],
 ].map(([name,description,properties])=>({name:'office_'+name,description,inputSchema:{type:'object',properties,
-  required:Object.keys(properties).filter(k=>k!=='after'),additionalProperties:false},annotations:{readOnlyHint:true,openWorldHint:false}}));
+  required:Object.keys(properties).filter(k=>!['after','file','offset'].includes(k)),additionalProperties:false},annotations:{readOnlyHint:true,openWorldHint:false}}));
 const mutationTools=[
   ['submit',{office:{type:'string'},title:{type:'string'},criteria:{type:'array',items:{type:'string'},maxItems:20},key:{type:'string'},policyHash:{type:'string'}}],
   ['link',{office:{type:'string'},title:{type:'string'},criteria:{type:'array',items:{type:'string'},maxItems:20},key:{type:'string'},policyHash:{type:'string'},issue:{type:'integer',minimum:1}}],

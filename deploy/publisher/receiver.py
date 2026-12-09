@@ -162,7 +162,7 @@ class Receiver:
         require(job['version'] == 1 and job['target'] == self.cfg['id'] and job['instance'] == self.cfg['instance'] and
                 job['office'] == self.cfg['office'] and job['repositoryId'] == self.cfg['repositoryId'], 'TARGET_BINDING_MISMATCH')
         require(re.fullmatch(r'[a-f0-9-]{36}', job['request']) and all(type(job[k]) is int and job[k] > 0 for k in ['revision', 'attempt']), 'INVALID_PUBLICATION_JOB')
-        require(all(re.fullmatch(r'[a-f0-9]{40,64}', job[k]) for k in ['base', 'merge']) and re.fullmatch(r'[a-f0-9]{64}', job['changeSet']), 'INVALID_PUBLICATION_JOB')
+        require(all(re.fullmatch(r'(?:[a-f0-9]{40}|[a-f0-9]{64})', job[k]) for k in ['base', 'merge']) and re.fullmatch(r'[a-f0-9]{64}', job['changeSet']), 'INVALID_PUBLICATION_JOB')
         files = job['files']
         require(type(files) is list and 0 < len(files) <= self.cfg['maxFiles'], 'CHANGESET_FILE_LIMIT')
         names = set()
@@ -188,7 +188,15 @@ class Receiver:
         require(operation in ['publish', 'verify'], 'UNSUPPORTED_PUBLISHER_OPERATION')
         self.validate(job)
         key = job['request'] + ':' + str(job['revision']) + ':' + str(job['attempt']) + ':' + job['merge']
-        with sqlite3.connect(self.state / 'publications.sqlite3') as db:
+        journal = self.state / 'publications.sqlite3'
+        try:
+            fd = os.open(journal, os.O_CREAT | os.O_EXCL | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+            os.close(fd)
+        except FileExistsError:
+            pass
+        info = journal.lstat()
+        require(stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid() and not info.st_mode & 0o077, 'PRIVATE_STATE_REQUIRED')
+        with sqlite3.connect(journal) as db:
             db.execute('pragma synchronous=FULL')
             db.execute('create table if not exists jobs(id text primary key,fingerprint text not null,receipt text)')
             row = db.execute('select fingerprint,receipt from jobs where id=?', (key,)).fetchone()
@@ -217,6 +225,7 @@ class Receiver:
             for f in job['files']:
                 after = self.command('show', job['merge'] + ':' + f['path'], limit=self.cfg['maxFileBytes'])
                 require(len(after) == f['bytes'] and digest(after) == f['after'], 'TARGET_CHANGESET_MISMATCH')
+                after.decode('utf-8', errors='strict')
                 if f['operation'] == 'update':
                     require(digest(self.command('show', job['base'] + ':' + f['path'], limit=self.cfg['maxFileBytes'])) == f['before'], 'TARGET_BASE_MISMATCH')
                 if current == job['base']:
@@ -246,9 +255,11 @@ def serve(config_file, payload):
     require(set(payload) <= {'operation', 'job'} and 'operation' in payload, 'INVALID_PUBLISHER_COMMAND')
     cfg = json.loads(private_file(config_file))
     receiver = Receiver(cfg)
+    receiver.custody()
     lock = receiver.state / 'writer.lock'
     require(not lock.is_symlink(), 'INVALID_WRITER_LOCK')
-    with lock.open('a') as held:
+    descriptor = os.open(lock, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(descriptor, 'a') as held:
         os.fchmod(held.fileno(), 0o600)
         try:
             fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)

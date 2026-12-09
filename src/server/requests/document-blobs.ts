@@ -1,4 +1,4 @@
-import { closeSync, existsSync, fchmodSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, writeSync } from 'node:fs';
+import { closeSync, existsSync, fchmodSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, renameSync,rmSync,writeSync } from 'node:fs';
 import path from 'node:path';
 import { check } from './contract.js';
 import { CHANGE_LIMITS } from './changes.js';
@@ -35,5 +35,17 @@ export class DocumentBlobs {
     check(/^[a-f0-9]{64}$/.test(hash),'INVALID_DOCUMENT_BLOB');const file=path.join(this.folder(request,revision,attempt),hash);
     const stat=lstatSync(file);check(stat.isFile()&&!stat.isSymbolicLink()&&stat.size<=CHANGE_LIMITS.fileBytes,'INVALID_DOCUMENT_BLOB');
     const bytes=readFileSync(file);check(Buffer.from(bytes.toString('utf8')).equals(bytes)&&fingerprint(bytes.toString('utf8'))===hash,'DOCUMENT_BLOB_DIGEST_MISMATCH',409);return bytes;
+  }
+  /** Transfer buffers only: call after a durable rejection/reset or verified completion.
+   * Committed content and review/publication proofs remain in Git and the ledger. */
+  release(request:string){
+    check(/^[a-f0-9-]{36}$/.test(request),'INVALID_BLOB_SCOPE');const folders:string[]=[];
+    for(const name of readdirSync(this.root))if(name.startsWith(request+'-')){
+      check(new RegExp('^'+request+'-[1-9][0-9]*-[1-9][0-9]*$').test(name),'INVALID_BLOB_STORE');const dir=path.join(this.root,name),s=lstatSync(dir);
+      check(s.isDirectory()&&!s.isSymbolicLink()&&realpathSync(dir)===dir,'INVALID_BLOB_STORE');
+      for(const file of readdirSync(dir)){const value=lstatSync(path.join(dir,file));check(/^[a-f0-9]{64}(?:\.part)?$/.test(file)&&value.isFile()&&!value.isSymbolicLink(),'INVALID_BLOB_STORE');}
+      folders.push(dir);
+    }
+    for(const dir of folders)rmSync(dir,{recursive:true});return folders.length;
   }
 }

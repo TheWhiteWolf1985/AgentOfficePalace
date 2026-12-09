@@ -47,6 +47,7 @@ export class OfficeRequests {
       return {instance:this.instance,contract:CONTRACT,software:this.software,runtimeFailure:this.failure??null,capabilities:{read:true,mutations:!this.failure&&!!this.store&&Object.values(this.gates).every(v=>v===true)},
         profiles:[...new Set(this.bindings.map(b=>b.policy.publication==='verified-git-target'?'tracker-documentation-v2':'tracker-documentation-v1'))],providers:['forgejo'],nativeRequests:false,allowedActions:p.grant.actions,
         artifact:{format:'markdown',path:'documents/<request-id>.md',maxBytes:LIMITS.maxText},recoveryInventoryLimit:100,
+        artifactsByProfile:{'tracker-documentation-v1':{format:'single-markdown',maxBytes:LIMITS.maxText},'tracker-documentation-v2':{format:'markdown-change-set',operations:['create','update'],limitsSource:'approved office policy',publication:'verified-git-target'}},
         limits:LIMITS,unmetGates:Object.entries(this.gates).filter(([,v])=>!v).map(([k])=>k)};
     }
     if(op==='offices') {
@@ -60,8 +61,16 @@ export class OfficeRequests {
       fields(a,['office']);const b=this.binding(a.office,p,'read');return {office:b.id,policy:approvedPolicy(b),completionContract:COMPLETION_CONTRACT};
     }
     if(op==='status'||op==='delivery') {
-      fields(a,['office','request']);const b=this.binding(a.office,p,'read');let r=this.store?.get(text(a.request,100));
+      fields(a,['office','request',...(op==='delivery'?['file','offset']:[])]);const b=this.binding(a.office,p,'read');let r=this.store?.get(text(a.request,100));
       check(r,'NOT_FOUND',404);this.authority.allow(p,b.id,'read',r);
+      if(op==='delivery'&&a.file!==undefined){
+        check(this.workflowFactory,'DELIVERY_CONTENT_UNAVAILABLE',409);const file=text(a.file,512),offset=a.offset??0;
+        check(Number.isSafeInteger(offset)&&Number(offset)>=0,'INVALID_CURSOR');
+        const content=await this.workflowFactory(b).deliveredFile(r,file,Number(offset));
+        const current=auth(),latest=this.store!.get(r.id);check(latest&&latest.sequence===r.sequence,'REVISION_CONFLICT',409);this.authority.allow(current,b.id,'read',latest);
+        return {request:r.id,revision:r.revision,file:content};
+      }
+      check(a.offset===undefined,'INVALID_CURSOR');
       const observation=await observeRequestTracker(this.provider,b,r),{facts,freshness}=observation;
       const current=auth(),latest=this.store?.get(r.id);check(latest,'NOT_FOUND',404);this.authority.allow(current,b.id,'read',latest);r=latest;
       let anomaly=freshness==='unavailable'?'TRACKER_UNAVAILABLE':r.anomaly;
@@ -72,7 +81,8 @@ export class OfficeRequests {
       return {request:r.id,office:b.id,revision:r.revision,sequence:r.sequence,receipt:{receivedAt:r.receivedAt},
         intake:r.acceptedBy?'taken':'awaiting',tracker:facts?{issueId:facts.issueId,number:facts.number,state:facts.state,observedAt:facts.observedAt,freshness}:null,
         technical:r.execution,completion,conformity:anomaly||r.blocked||this.failure||completion.state==='uncertain'?'uncertain':r.delivery?'attested-as-of':'not-attested',anomaly:anomaly??null,blocked:r.blocked??null,runtimeFailure:this.failure??null,
-        delivery:op==='delivery'&&r.delivery?{...r.delivery}:null};
+        publication:r.publication?{target:r.publication.target,state:r.publication.state,merge:r.publication.merge,error:r.publication.error??null}:null,
+        delivery:op==='delivery'&&r.delivery?{...r.delivery,...(r.changes?{changes:r.changes,publication:r.publication}:{} )}:null};
     }
     if(op==='submit'||op==='link') {
       fields(a,['office','title','criteria','key','policyHash',...(op==='link'?['issue']:[])]);
@@ -98,6 +108,7 @@ export class OfficeRequests {
       auth();const result=this.store!.amend(canonical([this.instance,b.id,p.subject,'clarify',r.id]),key,{note,sequence:a.sequence},r.id,a.sequence as number,
         row=>{
           check(!row.delivery&&!row.publication&&row.pr?.state!=='merged'&&row.clarifications.length<100,'CLARIFICATION_NOT_AVAILABLE',409);
+          if(b.policy.documentation)this.store!.event(row.id,'clarification-invalidated-proofs',{revision:row.revision,attempt:row.attempt,policyHash:row.policyHash,changes:row.changes,approvals:row.approvals,pr:row.pr,chiefApproval:row.chiefApproval});
           row.clarifications.push({by:p.subject,text:note,at:this.now()});row.revision++;row.approvals=[];
           if(row.acceptedBy){row.execution='stopped';row.anomaly='CLARIFICATION_REQUIRES_REVIEW';}
           this.store!.enqueue(row.id,'clarify',{authorization:p.id,subject:p.subject,note,revision:row.revision});

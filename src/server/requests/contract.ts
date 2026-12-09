@@ -94,5 +94,5 @@ export interface Provider {
   readArtifact?(binding:OfficeBinding,artifact:NonNullable<RequestRow['artifact']>):Promise<string>;
   mergePr?(binding:OfficeBinding,pr:NonNullable<RequestRow['pr']>):Promise<void>;
   closeIssue?(binding:OfficeBinding,issue:TrackerFacts):Promise<TrackerFacts>;
-  recordNote?(binding:OfficeBinding,number:number,marker:string,note:string,mayCreate:boolean,kind?:'clarification'|'link'):Promise<void>;
+  recordNote?(binding:OfficeBinding,number:number,marker:string,note:string,mayCreate:boolean,kind?:'clarification'|'link'|'delivery'):Promise<void>;
 }

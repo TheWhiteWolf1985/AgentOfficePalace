@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { lstatSync } from 'node:fs';
 import path from 'node:path';
-import { check, RequestError, type OfficeBinding, type PublicationReceipt, type RequestRow } from './contract.js';
+import { check,fields,RequestError, type OfficeBinding, type PublicationReceipt, type RequestRow } from './contract.js';
 import { documentation, verifiedChanges } from './changes.js';
 import { canonical, fingerprint } from './security.js';
 
@@ -50,6 +50,7 @@ export class SshPublisher {
     check(r&&r.version===1&&r.target===job.target&&r.request===job.request&&r.revision===job.revision&&r.attempt===job.attempt&&r.base===job.base&&
       r.merge===job.merge&&r.changeSet===job.changeSet&&Number.isSafeInteger(r.verifiedAt)&&r.verifiedAt>0&&r.verifiedAt<=Date.now()+60_000&&
       canonical(r.files)===canonical(job.files.map(f=>({path:f.path,sha256:f.after}))),'PUBLICATION_RECEIPT_MISMATCH',409);
+    fields(r as unknown as Record<string,unknown>,['version','target','request','revision','attempt','base','merge','changeSet','files','verifiedAt','digest']);
     const {digest,...body}=r;check(digest===fingerprint(canonical(body)),'PUBLICATION_RECEIPT_MISMATCH',409);return r;
   }
 }

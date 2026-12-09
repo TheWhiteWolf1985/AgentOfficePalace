@@ -1,4 +1,4 @@
-import { check, fields, object, text, type OfficeBinding, type RequestRow } from './contract.js';
+import { check,fields,object,text,LIMITS,type OfficeBinding, type RequestRow } from './contract.js';
 import type { RequestStore } from './store.js';
 import { RequestWorkflow, type Executor } from './workflow.js';
 import { approvedPolicy } from './policy.js';
@@ -10,6 +10,7 @@ export interface ExecutionIdentity { id:string;office:string;role:Executor['role
 /** Identity comes from an authenticated hook, never arguments or the language model. */
 export class RequestExecutors {
   private active=new Set<Promise<unknown>>();
+  private perWorker=new Map<string,number>();
   private stopped=false;
   constructor(private store:RequestStore,private bindings:OfficeBinding[],private workflow:(office:string)=>RequestWorkflow,
     private identities:()=>ExecutionIdentity[],private currentWorker:(id:string,office:string)=>boolean,private requestAuthorization:(row:RequestRow)=>void=()=>{throw Error('REQUEST_SCOPE_UNAVAILABLE');}) {}
@@ -19,8 +20,10 @@ export class RequestExecutors {
     return {id:worker,office,role,authorized:()=>{const current=resolve();return current.length===1&&current[0].role===role;}};
   }
   async call(worker:string,office:string,input:unknown) {
-    check(!this.stopped,'STOPPING',503);const promise=this.present(worker,office,input);this.active.add(promise);
-    try{return await promise;}finally{this.active.delete(promise);}
+    check(!this.stopped,'STOPPING',503);this.actor(worker,office);const key=office+'/'+worker,count=this.perWorker.get(key)??0;
+    check(count<LIMITS.concurrency&&this.active.size<LIMITS.executors*LIMITS.concurrency,'REQUEST_BUSY',429);this.perWorker.set(key,count+1);
+    const promise=this.present(worker,office,input);this.active.add(promise);
+    try{return await promise;}finally{this.active.delete(promise);const next=(this.perWorker.get(key)??1)-1;if(next)this.perWorker.set(key,next);else this.perWorker.delete(key);}
   }
   private async present(worker:string,office:string,input:unknown) {
       const value=await this.run(worker,office,input);

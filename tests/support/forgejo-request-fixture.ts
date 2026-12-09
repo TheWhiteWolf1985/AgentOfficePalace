@@ -5,8 +5,10 @@ import assert from 'node:assert/strict';
 /** Explicit dedicated-service fixture; never points to an installed Office Forgejo. */
 export async function forgejoRequestFixture(kind:'personal'|'organization'='personal') {
   const file=process.env.AOP_REQUEST_TEST_FORGEJO_ADMIN;
-  assert(file&&file.includes('mcp-qa-20261203/forgejo/admin.json'));
-  const server='https://127.0.0.1:53112/',admin=JSON.parse(readFileSync(file,'utf8'));
+  assert(file);const admin=JSON.parse(readFileSync(file,'utf8'));
+  const legacy=file.includes('mcp-qa-20261203/forgejo/admin.json');
+  assert(legacy||file.includes('doc-qa-20261209/forgejo/admin.json')&&admin.isolated===true&&admin.server==='https://127.0.0.1:53212/','Only an explicit isolated fixture is permitted');
+  const server=legacy?'https://127.0.0.1:53112/':admin.server;
   const basic=(u:string,p:string)=>'Basic '+Buffer.from(u+':'+p).toString('base64');
   const adminAuth=basic(admin.username,admin.password),prefix='req-'+randomBytes(4).toString('hex');
   const users:{login:string;password:string}[]=[];
@@ -55,7 +57,15 @@ export async function forgejoRequestFixture(kind:'personal'|'organization'='pers
     await api('/repos/'+full+'/collaborators/'+replacement.login,'PUT',{permission:'write'},ownerAuth);await protect(replacement.login,true);
     return token(replacement,['write:repository','write:issue']);
   }
-  return {server,repo,full,owner,organization,controller,replacement,controllerToken,auditToken,actors,actorTokens,api,raw,ownerAuth,protect,transfer,
+  async function protectDocumentation(chief:string,editors:string[]){
+    for(const login of [chief,...editors])await api('/repos/'+full+'/collaborators/'+login,'PUT',{permission:'write'},ownerAuth);
+    await api('/repos/'+full+'/branch_protections','POST',{branch_name:'main',rule_name:'main',enable_push:false,enable_merge_whitelist:true,merge_whitelist_usernames:[chief],apply_to_admins:true,
+      required_approvals:1,enable_approvals_whitelist:true,approvals_whitelist_username:[chief],dismiss_stale_approvals:true,block_on_rejected_reviews:true,block_on_outdated_branch:true},ownerAuth);
+    await api('/repos/'+full+'/branch_protections','POST',{branch_name:'aop-control',rule_name:'aop-control',enable_push:true,enable_push_whitelist:true,push_whitelist_usernames:[controller.login],
+      enable_merge_whitelist:true,merge_whitelist_usernames:[controller.login],apply_to_admins:true},ownerAuth);
+  }
+  async function restrictedActor(suffix:string){const actor=await user(suffix);await api('/admin/users/'+actor.login,'PATCH',{login_name:actor.login,source_id:0,restricted:true,max_repo_creation:0,allow_create_organization:false,allow_git_hook:false,allow_import_local:false});return actor;}
+  return {server,repo,full,owner,organization,controller,replacement,controllerToken,auditToken,actors,actorTokens,api,raw,ownerAuth,protect,transfer,createActor:restrictedActor,token,protectDocumentation,
     cleanup:async()=>{
       await api('/repos/'+full,'DELETE',undefined,ownerAuth);
       if(organization)await api('/orgs/'+organization,'DELETE',undefined,ownerAuth);

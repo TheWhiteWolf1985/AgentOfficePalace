@@ -7,12 +7,14 @@ import { SshPublisher } from './publisher.js';
 import { documentation, changeFiles, changeDigest, verifiedChanges, CHANGE_LIMITS } from './changes.js';
 import { canonical, fingerprint } from './security.js';
 import { withRequestEffect } from './effects.js';
+import { policyHash } from './policy.js';
 
 /** Finite create/update profile. Legacy pilot stays in RequestWorkflow. */
 export class DocumentWorkflow extends RequestWorkflow {
   constructor(store:RequestStore,readonly documents:DocumentProvider,binding:OfficeBinding,instance:string,
-    readonly blobs:DocumentBlobs,readonly publisher:SshPublisher,now=Date.now){super(store,documents,binding,instance,now);documentation(binding);}
-  private mutableRow(id:string){const r=this.row(id);if(r.anomaly==='EFFECT_IN_PROGRESS'||r.anomaly==='REMOTE_OUTCOME_UNCERTAIN'){
+    readonly blobs:DocumentBlobs,readonly publisher:SshPublisher,now=Date.now){super(store,documents,binding,instance,now);const p=documentation(binding);
+      check(p.target===publisher.target.id&&publisher.target.remote===new URL(binding.repository+'.git',binding.server).href,'PUBLISHER_BINDING_MISMATCH',409);}
+  private mutableRow(id:string,expectedAnomaly?:string){const r=this.row(id);if(r.anomaly==='EFFECT_IN_PROGRESS'||r.anomaly==='REMOTE_OUTCOME_UNCERTAIN'||expectedAnomaly&&r.anomaly===expectedAnomaly){
     const copy={...r};delete copy.anomaly;this.current(copy);
   }else this.current(r);return r;}
   private reviewedDocuments(r:RequestRow){
@@ -23,13 +25,14 @@ export class DocumentWorkflow extends RequestWorkflow {
       check(actors.size>=p.reviewers[stage],'REVIEWS_REQUIRED',409);
     }
   }
-  private reservation(id:string,sequence:number,operation:string,payload:Record<string,unknown>,actor:Executor){
-    const row=this.mutableRow(id);check(row.sequence===sequence,'REVISION_CONFLICT',409);
+  private reservation(id:string,sequence:number,operation:string,payload:Record<string,unknown>,actor:Executor,expectedAnomaly?:string){
+    const row=this.mutableRow(id,expectedAnomaly);check(row.sequence===sequence,'REVISION_CONFLICT',409);
     const command={...payload,actor:actor.id,role:actor.role,revision:row.revision,attempt:row.attempt};
     const pending=this.store.effects(id).filter(e=>e.state!=='done'&&!['notify-chief','publish'].includes(e.operation));
     if(pending.length){check(pending.length===1&&pending[0].operation===operation&&canonical(JSON.parse(pending[0].payload))===canonical(command),'RECONCILIATION_REQUIRED',409);
-      return {row,effect:pending[0].id,fresh:false};}
-    check(!row.anomaly,'RECONCILIATION_REQUIRED',409);const saved=this.store.reserve(id,sequence,operation,command);this.store.effectState(saved.effect,'started');
+      const fresh=pending[0].state==='prepared';if(fresh)check(this.store.claimEffect(pending[0].id),'REQUEST_IN_FLIGHT',409);
+      return {row,effect:pending[0].id,fresh};}
+    check(!row.anomaly||row.anomaly===expectedAnomaly,'RECONCILIATION_REQUIRED',409);const saved=this.store.reserve(id,sequence,operation,command,expectedAnomaly);this.store.effectState(saved.effect,'started');
     return {...saved,fresh:true};
   }
   private fail(id:string,effect:string,error:unknown):never{
@@ -37,10 +40,22 @@ export class DocumentWorkflow extends RequestWorkflow {
     this.store.update(id,row.sequence,'document-effect-uncertain',r=>{r.execution='uncertain';r.anomaly='REMOTE_OUTCOME_UNCERTAIN';});throw error;
   }
   private async prepare(row:RequestRow,actor:Executor){this.actor(actor);await this.documents.assertOwner(this.binding,this.instance);await this.fresh(row);this.actor(actor);}
+  private releaseTransit(id:string){try{this.blobs.release(id);}catch{try{this.store.event(id,'transfer-buffer-cleanup-pending',{});}catch{}console.warn('Office document transfer cleanup pending.');}}
+  private proof(row:RequestRow){return {revision:row.revision,attempt:row.attempt,policyHash:row.policyHash,changes:row.changes,approvals:row.approvals,pr:row.pr,chiefApproval:row.chiefApproval};}
+  override async deliveredFile(row:RequestRow,file:string,offset:number){
+    check(row.office===this.binding.id&&row.delivery&&row.changes&&row.publication?.state==='verified','DELIVERY_NOT_ATTESTED',409);
+    const item=row.changes.files.find(f=>f.path===file);check(item,'NOT_FOUND',404);
+    const bytes=await this.documents.git.read(this.binding,row.changes.sha,item.path);
+    check(bytes.length===item.bytes&&fingerprint(bytes.toString('utf8'))===item.after,'DELIVERY_CONTENT_CHANGED',409);
+    check(Number.isSafeInteger(offset)&&offset>=0&&offset<=bytes.length,'INVALID_CURSOR');
+    const end=Math.min(offset+CHANGE_LIMITS.chunkBytes,bytes.length);
+    return {path:item.path,sha:row.changes.sha,sha256:item.after,bytes:bytes.length,offset,base64:bytes.subarray(offset,end).toString('base64'),next:end<bytes.length?end:null};
+  }
   override async take(id:string,sequence:number,actor:Executor){
     this.actor(actor,'chief');const row=this.row(id);this.current(row);
     check(row.execution==='awaiting-chief'&&row.criteria.length>0&&this.store.effects(id).filter(e=>e.operation==='clarify').every(e=>e.state==='done'),'INTAKE_NOT_READY',409);
-    await this.prepare(row,actor);const base=await this.documents.head(this.binding),target=await this.publisher.inspect(this.binding,this.instance);
+    await this.prepare(row,actor);check(await this.documents.branch(this.binding)===this.publisher.target.branch,'PUBLISHER_BRANCH_MISMATCH',409);
+    const base=await this.documents.head(this.binding),target=await this.publisher.inspect(this.binding,this.instance);
     check(target.head===base,'TARGET_NOT_CURRENT',409);this.actor(actor,'chief');
     return this.store.db.transaction(()=>{const r=this.store.update(id,sequence,'document-chief-accepted',r=>{r.acceptedBy=actor.id;r.execution='working';r.documentBase=base;delete r.blocked;});
       for(const e of this.store.effects(id))if(e.operation==='notify-chief'&&e.state!=='done')this.store.effectState(e.id,'done');return r;}).immediate();
@@ -52,7 +67,7 @@ export class DocumentWorkflow extends RequestWorkflow {
     this.actor(actor);check(this.row(id).sequence===row.sequence,'REVISION_CONFLICT',409);
     if(!Buffer.isBuffer(result))return result;
     const offset=args.offset??0;check(Number.isSafeInteger(offset)&&offset>=0&&offset<=result.length,'INVALID_CURSOR');
-    return {path:args.file,sha,bytes:result.length,sha256:fingerprint(result.toString('utf8')),offset,base64:result.subarray(offset,offset+CHANGE_LIMITS.chunkBytes).toString('base64'),
+    return {path:args.file,sha,bytes:result.length,sha256:fingerprint(result.toString('utf8')),offset,...(result.length<=16000?{content:result.toString('utf8')}:{}),base64:result.subarray(offset,offset+CHANGE_LIMITS.chunkBytes).toString('base64'),
       next:offset+CHANGE_LIMITS.chunkBytes<result.length?offset+CHANGE_LIMITS.chunkBytes:null};
   }
   upload(id:string,sequence:number,actor:Executor,args:{digest:string;bytes:number;offset:number;base64:string}){
@@ -71,7 +86,9 @@ export class DocumentWorkflow extends RequestWorkflow {
     }catch(error){return this.fail(id,reservation.effect,error);}
   }
   private finishStage(id:string,sequence:number,effect:string,changes:NonNullable<RequestRow['changes']>){
-    return this.store.db.transaction(()=>{const r=this.store.update(id,sequence,'changeset-staged',r=>{r.changes=changes;r.artifact={sha:changes.sha,path:'changeset:'+changes.digest,digest:changes.digest};
+    return this.store.db.transaction(()=>{const old=this.row(id);if(old.changes)this.store.event(id,'changeset-superseded-proof',this.proof(old));
+      this.store.event(id,'changeset-proof',{revision:old.revision,attempt:old.attempt,policyHash:old.policyHash,changes});
+      const r=this.store.update(id,sequence,'changeset-staged',r=>{r.changes=changes;r.artifact={sha:changes.sha,path:'changeset:'+changes.digest,digest:changes.digest};
       r.execution='working';r.approvals=[];delete r.pr;delete r.chiefApproval;delete r.delivery;delete r.anomaly;delete r.blocked;});this.store.effectState(effect,'done');return r;}).immediate();
   }
   override async stage():Promise<RequestRow>{throw new RequestError('USE_DOCUMENT_CHANGESET',409);}
@@ -82,8 +99,8 @@ export class DocumentWorkflow extends RequestWorkflow {
     const stage=actor.role==='writer'?'writing':actor.role==='analyst'?'analysis':'editing';
     const policy=documentation(this.binding),prior=stage==='writing'?[]:stage==='analysis'?['writing'] as const:['writing','analysis'] as const;
     for(const required of prior)check(new Set(row.approvals.filter(a=>a.stage===required&&a.sha===row.changes!.sha&&a.revision===row.revision&&a.policyHash===row.policyHash).map(a=>a.actor)).size>=policy.reviewers[required],'PRIOR_REVIEWS_REQUIRED',409);
-    return this.store.update(id,sequence,'document-attested',r=>{r.approvals=r.approvals.filter(a=>a.stage!==stage||a.actor!==actor.id);
-      r.approvals.push({stage,actor:actor.id,revision:r.revision,policyHash:r.policyHash,sha:r.changes!.sha,evidence});});
+    return this.store.db.transaction(()=>{const proof:RequestRow['approvals'][number]={stage,actor:actor.id,revision:row.revision,policyHash:row.policyHash,sha:row.changes!.sha,evidence};
+      const result=this.store.update(id,sequence,'document-attested',r=>{r.approvals=r.approvals.filter(a=>a.stage!==stage||a.actor!==actor.id);r.approvals.push(proof);});this.store.event(id,'document-review-proof',proof);return result;}).immediate();
   }
   override async finalPr(id:string,sequence:number,actor:Executor){
     this.actor(actor,'editor');const row=this.mutableRow(id);this.reviewedDocuments(row);check(!row.pr&&!row.publication,'NO_CHANGESET',409);await this.prepare(row,actor);
@@ -107,14 +124,20 @@ export class DocumentWorkflow extends RequestWorkflow {
     try{const merge=await withRequestEffect(this.binding,()=>this.effectActor(id,saved.row.sequence,actor,'chief'),()=>this.documents.mergeBy(this.binding,row,actor.id,saved.fresh));
       return this.store.db.transaction(()=>{const r=this.store.update(id,saved.row.sequence,'merge-publication-enqueued',r=>{r.pr!.state='merged';r.pr!.merge=merge;r.publication={target:documentation(this.binding).target,merge,state:'pending'};
         r.execution='publishing';delete r.anomaly;delete r.blocked;});this.store.effectState(saved.effect,'done');this.store.enqueue(id,'publish',{revision:r.revision,attempt:r.attempt,merge});return r;}).immediate();
-    }catch(error){return this.fail(id,saved.effect,error);}
+    }catch(error){
+      if(error instanceof RequestError&&error.code==='PROVIDER_MERGE_NOT_READY'){
+        this.store.db.transaction(()=>{const current=this.row(id);this.store.update(id,current.sequence,'provider-merge-deferred',r=>{r.execution='review';delete r.anomaly;});this.store.effectState(saved.effect,'prepared');}).immediate();throw error;
+      }
+      return this.fail(id,saved.effect,error);
+    }
   }
   async publish(id:string,authorize:()=>void){
     const row=this.row(id),effects=this.store.effects(id).filter(e=>e.operation==='publish'&&e.state!=='done');
     check(effects.length===1&&row.publication&&row.pr?.state==='merged','PUBLICATION_NOT_READY',409);const effect=effects[0];
     authorize();await this.documents.assertOwner(this.binding,this.instance);await this.fresh(row);authorize();this.store.effectState(effect.id,'started');
     try{const receipt=await this.publisher.apply('publish',this.binding,this.instance,row,authorize);authorize();
-      return this.store.db.transaction(()=>{const r=this.store.update(id,row.sequence,'target-publication-verified',r=>{r.publication!.receipt=receipt;r.publication!.state='verified';r.execution='publishing';delete r.publication!.error;delete r.blocked;});this.store.effectState(effect.id,'done');return r;}).immediate();
+      return this.store.db.transaction(()=>{const r=this.store.update(id,row.sequence,'target-publication-verified',r=>{r.publication!.receipt=receipt;r.publication!.state='verified';r.execution='publishing';delete r.publication!.error;delete r.blocked;});this.store.effectState(effect.id,'done');
+        this.store.enqueue(id,'notify-chief',{authorization:r.authorization,action:'publication',revision:r.revision});return r;}).immediate();
     }catch(error){this.store.effectState(effect.id,'uncertain');const current=this.row(id);
       this.store.update(id,current.sequence,'target-publication-blocked',r=>{r.publication!.state='blocked';r.publication!.error=error instanceof RequestError?error.code:'PUBLISHER_UNAVAILABLE';});throw error;}
   }
@@ -122,34 +145,51 @@ export class DocumentWorkflow extends RequestWorkflow {
     this.actor(actor,'chief');const row=this.row(id);this.current(row);this.reviewedDocuments(row);
     check(row.publication?.state==='verified'&&row.pr?.state==='merged'&&row.criteria.every(c=>evidence[c]?.trim())&&Object.keys(evidence).every(c=>row.criteria.includes(c)),'CRITERIA_NOT_ATTESTED',409);
     await this.prepare(row,actor);await this.publisher.apply('verify',this.binding,this.instance,row);this.actor(actor,'chief');
-    return this.store.update(id,sequence,'chief-delivery-attested',r=>{r.delivery={...r.artifact!,evidence,observedAt:this.now()};delete r.blocked;});
+    return this.store.db.transaction(()=>{const result=this.store.update(id,sequence,'chief-delivery-attested',r=>{r.delivery={...r.artifact!,evidence,observedAt:this.now()};delete r.blocked;});
+      for(const effect of this.store.effects(id))if(effect.operation==='notify-chief'&&JSON.parse(effect.payload).action==='publication')this.store.effectState(effect.id,'done');return result;}).immediate();
   }
   override async complete(id:string,sequence:number,actor:Executor){
     this.actor(actor,'chief');const row=this.mutableRow(id);this.reviewedDocuments(row);check(row.delivery&&row.publication?.state==='verified'&&row.pr?.state==='merged','DELIVERY_NOT_ATTESTED',409);
     await this.documents.assertOwner(this.binding,this.instance);await this.publisher.apply('verify',this.binding,this.instance,row);this.actor(actor,'chief');
     const saved=this.reservation(id,sequence,'document-close',{issue:row.issue!.number},actor);
     try{const current=await this.documents.issue(this.binding,row.issue!.number);check(current.issueId===row.issue!.issueId&&current.contentHash===row.issue!.contentHash,'TRACKER_BINDING_MISMATCH',409);
-      const issue=current.state==='closed'?current:await withRequestEffect(this.binding,()=>this.effectActor(id,saved.row.sequence,actor,'chief'),()=>this.documents.closeIssue(this.binding,current));
+      const issue=await withRequestEffect(this.binding,()=>this.effectActor(id,saved.row.sequence,actor,'chief'),async()=>{
+        await this.documents.recordNote(this.binding,row.issue!.number,saved.effect,'Verified delivery for request '+row.id+' revision '+row.revision+'\nPolicy '+row.policyHash+'\nTarget receipt '+row.publication!.receipt!.digest+'\nMerge '+row.publication!.merge+'\n'+
+          Object.entries(row.delivery!.evidence).map(([criterion,evidence])=>criterion+': '+evidence).join('\n'),saved.fresh,'delivery');
+        return this.documents.closeBy(this.binding,row,actor.id);
+      });
       this.actor(actor,'chief');check(issue.state==='closed','CLOSE_NOT_VERIFIED',409);
-      return this.store.db.transaction(()=>{const r=this.store.update(id,saved.row.sequence,'tracker-closed-with-target-evidence',r=>{r.issue=issue;r.execution='stopped';delete r.anomaly;delete r.blocked;});this.store.effectState(saved.effect,'done');return r;}).immediate();
+      const result=this.store.db.transaction(()=>{this.store.event(id,'completed-document-proof',{...this.proof(row),delivery:row.delivery,publication:row.publication});
+        const r=this.store.update(id,saved.row.sequence,'tracker-closed-with-target-evidence',r=>{r.issue=issue;r.execution='stopped';delete r.anomaly;delete r.blocked;});this.store.effectState(saved.effect,'done');return r;}).immediate();this.releaseTransit(id);return result;
     }catch(error){return this.fail(id,saved.effect,error);}
   }
   override async reject(id:string,sequence:number,actor:Executor){
     this.actor(actor,'chief');const row=this.mutableRow(id);check(row.pr?.state==='open'&&!row.publication,'NO_OPEN_PR',409);await this.prepare(row,actor);
     const saved=this.reservation(id,sequence,'document-reject',{sha:row.pr.sha,pr:row.pr.id},actor);
     try{await withRequestEffect(this.binding,()=>this.effectActor(id,saved.row.sequence,actor,'chief'),()=>this.documents.closePr(this.binding,row.pr!.id,row.pr!.sha));
-      return this.store.db.transaction(()=>{const r=this.store.update(id,saved.row.sequence,'changeset-rejected',r=>{r.pr!.state='closed';r.attempt++;r.execution='working';r.approvals=[];
-        delete r.artifact;delete r.changes;delete r.chiefApproval;delete r.publication;delete r.anomaly;delete r.blocked;});this.store.effectState(saved.effect,'done');return r;}).immediate();
+      const result=this.store.db.transaction(()=>{this.store.event(id,'rejected-document-proof',this.proof(row));const r=this.store.update(id,saved.row.sequence,'changeset-rejected',r=>{r.pr!.state='closed';r.attempt++;r.execution='working';r.approvals=[];
+        delete r.artifact;delete r.changes;delete r.chiefApproval;delete r.publication;delete r.anomaly;delete r.blocked;});this.store.effectState(saved.effect,'done');return r;}).immediate();this.releaseTransit(id);return result;
     }catch(error){return this.fail(id,saved.effect,error);}
   }
   override async revise(id:string,sequence:number,actor:Executor){
-    check(!this.row(id).publication,'MERGED_REQUEST_IMMUTABLE',409);const result=await super.revise(id,sequence,actor);
-    return this.store.update(id,result.sequence,'document-revision-reset',r=>{delete r.changes;delete r.chiefApproval;});
+    this.actor(actor,'chief');const row=this.mutableRow(id,'CLARIFICATION_REQUIRES_REVIEW');
+    check(!row.publication&&row.acceptedBy===actor.id&&row.policyHash===policyHash(this.binding.policy),'MERGED_REQUEST_IMMUTABLE',409);
+    check(row.anomaly==='CLARIFICATION_REQUIRES_REVIEW'||this.store.effects(id).some(e=>e.operation==='document-revise'&&e.state!=='done'),'REVISION_NOT_READY',409);
+    check(this.store.effects(id).filter(e=>e.operation==='clarify').every(e=>e.state==='done'),'CLARIFICATIONS_NOT_REGISTERED',409);await this.prepare(row,actor);
+    const reset=(r:RequestRow)=>{r.execution='working';r.attempt++;r.approvals=[];delete r.changes;delete r.chiefApproval;delete r.artifact;delete r.pr;delete r.delivery;delete r.anomaly;delete r.blocked;};
+    const finish=(sequence:number,effect?:string)=>{const result=this.store.db.transaction(()=>{this.store.event(id,'revised-document-proof',this.proof(row));const r=this.store.update(id,sequence,'document-revision-reset',reset);
+      if(effect)this.store.effectState(effect,'done');for(const e of this.store.effects(id))if(e.operation==='notify-chief'&&e.state!=='done')this.store.effectState(e.id,'done');return r;}).immediate();this.releaseTransit(id);return result;};
+    if(row.pr?.state!=='open')return finish(sequence);
+    const saved=this.reservation(id,sequence,'document-revise',{sha:row.pr.sha,pr:row.pr.id},actor,'CLARIFICATION_REQUIRES_REVIEW');
+    try{await withRequestEffect(this.binding,()=>this.effectActor(id,saved.row.sequence,actor,'chief'),()=>this.documents.closePr(this.binding,row.pr!.id,row.pr!.sha));return finish(saved.row.sequence,saved.effect);
+    }catch(error){return this.fail(id,saved.effect,error);}
   }
   async refreshBase(id:string,sequence:number,actor:Executor){
     this.actor(actor,'chief');const row=this.row(id);this.current(row);check(row.execution==='working'&&(!row.pr||row.pr.state==='closed')&&!row.publication,'NOT_WORKING',409);
     await this.prepare(row,actor);const base=await this.documents.head(this.binding),target=await this.publisher.inspect(this.binding,this.instance);check(base===target.head,'TARGET_NOT_CURRENT',409);this.actor(actor,'chief');
-    return this.store.update(id,sequence,'document-base-refreshed',r=>{r.documentBase=base;r.attempt++;r.approvals=[];delete r.changes;delete r.artifact;delete r.pr;delete r.chiefApproval;delete r.delivery;});
+    const result=this.store.db.transaction(()=>{this.store.event(id,'base-refreshed-document-proof',{...this.proof(row),newBase:base});
+      return this.store.update(id,sequence,'document-base-refreshed',r=>{r.documentBase=base;r.attempt++;r.approvals=[];delete r.changes;delete r.artifact;delete r.pr;delete r.chiefApproval;delete r.delivery;});}).immediate();
+    this.releaseTransit(id);return result;
   }
   async recover(id:string,resolve:(id:string,row:RequestRow)=>Executor){
     const row=this.row(id),pending=this.store.effects(id).filter(e=>e.operation.startsWith('document-')&&e.state!=='done');
@@ -163,6 +203,7 @@ export class DocumentWorkflow extends RequestWorkflow {
       case 'document-merge':return this.merge(id,row.sequence,actor);
       case 'document-close':return this.complete(id,row.sequence,actor);
       case 'document-reject':return this.reject(id,row.sequence,actor);
+      case 'document-revise':return this.revise(id,row.sequence,actor);
       default:throw new RequestError('RECONCILIATION_REQUIRED',409);
     }
   }

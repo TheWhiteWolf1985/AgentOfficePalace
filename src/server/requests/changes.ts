@@ -3,7 +3,7 @@ import { canonical, fingerprint } from './security.js';
 
 export const CHANGE_LIMITS=Object.freeze({files:32,fileBytes:1_048_576,totalBytes:4_194_304,chunkBytes:24_576});
 const digest=/^[a-f0-9]{64}$/;
-export const gitSha=(value:unknown):value is string=>typeof value==='string'&&/^[a-f0-9]{40,64}$/.test(value);
+export const gitSha=(value:unknown):value is string=>typeof value==='string'&&/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(value);
 export function documentPath(value:unknown,rule=false):asserts value is string {
   check(typeof value==='string'&&Buffer.byteLength(value)<=512&&value===value.normalize('NFC')&&
     Buffer.from(value,'utf8').toString('utf8')===value&&

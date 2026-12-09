@@ -42,7 +42,7 @@ export class RequestStore {
       check(meta.length === 1 && meta[0].version === (version||OPERATIONAL_SCHEMA) && meta[0].checksum === fingerprint(schema) && meta[0].instance === instance, 'STORE_IDENTITY_MISMATCH',409);
       check(this.db.pragma('integrity_check',{simple:true}) === 'ok' && (this.db.pragma('foreign_key_check') as unknown[]).length === 0, 'STORE_CORRUPT',503);
       if(version===1&&!readonly){
-        const folder=path.join(dir,'backups');mkdirSync(folder,{recursive:true,mode:0o700});check(realpathSync(folder)===folder&&!lstatSync(folder).isSymbolicLink(),'INVALID_BACKUP_DIRECTORY');
+        const folder=path.join(dir,'backups');mkdirSync(folder,{recursive:true,mode:0o700});check(realpathSync(folder)===folder&&!lstatSync(folder).isSymbolicLink()&&(process.platform==='win32'||(lstatSync(folder).mode&0o077)===0),'INVALID_BACKUP_DIRECTORY');
         const destination=path.join(folder,'operations-schema1-'+randomUUID()+'.sqlite3');
         this.db.prepare('VACUUM INTO ?').run(destination);chmodSync(destination,0o600);
         this.db.transaction(()=>{this.db.prepare('UPDATE meta SET version=?').run(OPERATIONAL_SCHEMA);this.db.pragma('user_version='+OPERATIONAL_SCHEMA);}).immediate();

@@ -1,6 +1,7 @@
 import { check, type OfficeBinding, type Provider, type RequestRow, type TrackerFacts } from './contract.js';
 import { policyHash } from './policy.js';
 import { documentation } from './changes.js';
+import { canonical,fingerprint } from './security.js';
 
 export type TrackerFreshness = 'current' | 'recorded' | 'unavailable' | 'unobserved';
 export interface TrackerObservation { facts?: TrackerFacts; freshness: TrackerFreshness }
@@ -52,6 +53,8 @@ export function requestCompletion(row: RequestRow, binding: OfficeBinding, obser
       approval.sha!==changes.sha||approval.revision!==row.revision||approval.policyHash!==row.policyHash||
       !(['writing','analysis','editing'] as const).every(stage=>new Set(row.approvals.filter(a=>a.stage===stage&&a.sha===changes.sha&&a.revision===row.revision&&a.policyHash===row.policyHash).map(a=>a.actor)).size>=policy.reviewers[stage]))
       return uncertain('TARGET_PUBLICATION_EVIDENCE_CONFLICT');
+    const {digest,...body}=receipt;
+    if(digest!==fingerprint(canonical(body))||canonical(receipt.files)!==canonical(changes.files.map(f=>({path:f.path,sha256:f.after}))))return uncertain('TARGET_PUBLICATION_EVIDENCE_CONFLICT');
   }
   const reviewed = binding.policy.required.every(stage => row.approvals.some(a => a.stage === stage &&
     a.revision === row.revision && a.policyHash === row.policyHash && a.sha === artifact?.sha));

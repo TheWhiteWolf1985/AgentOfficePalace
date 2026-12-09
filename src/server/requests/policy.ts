@@ -22,8 +22,9 @@ export function approvedPolicy(binding: OfficeBinding) {
     { id: 'chief-intake', enforcement: 'automatic' },
     { id: 'analysis', enforcement: 'authorized-attestation' },
     { id: 'editing', enforcement: 'authorized-attestation' },
+    ...(p.documentation?[{id:'writing',enforcement:'authorized-attestation'},{id:'editor-pr-author',enforcement:'automatic'},{id:'distinct-chief-sha-approval',enforcement:'automatic'}]:[]),
     { id: 'reject-close-and-rework', enforcement: 'automatic' },
-    { id: 'publication', enforcement: 'automatic-artifact-check' },
+    { id: 'publication', enforcement: p.documentation?'automatic-physical-target-check':'automatic-artifact-check' },
     { id: 'semantic-quality', enforcement: 'authorized-attestation' },
   ] };
 }

@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { check, LIMITS, type OfficeBinding, type Provider, type RequestRow, type TrackerFacts } from './contract.js';
+import { check,LIMITS,RequestError,type OfficeBinding, type Provider, type RequestRow, type TrackerFacts } from './contract.js';
 import { authorizeRequestEffect } from './effects.js';
 import type { RequestStore } from './store.js';
 
@@ -13,10 +13,18 @@ export class RequestForgejo implements Provider {
     check(b.server===this.server&&/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(b.repository),'TRACKER_BINDING_MISMATCH');
     if(method!=='GET')authorizeRequestEffect(b);
     const response=await this.fetcher(new URL('/api/v1/repos/'+b.repository+suffix,this.server),{
-      method,headers:{Authorization:'token '+(credential??this.token)(),'Content-Type':'application/json'},redirect:'error',
+      method,headers:{Authorization:credential?credential():'token '+this.token(),'Content-Type':'application/json'},redirect:'error',
       signal:AbortSignal.timeout(LIMITS.timeoutMs),...(body?{body:JSON.stringify(body)}:{})});
     if(missing&&method==='GET'&&response.status===404){await response.body?.cancel();return undefined;}
-    check(response.ok,'TRACKER_UNAVAILABLE',503);
+    if(!response.ok){
+      if(response.status===405&&method==='POST'&&suffix.endsWith('/merge')){
+        const reader=response.body?.getReader();let size=0;const chunks:Uint8Array[]=[];
+        try{if(reader)for(;;){const part=await reader.read();if(part.done)break;size+=part.value.length;check(size<=4096,'TRACKER_UNAVAILABLE',503);chunks.push(part.value);}}finally{await reader?.cancel();}
+        let detail:any;try{detail=JSON.parse(Buffer.concat(chunks).toString('utf8'));}catch{}
+        if(detail?.message==='Please try again later')throw new RequestError('PROVIDER_MERGE_NOT_READY',409);
+      }else await response.body?.cancel();
+      throw new RequestError('TRACKER_UNAVAILABLE',503);
+    }
     if(response.status===204)return undefined;
     const reader=response.body?.getReader();check(reader,'TRACKER_UNAVAILABLE',503);
     const chunks:Uint8Array[]=[];let size=0;
@@ -117,7 +125,7 @@ export class RequestForgejo implements Provider {
     await this.api(b,'/issues/'+issue.number,'PATCH',{state:'closed'});const after=await this.issue(b,issue.number);
     check(!issue.contentHash||issue.contentHash===after.contentHash,'TRACKER_CONTENT_CHANGED',409);return after;
   }
-  async recordNote(b:OfficeBinding,number:number,marker:string,note:string,mayCreate:boolean,kind:'clarification'|'link'='clarification') {
+  async recordNote(b:OfficeBinding,number:number,marker:string,note:string,mayCreate:boolean,kind:'clarification'|'link'|'delivery'='clarification') {
     check(/^[a-f0-9-]{36}$/.test(marker)&&note.length<=20_000,'INVALID_NOTE');
     const prefix='<!-- aop-'+kind+':'+marker+' -->\n',body=prefix+note;
     const found:{body:string}[]=[];
