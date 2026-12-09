@@ -5,7 +5,7 @@ test('operator transfer fences every former documentation principal before advan
   skip:!process.env.AOP_REQUEST_TEST_FORGEJO_ADMIN,timeout:180_000},async t=>{
   const remote=await forgejoRequestFixture(),local=requestFixture(t);let next:ForgejoFence|undefined;
   try{
-    const chief=await remote.createActor('chief'),editor=await remote.createActor('editor'),replacement=await remote.createActor('replacement');
+    const chief=await remote.createActor('chief'),editor=await remote.createActor('editor'),replacement=await remote.createActor('next-controller');
     for(const user of [chief,editor,replacement])await remote.api('/repos/'+remote.full+'/collaborators/'+user.login,'PUT',{permission:'write'},remote.ownerAuth);
     const identity={server:remote.server,repository:remote.full,login:remote.controller.login,token:()=>remote.controllerToken,ca:process.env.NODE_EXTRA_CA_CERTS};
     const former=new ForgejoFence(path.join(local.dir,'former.git'),identity,'former-instance',remote.repo.id,1);await former.provision();await remote.protectDocumentation(chief.login,[editor.login]);await former.claim();
