@@ -53,6 +53,34 @@ class StagingTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'encoding'):
             helpers.stage(package, source)
 
+    def test_application_changes_are_only_line_endings_and_keep_modes(self):
+        source, package = self.fixture()
+        before = {}
+        for name in ['bin/agent-office.js', 'bin/office-queue.js',
+                     'bin/office-request-renew.mjs']:
+            path = package / name
+            path.parent.mkdir(exist_ok=True)
+            raw = b'#!/usr/bin/env node\r\nconsole.log("untouched");\r\n'
+            path.write_bytes(raw)
+            path.chmod(helpers.LAUNCHER_MODES[name])
+            before[name] = (raw, path.stat().st_mode)
+        changes = helpers.normalize_launchers(package)
+        self.assertEqual(set(changes), set(before))
+        for name, (raw, mode) in before.items():
+            self.assertEqual((package / name).read_bytes(), raw.replace(b'\r\n', b'\n'))
+            self.assertEqual((package / name).stat().st_mode, mode)
+        self.assertEqual(helpers.normalize_launchers(package), {})
+
+    def test_unreviewed_vendor_crlf_is_not_silently_modified(self):
+        source, package = self.fixture()
+        vendor = package / 'node_modules/vendor/tool.sh'
+        vendor.parent.mkdir(parents=True)
+        raw = b'#!/bin/sh\r\nexit 0\r\n'
+        vendor.write_bytes(raw)
+        with self.assertRaisesRegex(ValueError, 'Third-party'):
+            helpers.normalize_launchers(package)
+        self.assertEqual(vendor.read_bytes(), raw)
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -45,6 +45,7 @@ python3 deploy/codex-agent/seccomp.py > "$work/package/distribution/codex-seccom
 # creating executable Linux scripts. Includes the explicit MCP grant helper.
 python3 deploy/debian/stage-distribution.py "$work/package"
 tar -C "$work/package" -czf "$out/agent-office-linux-amd64.tgz" .
+python3 deploy/debian/check-launchers.py "$out/agent-office-linux-amd64.tgz"
 image="aop-codex:release-$commit"
 docker build --tag "$image" deploy/codex-agent
 docker run --rm --network=none --entrypoint /bin/sh "$image" -ec '

@@ -12,6 +12,43 @@ FILES = {
     'publisher/receiver.py': 'deploy/publisher/receiver.py',
 }
 EXECUTABLE = {'agent-office-release.py', 'agent-office-proxy.py'}
+LAUNCHER_MODES = {
+    **{'bin/' + name: 0o755 for name in (
+        'agent-office.js', 'office-queue.js', 'office-workers.js',
+        'office-resume-delivery.mjs')},
+    'bin/office-request-renew.mjs': 0o644,  # Deliberately invoked through Node.
+    **{'distribution/' + name: 0o755 for name in EXECUTABLE},
+}
+
+
+def normalize_launchers(package):
+    """Normalize first-party script bytes, preserving logic and intended modes."""
+    changes = {}
+    for path in sorted(package.rglob('*')):
+        if path.is_symlink() or not path.is_file():
+            continue
+        name = path.relative_to(package).as_posix()
+        with path.open('rb') as stream:
+            head = stream.read(256)
+            if not head.startswith(b'#!') and not name.endswith('.sh'):
+                continue
+            raw = head + stream.read()
+        if not name.startswith(('bin/', 'distribution/')):
+            if b'\r\n' in raw:
+                raise ValueError('Third-party launcher requires review: ' + name)
+            continue
+        normalized = raw.replace(b'\r\n', b'\n')
+        normalized.decode('utf-8')
+        if not normalized.startswith(b'#!') or b'\x00' in normalized or b'\r' in normalized:
+            raise ValueError('Invalid first-party launcher: ' + name)
+        if name in LAUNCHER_MODES and path.stat().st_mode & 0o777 != LAUNCHER_MODES[name]:
+            raise ValueError('Unexpected launcher mode: ' + name)
+        if raw != normalized:
+            path.write_bytes(normalized)
+            changes[name] = {'before': hashlib.sha256(raw).hexdigest(),
+                             'after': hashlib.sha256(normalized).hexdigest(),
+                             'crlfRemoved': raw.count(b'\r\n')}
+    return changes
 
 
 def stage(package, source):
@@ -40,6 +77,7 @@ def stage(package, source):
         target.write_bytes(raw)
         target.chmod(0o755 if name in EXECUTABLE else 0o644)
         result[name] = hashlib.sha256(raw).hexdigest()
+    normalize_launchers(package)
     return result
 
 
