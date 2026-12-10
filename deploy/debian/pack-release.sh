@@ -41,6 +41,9 @@ curl --fail --silent --show-error --location --retry 3 --proto '=https' --proto-
   https://codeberg.org/forgejo/forgejo/raw/tag/v17.0.2/LICENSE -o "$work/package/distribution/FORGEJO-LICENSE"
 echo https://codeberg.org/forgejo/forgejo/src/tag/v17.0.2 > "$work/package/distribution/FORGEJO-SOURCE"
 python3 deploy/codex-agent/seccomp.py > "$work/package/distribution/codex-seccomp.json"
+# Check the closed helper inventory and remove checkout-specific CRLF before
+# creating executable Linux scripts. Includes the explicit MCP grant helper.
+python3 deploy/debian/stage-distribution.py "$work/package"
 tar -C "$work/package" -czf "$out/agent-office-linux-amd64.tgz" .
 image="aop-codex:release-$commit"
 docker build --tag "$image" deploy/codex-agent
