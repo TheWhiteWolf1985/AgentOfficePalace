@@ -190,6 +190,49 @@ class ReleaseTest(unittest.TestCase):
         if target == self.new:
             raise RuntimeError('Smoke test failed')
 
+    def cached(self):
+        manifest = {'image': 'agent', 'pluginTag': 'plugins', 'requestAdapterTag': 'adapter'}
+        (self.new / 'release.json').write_text(json.dumps(manifest))
+        archive = self.root / 'images.tgz'
+        archive.write_bytes(b'checked-image-archive')
+        from unittest.mock import Mock
+        return SimpleNamespace(target=self.new, manifest=manifest,
+                               asset=Mock(return_value=archive))
+
+    def test_cached_release_reloads_all_pruned_images_from_offline_asset(self):
+        release = self.cached()
+        with patch.object(manager, 'docker', return_value=['docker']), \
+                patch.object(manager.subprocess, 'run', return_value=SimpleNamespace(returncode=1)) as inspect, \
+                patch.object(manager, 'run') as execute:
+            manager.stage(release)
+        self.assertEqual(inspect.call_args.args[0], ['docker', 'image', 'inspect', 'agent', 'plugins', 'adapter'])
+        self.assertEqual(release.asset.call_args.args[0], manager.IMAGE)
+        self.assertEqual(execute.call_args_list[0].args, ('docker', 'load'))
+        self.assertEqual(execute.call_args_list[1].args,
+                         ('docker', 'image', 'inspect', '--format', '{{.Id}}', 'agent', 'plugins', 'adapter'))
+        self.assertEqual(manager.current(), self.old)
+
+    def test_cached_release_with_images_does_not_download_or_replace_application(self):
+        release = self.cached()
+        with patch.object(manager, 'docker', return_value=['docker']), \
+                patch.object(manager.subprocess, 'run', return_value=SimpleNamespace(returncode=0)), \
+                patch.object(manager, 'run') as execute:
+            manager.stage(release)
+        release.asset.assert_not_called()
+        execute.assert_not_called()
+        self.assertEqual(manager.current(), self.old)
+
+    def test_cached_image_import_failure_keeps_current_release_and_no_pending_switch(self):
+        from subprocess import CalledProcessError
+        release = self.cached()
+        with patch.object(manager, 'docker', return_value=['docker']), \
+                patch.object(manager.subprocess, 'run', return_value=SimpleNamespace(returncode=1)), \
+                patch.object(manager, 'run', side_effect=CalledProcessError(1, ['docker', 'load'])):
+            with self.assertRaises(CalledProcessError):
+                manager.stage(release)
+        self.assertEqual(manager.current(), self.old)
+        self.assertFalse((self.root / 'pending').exists())
+
     def test_service_can_traverse_extracted_program_under_private_installer_umask(self):
         tree = self.root / 'payload'
         helper = tree / 'distribution' / manager.MANAGER

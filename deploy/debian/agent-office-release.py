@@ -320,11 +320,25 @@ def check_first_install():
         raise ValueError('Connettori personali inattesi al primo avvio')
 
 
+def ensure_images(release, directory):
+    # Cached application files do not imply that their Docker images still exist.
+    # A rollback followed by image pruning must remain installable from an offline kit.
+    images = [release.manifest['image']]
+    images += [release.manifest['pluginTag']] if 'pluginTag' in release.manifest else []
+    images += [release.manifest['requestAdapterTag']] if 'requestAdapterTag' in release.manifest else []
+    if subprocess.run([*docker(), 'image', 'inspect', *images], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode:
+        with release.asset(IMAGE, directory).open('rb') as stream:
+            run(*docker(), 'load', stdin=stream)
+        run(*docker(), 'image', 'inspect', '--format', '{{.Id}}', *images)
+
+
 def stage(release):
     target = release.target
     if target.exists():
         if json.loads((target / 'release.json').read_text()) != release.manifest:
             raise ValueError('Tag già installato con contenuto diverso')
+        with tempfile.TemporaryDirectory(dir=ROOT / 'releases') as temp:
+            ensure_images(release, Path(temp))
         return
     with tempfile.TemporaryDirectory(dir=ROOT / 'releases') as temp:
         tmp = Path(temp)
@@ -348,12 +362,7 @@ def stage(release):
             run('runuser', '-u', USER, '--', app / 'bin/node', '-e', "const db=require('better-sqlite3')(':memory:');db.prepare('SELECT 1').get();db.close()", cwd=app)
         (app / 'distribution' / MANAGER).chmod(0o755)
         image = release.manifest['image']
-        images = [image] + ([release.manifest['pluginTag']] if 'pluginTag' in release.manifest else [])
-        images += [release.manifest['requestAdapterTag']] if 'requestAdapterTag' in release.manifest else []
-        if subprocess.run([*docker(), 'image', 'inspect', *images], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode:
-            with release.asset(IMAGE, tmp).open('rb') as stream:
-                run(*docker(), 'load', stdin=stream)
-            run(*docker(), 'image', 'inspect', '--format', '{{.Id}}', *images)
+        ensure_images(release, tmp)
         atomic(app / 'release.env', f'AGENT_OFFICE_CODEX_IMAGE={image}\nAGENT_OFFICE_CODEX_SECCOMP={target}/distribution/codex-seccomp.json\n')
         atomic(app / 'release.json', json.dumps(release.manifest) + '\n')
         app.chmod(0o755)
