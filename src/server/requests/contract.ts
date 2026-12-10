@@ -5,7 +5,7 @@ export const LIMITS = Object.freeze({ bodyBytes: 65_536, responseBytes: 262_144,
   policyBytes: 65_536, pageSize: 50, perMinute: 60,
   concurrency: 4, timeoutMs: 10_000, tokenTtlMs: 86_400_000, idempotencyMs: 30 * 86_400_000, maxText: 16_000,executors:10 });
 export class RequestError extends Error {
-  constructor(readonly code: string, readonly status = 400) { super(code); }
+  constructor(readonly code: string, readonly status = 400, readonly hint?:string) { super(hint?code+': '+hint:code); }
 }
 export function check(value: unknown, code: string, status = 400): asserts value {
   if (!value) throw new RequestError(code, status);

@@ -95,3 +95,125 @@ Executor commands and the background pump now share a per-request FIFO queue; un
 Final review found that reusing a worker could retain a full legacy checkout in its `/workspace` mount, independently of the protected source API. Controlled workers now use a separate empty read-only workspace. Prior workspaces remain on the host and are never copied into that mount; existing compute is recreated if its mount does not satisfy this boundary. A nonempty isolated directory fails closed. Legacy unconfigured offices retain their current writable independent checkouts. Adoption must also use clean controlled sessions and backend-only provider credentials: no filesystem change can erase information already present in an old conversation.
 
 The expanded deterministic regression now preserves existing index links, reads/writes large Unicode chunks and reuses unchanged rework bytes from the immutable Git proof. Its first expanded run completed publication correctly but its old one-chunk download assertion failed for the newly enlarged file; the harness now follows delivery cursors and verifies the reassembled bytes. The failed harness result is retained; a fresh complete run is required.
+
+## Candidate 0.1.370: resume an already published delivery
+
+This fix is based on 0.1.366/c29. It changes no approved policy, policy hash,
+operational schema or executor identity. No external requester operation, scope
+or tool is added. An already merged request remains on the same issue, revision,
+change set and physical publication receipt.
+
+The chief's internal `office_request policy` now explains delivery evidence;
+`office_request read` returns `deliveryContract` to the configured chief with the
+exact criterion keys, current sequence and a JSON tool-call example. Every own key
+of `arguments.evidence` must be a verbatim criterion, with no extra keys, and every
+value a nonempty string of at most 2000 characters. Replace example placeholders
+with independently verified findings: the placeholders themselves are rejected.
+Validation errors carry an actionable hint, including through an older bridge
+that only displays the error string. This is a tool contract, not a policy edit.
+
+Identical `deliver` retries preserve the original attestation. Different evidence
+cannot overwrite it. A repeated `complete` verifies the existing recorded business
+completion and current tracker/target before returning without another closure.
+A stale sequence still requires a fresh read. Physical verification must return
+exactly the existing persisted receipt, including its digest; the fix never
+silently substitutes a newly computed receipt.
+
+### Local operator intent
+
+Run as the owner of the private controlled configuration, using this candidate's
+Node and CLI. Drain/stop only the isolated instance when first adding this optional
+configuration field; do not invoke the global installer or alter other services.
+
+```bash
+"$PKG/bin/node" "$PKG/bin/office-resume-delivery.mjs" \
+  --configuration "$PRIVATE/configuration.json" \
+  --office '<configured-office-id>' \
+  --request '<existing-request-uuid>' \
+  --sequence '<current-sequence-from-read>' \
+  --key 'delivery-resume-01'
+```
+
+The CLI has no database, network or service-control capability. It atomically
+queues an intent in the private sibling `delivery-resumes.json` and adds only
+`deliveryResumesFile` to runtime configuration on first use. Both files stay0600;
+Linux requires ownership by the service UID. A local exclusive lock rejects
+concurrent writers. A lock surviving a killed CLI must be inspected by the operator
+before removal; it is not automatically discarded. An interrupted write before
+configuration activation is safely recoverable by repeating the original command.
+
+File format (the values are local operator choices, never requester arguments):
+
+```json
+{
+  "version": 1,
+  "commands": [
+    {
+      "office": "synthetic-documents",
+      "request": "00000000-0000-4000-8000-000000000001",
+      "sequence": 43,
+      "key": "delivery-resume-01"
+    }
+  ]
+}
+```
+
+The queue is limited to16 commands and32KiB. Runtime loads it before exposing the
+request listener and then during its serialized recovery pump. The command must
+match the one configured documentation office. It resolves the configured chief
+from existing executor identities and rechecks the original request authorization,
+policy, provider ownership, current issue and exact persisted physical receipt.
+Missing/expired/revoked authorization or inconsistent state blocks recovery; this
+feature does not renew credentials or repair facts. A paused/busy chief leaves the
+notification prepared until that same chief becomes available.
+
+A successful new intent appends a durable `notify-chief` effect with action
+`delivery-resume`; it never resets the old notification or calls merge/publish.
+If delivery is absent the notification supplies the evidence contract. If it is
+already attested, the message requests only `complete` with a freshly read sequence.
+It does not delegate, take, revise, reopen or create any issue/PR.
+
+The stable key is idempotent over the original command. Repeat it with the original
+sequence to retry transmission; changing its content conflicts. A later explicit
+operator wake-up after a previous notification finished requires a NEW key and
+current sequence. Restart revalidates the durable key; it does not blindly repeat
+a done/uncertain notification. Prepared notifications resume, while an uncertain
+notification still requires explicit operator recovery. A finished chief turn
+remains distinct from business completion.
+
+### Isolated update and rollback
+
+Take consistent backups and inventory the isolated application's effects before
+updating. Preserve the old package unchanged. Compile the fixed sources in a new
+staging directory with Node22 and the pinned dependency lock. Keep Linux native
+modules, frontend, Node and the three qualified images from the verified366
+package; the fix changes only backend JavaScript, the Office bridge and the new
+operator CLI. A Linux replacement/overlay must identify its exact source commit
+and list every changed file/hash. Do not copy Windows native modules into it.
+
+Start only the isolated instance with its existing private home/runtime/config
+and the new package. Preserve the old policy, grant, executor, tracker, publisher,
+identity and SQLite files. Check the request remains publishing/verified/open and
+use the operator command above. Verify one new notification, one attestation and
+one closure, with zero new merge/publish effects. Preserve transcripts and receipts.
+
+A graceful stop drains executor/recovery work; prepared resume intents survive.
+No database migration is needed. Rolling back the executable does NOT roll back
+business effects. Before returning to366, drain and inventory all newly queued
+intents/effects;366 ignores the optional operator-file configuration and cannot
+process a pending `delivery-resume` notification. Keep its file and history for
+forward recovery. Never restore an old SQLite snapshot over later issue/target
+changes, undo the merge/publication, or copy back an old ChatGPT refresh token.
+
+Already registered operator intents are skipped as no-ops on startup, including
+after their original request grant expires; they do not regain a dispatch right.
+Any pending notification still checks live request authorization before delivery.
+This prevents historical entries in the private intent file from blocking an
+otherwise valid restart or generating a second wake-up. Retiring accepted entries
+from that bounded operator file does not delete the durable commands/events.
+
+For an existing running366 instance, stop/drain its actual Node process gracefully
+and wait for the lease to be released before starting the replacement. Do not kill
+a `runuser` wrapper that may force-kill its child after a short timeout. A stale
+active owner or uncertain effect is a recovery block, not permission to clear the
+lease or modify SQLite. Existing authentication and chief identities are reused.

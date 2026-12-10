@@ -5,6 +5,7 @@ import { approvedPolicy } from './policy.js';
 import { COMPLETION_CONTRACT, requestCompletion, type TrackerObservation } from './completion.js';
 import { DocumentWorkflow } from './document-workflow.js';
 import type { ChangedFile } from './contract.js';
+import { deliveryContract,deliveryEvidence,DELIVERY_EVIDENCE_CONTRACT } from './delivery-contract.js';
 
 export interface ExecutionIdentity { id:string;office:string;role:Executor['role'];revoked?:boolean }
 /** Identity comes from an authenticated hook, never arguments or the language model. */
@@ -50,7 +51,7 @@ export class RequestExecutors {
           const actor=this.actor(worker,office);observation=await this.workflow(office).trackerObservation(row);
           check(actor.authorized(),'FORBIDDEN',403);check(this.store.get(row.id)?.sequence===row.sequence,'REVISION_CONFLICT',409);
         }
-        return {...rest,clarifications:clarifications.slice(after,after+1),clarificationsNext:after+1<clarifications.length?after+1:null,
+        return {...rest,...(worker===binding.chief?{deliveryContract:deliveryContract(row)}:{}),clarifications:clarifications.slice(after,after+1),clarificationsNext:after+1<clarifications.length?after+1:null,
           delivery:delivery?{sha:delivery.sha,path:delivery.path,digest:delivery.digest,observedAt:delivery.observedAt}:undefined,
           completion:requestCompletion(row,binding,observation)};
       }
@@ -90,7 +91,7 @@ export class RequestExecutors {
       deliver:{role:'chief',arguments:{evidence:'object mapping every exact success criterion to verified evidence'}},complete:{role:'chief',arguments:{}}
     },executors:this.identities().filter(p=>p.office===office&&!p.revoked&&this.currentWorker(p.id,office)).map(p=>({id:p.id,role:p.role})),
       mutationContract:'Read current request before each mutation; pass request and current sequence. Conflict requires re-read, never blind retry.',
-      completionContract:COMPLETION_CONTRACT};}
+      deliveryEvidenceContract:DELIVERY_EVIDENCE_CONTRACT,completionContract:COMPLETION_CONTRACT};}
     const chief=actor.role==='chief'&&binding.chief===worker;
     if(a.operation==='list') {
       fields(a,['operation','arguments']);const args=object(a.arguments??{});fields(args,['after']);
@@ -142,8 +143,7 @@ export class RequestExecutors {
     if(a.operation==='revise'){fields(args,[]);return flow.revise(id,sequence,actor);}
     if(a.operation==='merge'){fields(args,[]);return flow.merge(id,sequence,actor);}
     if(a.operation==='deliver'){
-      fields(args,['evidence']);const evidence=object(args.evidence);check(Object.values(evidence).every(v=>typeof v==='string'&&v.length<=2000),'INVALID_EVIDENCE');
-      return flow.deliver(id,sequence,actor,evidence as Record<string,string>);
+      fields(args,['evidence']);return flow.deliver(id,sequence,actor,deliveryEvidence(args.evidence,row.criteria));
     }
     if(a.operation==='complete'){fields(args,[]);return flow.complete(id,sequence,actor);}
     throw Error('EXECUTION_OPERATION_UNSUPPORTED');

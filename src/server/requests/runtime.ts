@@ -20,6 +20,7 @@ import { DocumentGit } from './document-git.js';
 import { DocumentBlobs } from './document-blobs.js';
 import { DocumentWorkflow } from './document-workflow.js';
 import { SshPublisher,type PublisherTarget } from './publisher.js';
+import { DeliveryResumeQueue } from './delivery-resume.js';
 
 const prepared=new Map<string,(()=>void)[]>();
 /** Fail-closed restrictions are installed before any restored queue or worker starts. */
@@ -108,6 +109,22 @@ export async function startRequestRuntime(dataDir:string, officeExists:(b:Office
         await provider.auditLedger(binding,store!);
       }else{await provider.auditLedger(binding,store!);await fence.claim();claimed=true;}
     }
+    const resumeQueue=new DeliveryResumeQueue(async command=>{
+      check(documents&&documentFlow&&executors,'DOCUMENTATION_PROFILE_REQUIRED',409);check(command.office===binding.id,'NOT_FOUND',404);
+      await executors.recover(command.request,async()=>{
+        const row=store!.get(command.request);check(row&&row.office===binding.id,'NOT_FOUND',404);
+        // The intent is already durable: skip it even after grant expiry. This
+        // authorizes nothing; pending effects retain their own live authorization.
+        if(documentFlow.deliveryResumeRecorded(row.id,command.sequence,command.key))return;
+        await documentFlow.resumeDelivery(row.id,command.sequence,executors.recoveryActor(binding.chief,binding.id,row),command.key);
+      });
+    });
+    const resumeDeliveries=async()=>{
+      if(!config.deliveryResumesFile||!controlled)return;check(documents&&documentFlow&&executors,'DOCUMENTATION_PROFILE_REQUIRED',409);
+      await resumeQueue.run(config.deliveryResumesFile);
+    };
+    // Replays from an existing private operator file are checked before exposing a listener.
+    await resumeDeliveries();
     let running=false,stopped=false,pumping:Promise<void>|undefined;
     const failed=(id:string,error:unknown)=>{
       try{
@@ -138,7 +155,7 @@ export async function startRequestRuntime(dataDir:string, officeExists:(b:Office
         }
         };
         if(executors)await executors.recover(row.id,processRequest);else await processRequest();
-      }}catch{service.failClosed();console.warn('Office request recovery unavailable; mutations suspended.');}finally{running=false;}
+      }if(!stopped)await resumeDeliveries();}catch{service.failClosed();console.warn('Office request recovery unavailable; mutations suspended.');}finally{running=false;}
     };
     const socket=process.platform==='win32'?'\\\\.\\pipe\\aop-requests-'+config.instance:path.join(directory,'requests.sock');
     const server=await listenRequests(service,socket);

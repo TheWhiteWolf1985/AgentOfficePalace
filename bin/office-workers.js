@@ -185,7 +185,7 @@ export function buildRequest(what, office, body) {
 
 /** Why the office turned a request down, in words. */
 export function refusal(status, body) {
-  const said = body && typeof body.error === 'string' ? body.error : '';
+  const said = body && typeof body.error === 'string' ? body.error+(typeof body.hint==='string'&&!body.error.includes(body.hint)?' — '+body.hint.slice(0,4000):'') : '';
   if (status === 401) return `The office didn't accept this worker's token (401)${said ? `: ${said}` : ''}. Is this a worker's terminal that's still running?`;
   if (status === 404 && !said) return "The office doesn't know office-workers (404): it's running an older Agent Office than this command. Restart or upgrade it.";
   if (status === 405) return "The office doesn't know this one yet (405): it's running an older Agent Office than this command. Restart or upgrade it.";
@@ -481,7 +481,7 @@ export async function handleMcp(msg, io) {
     name:'office_repository', description:'Use checkout for a local Git bundle of main or the requested head branch. Clone or fetch this bundle locally. To publish, commit on a work branch, run git bundle create /workspace/NAME.bundle BRANCH and call push with bundle (basename), head (branch), sha (exact commit). Use this tool for remote transfers. Leads and chiefs can open and review PRs; only chiefs merge an approved SHA.',
     inputSchema:{type:'object',properties:{operation:{enum:['info','checkout','push','read','open','approve','reject','merge']},number:{type:'integer'},sha:{type:'string'},title:{type:'string'},body:{type:'string'},head:{type:'string'},bundle:{type:'string'}},required:['operation'],additionalProperties:false}
   });
-  if(io.env.AGENT_OFFICE_HOOK_SOCKET&&io.env.AGENT_OFFICE_CONTROLLED_REQUESTS==='1')workerTools.push({name:'office_request',description:'Operate only a controlled Office request assigned to your authenticated worker. Read/list first; use exact sequence. The configured chief takes and delegates requests. Read completion.state for the request outcome; execution is technical only. Artifact staging and attestations never substitute for publication.',
+  if(io.env.AGENT_OFFICE_HOOK_SOCKET&&io.env.AGENT_OFFICE_CONTROLLED_REQUESTS==='1')workerTools.push({name:'office_request',description:'Operate only a controlled Office request assigned to your authenticated worker. Read/list first; use exact sequence. The configured chief takes and delegates requests. Read completion.state for the request outcome; execution is technical only. For deliver, read deliveryContract.example: arguments.evidence is an object keyed by every exact criteria string, with verified evidence strings <=2000 characters. Artifact staging and attestations never substitute for publication.',
     inputSchema:{type:'object',properties:{operation:{enum:['list','policy','read','take','delegate','stage','attest','final-pr','reject','revise','merge','deliver','complete','source-list','source-read','upload','write-document','stage-changes','approve','refresh-base']},request:{type:'string'},sequence:{type:'integer'},arguments:{type:'object'}},required:['operation'],additionalProperties:false}});
   if(controlled){const tell=workerTools.find(t=>t.name==='tell_worker');tell.inputSchema={...tell.inputSchema,properties:{...tell.inputSchema.properties,officeRequest:{type:'string',minLength:36,maxLength:36}},required:[...tell.inputSchema.required,'officeRequest']};}
   const tools = [...workerTools, ...(controlled?[]:[{

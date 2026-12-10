@@ -60,7 +60,7 @@ export async function officeWorkers(ctx: Ctx, req: http.IncomingMessage, res: ht
     if(!socket||!restricted||req.method!=='POST'||!ctx.requestServices?.executors)return send(res,403,{error:'REQUEST_EXECUTION_UNAVAILABLE'});
     try {const output=await ctx.requestServices.executors.call(me.id,floor.id,JSON.parse(await readBody(req,LIMITS.bodyBytes)));
       if(Buffer.byteLength(JSON.stringify(output))>LIMITS.responseBytes)throw new RequestError('RESPONSE_LIMIT',503);return send(res,200,output);}
-    catch(error){return send(res,error instanceof RequestError?error.status:503,{error:error instanceof RequestError?error.code:'REQUEST_EXECUTION_UNAVAILABLE'});}
+    catch(error){return send(res,error instanceof RequestError?error.status:503,{error:error instanceof RequestError?(error.hint?error.message:error.code):'REQUEST_EXECUTION_UNAVAILABLE',...(error instanceof RequestError&&error.hint?{code:error.code,hint:error.hint}:{})});}
   }
   if (action === '/codex-auth') {
     if (!socket || !restricted || !me.sharedCodexLogin || req.method !== 'POST') return send(res,403,{});

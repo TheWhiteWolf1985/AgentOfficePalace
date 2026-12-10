@@ -15,6 +15,11 @@ import path from 'node:path';
 import {readdirSync} from 'node:fs';
 import {OfficeRequests} from '../src/server/requests/service.js';
 import {OPEN_TEST_GATES} from './support/request-fixture.js';
+import {RequestExecutors} from '../src/server/requests/executors.js';
+import {RequestNotifications} from '../src/server/requests/notifications.js';
+import {RequestStore} from '../src/server/requests/store.js';
+import {deliveryEvidence,deliveryContract} from '../src/server/requests/delivery-contract.js';
+import {refusal} from '../bin/office-workers.js';
 
 /** State-machine doubles only; live provider/protection/SSH qualification is separate. */
 function fixture(t:any){
@@ -27,11 +32,12 @@ function fixture(t:any){
     openBy:async(_b:any,worker:string,s:string)=>({...await f.provider.openPr(f.binding,s,''),openedBy:worker,creator:worker+'-forgejo'}),
     approveBy:async()=>7,mergeBy:async()=>{merged=true;return merge;},closeBy:async(_b:any,row:RequestRow)=>{const issue=row.issue!;f.provider.issues.find(i=>i.number===issue.number)!.state='closed';return {...issue,state:'closed'};}
   } as unknown as DocumentProvider;
+  let savedReceipt:any;
   const publisher=new SshPublisher({id:'synthetic',host:'target.invalid',user:'publisher',port:22,keyFile:'/private/key',knownHostsFile:'/private/known',remote:'https://forgejo.invalid/test/documents.git',branch:'main'},async(command:any)=>{
     if(command.operation==='inspect')return {version:1,target:'synthetic',instance:f.instance,office:f.binding.id,repositoryId:1,remote:'https://forgejo.invalid/test/documents.git',branch:'main',exclusive:'dedicated-owner',head:merged&&published?merge:base,
       scopeDigest:fingerprint(canonical({allowed:p.allowed,protected:p.protected,maxFiles:p.maxFiles,maxFileBytes:p.maxFileBytes,maxTotalBytes:p.maxTotalBytes}))};
     if(broken)throw Error('TARGET_UNAVAILABLE');const j=command.job;if(command.operation==='verify')assert.equal(published,true);published=true;
-    const body={version:1,target:j.target,request:j.request,revision:j.revision,attempt:j.attempt,base:j.base,merge:j.merge,changeSet:j.changeSet,files:j.files.map((file:any)=>({path:file.path,sha256:file.after})),verifiedAt:Date.now()};return {...body,digest:fingerprint(canonical(body))};
+    const body={version:1,target:j.target,request:j.request,revision:j.revision,attempt:j.attempt,base:j.base,merge:j.merge,changeSet:j.changeSet,files:j.files.map((file:any)=>({path:file.path,sha256:file.after})),verifiedAt:Date.now()};savedReceipt??={...body,digest:fingerprint(canonical(body))};return savedReceipt;
   });
   const blobs=new DocumentBlobs(path.join(f.dir,'blobs')),flow=new DocumentWorkflow(f.store,provider,f.binding,f.instance,blobs,publisher);
   const actor=(id:string)=>f.actor(id,id==='chief'?'chief':id.startsWith('writer')?'writer':id.startsWith('analyst')?'analyst':'editor');
@@ -153,4 +159,128 @@ test('missing transfer bytes fail before reserving an external effect; rework re
   f.providerV2.git.read=async()=>Buffer.from('substituted Git bytes');await assert.rejects(f.flow.stageChanges(id,f.store.get(id)!.sequence,f.actor('writer-1'),[file]),/DOCUMENT_BLOB_MISMATCH/);assert.equal(f.store.get(id)!.execution,'working');
   f.providerV2.git.read=async(_b,sha,path)=>{assert.equal(sha,prior);assert.equal(path,file.path);return Buffer.from(text);};
   await f.flow.stageChanges(id,f.store.get(id)!.sequence,f.actor('writer-1'),[file]);assert.equal(f.store.get(id)!.approvals.length,0);assert.equal(f.store.get(id)!.attempt,2);
+});
+
+async function existingPublished(t:any){
+  const f=fixture(t),criteria=['Primo criterio esatto','Criterio Unicode 🧪'];
+  const {request:id}=await f.submit({criteria,policyHash:policyHash(f.binding.policy)});await f.flow.register(id,()=>{});await f.flow.take(id,f.store.get(id)!.sequence,f.actor('chief'));
+  const r=f.store.get(id)!,content='# Fiction\n',digest=fingerprint(content);
+  f.flow.upload(id,r.sequence,f.actor('writer-1'),{digest,bytes:Buffer.byteLength(content),offset:0,base64:Buffer.from(content).toString('base64')});
+  await f.flow.stageChanges(id,r.sequence,f.actor('writer-1'),[{path:'pages/one.md',operation:'create',before:null,after:digest,bytes:Buffer.byteLength(content)}]);
+  for(const role of ['writer','analyst','editor'])for(let n=1;n<=2;n++)await f.flow.attest(id,f.store.get(id)!.sequence,f.actor(role+'-'+n),'Verified exact SHA');
+  await f.flow.finalPr(id,f.store.get(id)!.sequence,f.actor('editor-1'));await f.flow.approve(id,f.store.get(id)!.sequence,f.actor('chief'));await f.flow.merge(id,f.store.get(id)!.sequence,f.actor('chief'));await f.flow.publish(id,()=>{});
+  // Model the already sent notification without inventing a delivery or closure.
+  const initial=f.store.effects(id).find(e=>e.operation==='notify-chief'&&JSON.parse(e.payload).action==='publication')!;
+  new RequestNotifications(f.store,f.binding,{ready:()=>true,deliver:()=>true}).deliver(f.store.get(id)!,initial,()=>f.authority.receipt(f.store.get(id)!));
+  const counts={merge:0,publish:0,close:0,verify:0};
+  const merge=f.providerV2.mergeBy.bind(f.providerV2),close=f.providerV2.closeBy.bind(f.providerV2),apply=f.flow.publisher.apply.bind(f.flow.publisher);
+  f.providerV2.mergeBy=async(...args)=>{counts.merge++;return merge(...args);};f.providerV2.closeBy=async(...args)=>{counts.close++;return close(...args);};
+  f.flow.publisher.apply=async(...args)=>{if(args[0]==='publish')counts.publish++;else counts.verify++;return apply(...args);};
+  const evidence=Object.fromEntries(criteria.map(c=>[c,'Reviewed pages/one.md at exact SHA and verified target receipt']));
+  const api=new RequestExecutors(f.store,[f.binding],()=>f.flow,()=>[{id:'chief',office:f.binding.id,role:'chief'},{id:'editor-1',office:f.binding.id,role:'editor'}],()=>true,row=>f.authority.receipt(row));
+  return {...f,id,criteria,evidence,api,counts};
+}
+
+test('delivery contract gives exact criterion keys and actionable shape/value errors without changing policy',async t=>{
+  const f=await existingPublished(t),before=policyHash(f.binding.policy);
+  const row:any=await f.api.call('chief',f.binding.id,{operation:'read',request:f.id});
+  assert.deepEqual(Object.keys(row.deliveryContract.example.arguments.evidence),f.criteria);
+  assert.equal(row.deliveryContract.example.sequence,row.sequence);assert.equal(row.deliveryContract.next,'deliver');
+  for(const bad of ['plain evidence',[],null,{'Primo criterio esatto':{proof:'nested'}},{'Primo criterio esatto':'','Criterio Unicode 🧪':'ok'},{wrong:'ok'},Object.fromEntries(f.criteria.map(c=>[c,'x'.repeat(2001)]))]){
+    await assert.rejects(f.api.call('chief',f.binding.id,{operation:'deliver',request:f.id,sequence:row.sequence,arguments:{evidence:bad}}),(e:any)=>{
+      assert.match(e.hint,/EVERY string in criteria verbatim/);assert.match(refusal(e.status,{error:e.message,hint:e.hint}),/deliveryContract.example/);return true;
+    });
+  }
+  assert.throws(()=>deliveryEvidence(Object.create(Object.fromEntries(f.criteria.map(c=>[c,'inherited']))),f.criteria),/CRITERIA_NOT_ATTESTED/);
+  assert.equal(policyHash(f.binding.policy),before);assert.equal(f.store.get(f.id)!.delivery,undefined);assert.equal(f.counts.close,0);
+});
+
+test('existing publishing/verified/open request resumes once with same chief and receipt, then attests/closes once',async t=>{
+  const f=await existingPublished(t),row=f.store.get(f.id)!,receipt=JSON.stringify(row.publication!.receipt),before=policyHash(f.binding.policy),sequence=row.sequence;
+  const chief=f.api.recoveryActor('chief',f.binding.id,row);
+  const first=await f.flow.resumeDelivery(f.id,sequence,chief,'resume-v1');assert.equal(first.replay,false);
+  const replay=await f.flow.resumeDelivery(f.id,sequence,chief,'resume-v1');assert.equal(replay.replay,true);
+  const effects=f.store.effects(f.id).filter(e=>e.operation==='notify-chief'&&JSON.parse(e.payload).action==='delivery-resume');assert.equal(effects.length,1);
+  let prompts:string[]=[];const notify=new RequestNotifications(f.store,f.binding,{ready:()=>true,deliver:(_b,prompt)=>{prompts.push(prompt);return true;}});
+  notify.deliver(f.store.get(f.id)!,effects[0],()=>f.authority.receipt(f.store.get(f.id)!));notify.deliver(f.store.get(f.id)!,f.store.effects(f.id).find(e=>e.id===effects[0].id)!,()=>{});
+  assert.equal(prompts.length,1);assert.match(prompts[0],/Primo criterio esatto/);assert.match(prompts[0],/Never take, revise, delegate, merge or publish again/);
+  const call=async(operation:string,args={})=>f.api.call('chief',f.binding.id,{operation,request:f.id,sequence:f.store.get(f.id)!.sequence,arguments:args});
+  await call('deliver',{evidence:f.evidence});const attested=f.store.get(f.id)!.sequence;await call('deliver',{evidence:f.evidence});assert.equal(f.store.get(f.id)!.sequence,attested);
+  await assert.rejects(call('deliver',{evidence:{...f.evidence,[f.criteria[0]]:'different'}}),/DELIVERY_ALREADY_ATTESTED/);
+  await call('complete');const closed=f.store.get(f.id)!.sequence;await call('complete');assert.equal(f.store.get(f.id)!.sequence,closed);
+  assert.equal((await f.flow.resumeDelivery(f.id,sequence,chief,'resume-v1')).replay,true);
+  assert.deepEqual({merge:f.counts.merge,publish:f.counts.publish,close:f.counts.close},{merge:0,publish:0,close:1});
+  assert.equal(f.store.db.prepare("SELECT count(*) n FROM events WHERE request_id=? AND kind='chief-delivery-attested'").get(f.id)!.n,1);
+  assert.equal(JSON.stringify(f.store.get(f.id)!.publication!.receipt),receipt);assert.equal(policyHash(f.binding.policy),before);
+});
+
+test('delivery resume denies foreign/revoked chief, stale commands, missing publication and changed receipt',async t=>{
+  const f=await existingPublished(t),r=f.store.get(f.id)!,n=f.store.effects(f.id).length;
+  for(const actor of [f.actor('editor-1'),f.actor('not-the-chief'),{...f.actor('chief'),authorized:()=>false}])await assert.rejects(f.flow.resumeDelivery(f.id,r.sequence,actor,'denied'),/FORBIDDEN/);
+  await assert.rejects(f.flow.resumeDelivery(f.id,r.sequence-1,f.actor('chief'),'stale'),/REVISION_CONFLICT/);
+  f.setBroken(true);await assert.rejects(f.flow.resumeDelivery(f.id,r.sequence,f.actor('chief'),'target-down'),/TARGET_UNAVAILABLE/);f.setBroken(false);
+  f.grants[0].revoked=true;await assert.rejects(f.flow.resumeDelivery(f.id,r.sequence,f.api.recoveryActor('chief',f.binding.id,r),'revoked'),/FORBIDDEN/);f.grants[0].revoked=false;
+  assert.equal(f.store.effects(f.id).length,n);assert.equal(f.counts.merge,0);assert.equal(f.counts.publish,0);
+});
+
+test('restart preserves resume key and existing attestation; notification requests only completion',async t=>{
+  const f=await existingPublished(t),r=f.store.get(f.id)!;
+  await f.flow.deliver(f.id,r.sequence,f.actor('chief'),f.evidence);const row=f.store.get(f.id)!;
+  await f.flow.resumeDelivery(f.id,row.sequence,f.actor('chief'),'after-attestation');
+  f.store.close();const store=new RequestStore(f.file,f.instance,false,()=>100),flow=new DocumentWorkflow(store,f.providerV2,f.binding,f.instance,f.blobs,f.flow.publisher);
+  try{
+    const replay=await flow.resumeDelivery(f.id,row.sequence,f.actor('chief'),'after-attestation');assert.equal(replay.replay,true);
+    const pending=store.effects(f.id).find(e=>e.operation==='notify-chief'&&JSON.parse(e.payload).action==='delivery-resume')!;
+    let prompt='';new RequestNotifications(store,f.binding,{ready:()=>true,deliver:(_b,p)=>{prompt=p;return true;}}).deliver(store.get(f.id)!,pending,()=>f.authority.receipt(store.get(f.id)!));
+    assert.match(prompt,/ALREADY attested/);assert.match(prompt,/Do not deliver again/);
+    await flow.complete(f.id,store.get(f.id)!.sequence,f.actor('chief'));await flow.complete(f.id,store.get(f.id)!.sequence,f.actor('chief'));
+    assert.equal(store.get(f.id)!.issue!.state,'closed');assert.equal(f.counts.close,1);assert.equal(f.counts.merge,0);assert.equal(f.counts.publish,0);
+    assert.equal(store.db.prepare("SELECT count(*) n FROM events WHERE request_id=? AND kind='chief-delivery-attested'").get(f.id)!.n,1);
+  }finally{store.close();}
+});
+
+test('resume rejects unverified or substituted persisted receipts and revoked authority after verification',async t=>{
+  const f=await existingPublished(t),r=f.store.get(f.id)!,receipt=r.publication!.receipt!;
+  f.store.update(f.id,r.sequence,'synthetic-corrupted-receipt',row=>{row.publication!.receipt={...receipt,digest:'0'.repeat(64)};});
+  await assert.rejects(f.flow.resumeDelivery(f.id,f.store.get(f.id)!.sequence,f.actor('chief'),'bad-receipt'),/PUBLICATION_RECEIPT_CHANGED/);
+  f.store.update(f.id,f.store.get(f.id)!.sequence,'synthetic-restored-receipt',row=>{row.publication!.receipt=receipt;});
+  let authorized=true;const original=f.flow.publisher.apply.bind(f.flow.publisher);
+  f.flow.publisher.apply=async(...args)=>{const proof=await original(...args);authorized=false;return proof;};
+  await assert.rejects(f.flow.resumeDelivery(f.id,f.store.get(f.id)!.sequence,{...f.actor('chief'),authorized:()=>authorized},'revoked-after-await'),/FORBIDDEN/);
+  assert.equal(f.store.effects(f.id).filter(e=>JSON.parse(e.payload).action==='delivery-resume').length,0);
+  assert.equal(f.counts.merge,0);assert.equal(f.counts.publish,0);
+});
+
+test('pending resume survives process restart before attestation; busy chief waits and conflicting retry is denied',async t=>{
+  const f=await existingPublished(t),row=f.store.get(f.id)!;await f.flow.resumeDelivery(f.id,row.sequence,f.actor('chief'),'pending-resume');
+  await assert.rejects(f.flow.resumeDelivery(f.id,row.sequence+1,f.actor('chief'),'pending-resume'),/IDEMPOTENCY_CONFLICT/);
+  f.store.close();const store=new RequestStore(f.file,f.instance,false,()=>100),flow=new DocumentWorkflow(store,f.providerV2,f.binding,f.instance,f.blobs,f.flow.publisher);
+  try{
+    assert.equal((await flow.resumeDelivery(f.id,row.sequence,f.actor('chief'),'pending-resume')).replay,true);
+    const effect=store.effects(f.id).find(e=>JSON.parse(e.payload).action==='delivery-resume')!;let sent=0,ready=false;
+    const target=new RequestNotifications(store,f.binding,{ready:()=>ready,deliver:()=>{sent++;return true;}});
+    target.deliver(store.get(f.id)!,effect,()=>{});assert.equal(sent,0);assert.equal(store.effects(f.id).find(e=>e.id===effect.id)!.state,'prepared');
+    ready=true;target.deliver(store.get(f.id)!,effect,()=>f.authority.receipt(store.get(f.id)!));assert.equal(sent,1);
+    assert.throws(()=>deliveryEvidence(deliveryContract(store.get(f.id)!).example.arguments.evidence,f.criteria),/INVALID_EVIDENCE/);
+    await flow.deliver(f.id,store.get(f.id)!.sequence,f.actor('chief'),f.evidence);await flow.complete(f.id,store.get(f.id)!.sequence,f.actor('chief'));
+    assert.equal(f.counts.close,1);assert.equal(f.counts.publish,0);assert.equal(f.counts.merge,0);
+  }finally{store.close();}
+});
+
+test('already durable operator intent is a no-op after grant expiry, while pending notification remains revoked',async t=>{
+ const f=await existingPublished(t),row=f.store.get(f.id)!;await f.flow.resumeDelivery(f.id,row.sequence,f.actor('chief'),'accepted-before-expiry');
+ f.grants[0].revoked=true;const n=f.store.effects(f.id).length;
+ assert.equal(f.flow.deliveryResumeRecorded(f.id,row.sequence,'accepted-before-expiry'),true);
+ assert.equal(f.store.effects(f.id).length,n);
+ const effect=f.store.effects(f.id).find(e=>JSON.parse(e.payload).action==='delivery-resume')!;
+ assert.throws(()=>new RequestNotifications(f.store,f.binding,{ready:()=>true,deliver:()=>{throw Error('must not dispatch');}}).deliver(f.store.get(f.id)!,effect,()=>f.authority.receipt(f.store.get(f.id)!)),/UNAUTHORIZED/);
+ assert.equal(f.store.effects(f.id).find(e=>e.id===effect.id)!.state,'prepared');assert.equal(f.counts.close,0);assert.equal(f.counts.merge,0);assert.equal(f.counts.publish,0);
+});
+
+test('lost chief approval in a pre-existing publication is refused before a new resume intent',async t=>{
+ const f=await existingPublished(t),row=f.store.get(f.id)!;
+ f.store.update(f.id,row.sequence,'synthetic-lost-approval',r=>{delete r.chiefApproval;});
+ await assert.rejects(f.flow.resumeDelivery(f.id,f.store.get(f.id)!.sequence,f.actor('chief'),'missing-approval'),/PUBLICATION_EVIDENCE_CONFLICT/);
+ assert.equal(f.store.effects(f.id).filter(e=>JSON.parse(e.payload).action==='delivery-resume').length,0);
+ assert.equal(f.counts.merge,0);assert.equal(f.counts.publish,0);assert.equal(f.counts.close,0);
 });

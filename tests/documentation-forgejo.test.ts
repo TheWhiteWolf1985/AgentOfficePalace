@@ -3,7 +3,12 @@ import {test} from 'node:test';
 import path from 'node:path';
 import {forgejoRequestFixture} from './support/forgejo-request-fixture.js';
 import {requestFixture} from './support/request-fixture.js';
-import {ForgejoFence} from '../src/server/requests/fence.js';
+import {ForgejoFence,privateGitEnvironment} from '../src/server/requests/fence.js';
+import {mkdirSync,writeFileSync,readFileSync} from 'node:fs';
+import {spawnSync} from 'node:child_process';
+import {RequestStore} from '../src/server/requests/store.js';
+import {RequestNotifications} from '../src/server/requests/notifications.js';
+import {RequestExecutors} from '../src/server/requests/executors.js';
 import {ForgejoProtection} from '../src/server/requests/protection.js';
 import {DocumentGit} from '../src/server/requests/document-git.js';
 import {DocumentProvider} from '../src/server/requests/document-provider.js';
@@ -15,7 +20,7 @@ import {policyHash} from '../src/server/requests/policy.js';
 
 test('real Forgejo multi-file editor/chief identities, protected merge, response-loss reconciliation and rework',{
   skip:!process.env.AOP_REQUEST_TEST_FORGEJO_ADMIN,timeout:240_000},async t=>{
-  const remote=await forgejoRequestFixture(),f=requestFixture(t);let fence:ForgejoFence|undefined;
+  const remote=await forgejoRequestFixture(),f=requestFixture(t);let fence:ForgejoFence|undefined,restarted:RequestStore|undefined;
   try{
     const chief=await remote.createActor('chief'),editor=await remote.createActor('editor');
     for(const user of [chief,editor])await remote.api('/repos/'+remote.full+'/collaborators/'+user.login,'PUT',{permission:'write'},remote.ownerAuth);
@@ -62,5 +67,46 @@ test('real Forgejo multi-file editor/chief identities, protected merge, response
     assert.equal(row.pr!.state,'merged');assert.equal(row.publication!.state,'pending');assert.equal((await provider.issue(binding,row.issue!.number)).state,'open');
     const actual=await provider.prState(binding,row.pr!.id);assert.equal(actual.user.login,editor.login);assert.ok(actual.merged);assert.equal(actual.merged_by.login,chief.login);
     await git.verify(base,row.publication!.merge,row.changes!.files);
-  }finally{if(fence)await fence.release(true).catch(()=>{});await remote.cleanup();}
+    // Actual receiver/Git/SQLite, with local subprocess transport (SSH transport
+    // itself is unchanged and qualified separately). Do not run a receiver as root.
+    if(process.platform==='linux'&&process.getuid!()!==0){
+      const checkout=path.join(f.dir,'physical-target'),state=path.join(f.dir,'physical-receipts');mkdirSync(state,{mode:0o700});
+      const reader=remote.actors[0],readerToken=remote.actorTokens[0],env=privateGitEnvironment({...identity,login:reader.login,token:()=>readerToken});
+      for(const args of [['clone','--no-checkout',git.remote,checkout],['-C',checkout,'checkout','-B','main',base]]){
+        const command=spawnSync('git',args,{env,encoding:'utf8'});assert.equal(command.status,0,command.stderr);
+      }
+      const tokenFile=path.join(f.dir,'reader-token');writeFileSync(tokenFile,readerToken,{mode:0o600});
+      const configFile=path.join(f.dir,'receiver.json');writeFileSync(configFile,JSON.stringify({version:1,id:'synthetic',instance:f.instance,office:binding.id,repositoryId:binding.repositoryId,checkout,state,remote:git.remote,branch:'main',allowed:p.allowed,protected:p.protected,maxFiles:p.maxFiles,maxFileBytes:p.maxFileBytes,maxTotalBytes:p.maxTotalBytes,tokenFile,login:reader.login,caFile:process.env.NODE_EXTRA_CA_CERTS}),{mode:0o600});
+      const counts={publish:0,merge:0,close:0};const mergeBy=provider.mergeBy.bind(provider),closeBy=provider.closeBy.bind(provider);
+      provider.mergeBy=async(...args)=>{counts.merge++;return mergeBy(...args);};provider.closeBy=async(...args)=>{counts.close++;return closeBy(...args);};
+      const physical=new SshPublisher(publisher.target,async command=>{
+        if((command as any).operation==='publish')counts.publish++;
+        const result=spawnSync('python3',['-I',process.env.AOP_REQUEST_TEST_RECEIVER??'deploy/publisher/receiver.py','--config',configFile],{input:JSON.stringify(command),encoding:'utf8',timeout:60000});
+        assert.equal(result.status,0,result.stdout+'\n'+result.stderr);const value=JSON.parse(result.stdout);assert.equal(value.ok,true);return value.result;
+      });
+      let active=new DocumentWorkflow(f.store,provider,binding,f.instance,new DocumentBlobs(path.join(f.dir,'blobs')),physical);
+      await active.publish(id,()=>f.authority.receipt(f.store.get(id)!));row=f.store.get(id)!;
+      const persistedReceipt=JSON.stringify(row.publication!.receipt);assert.equal(counts.publish,1);counts.publish=0;
+      const sent=f.store.effects(id).find(e=>e.operation==='notify-chief'&&JSON.parse(e.payload).action==='publication')!;
+      new RequestNotifications(f.store,binding,{ready:()=>true,deliver:()=>true}).deliver(row,sent,()=>f.authority.receipt(row));row=f.store.get(id)!;
+      const sequence=row.sequence;await fence.release(true);f.store.close();
+      fence=new ForgejoFence(path.join(f.dir,'owner.git'),identity,f.instance,binding.repositoryId,1);await fence.claim();
+      restarted=new RequestStore(f.file,f.instance,false,()=>100);active=new DocumentWorkflow(restarted,provider,binding,f.instance,new DocumentBlobs(path.join(f.dir,'blobs')),physical);
+      const executors=new RequestExecutors(restarted,[binding],()=>active,()=>[{id:'chief',office:binding.id,role:'chief'},{id:'editor-1',office:binding.id,role:'editor'}],()=>true,r=>f.authority.receipt(r));
+      const chiefActor=executors.recoveryActor('chief',binding.id,restarted.get(id)!);
+      await assert.rejects(active.resumeDelivery(id,sequence,actor('editor-1'),'forbidden'),/FORBIDDEN/);
+      await active.resumeDelivery(id,sequence,chiefActor,'live-resume');assert.equal((await active.resumeDelivery(id,sequence,chiefActor,'live-resume')).replay,true);
+      const effect=restarted.effects(id).find(e=>JSON.parse(e.payload).action==='delivery-resume')!;let wakeups=0;
+      new RequestNotifications(restarted,binding,{ready:()=>true,deliver:(_b,prompt)=>{wakeups++;assert.match(prompt,/valid Markdown/);return true;}}).deliver(restarted.get(id)!,effect,()=>f.authority.receipt(restarted!.get(id)!));
+      const read:any=await executors.call('chief',binding.id,{operation:'read',request:id});assert.deepEqual(read.deliveryContract.criteria,['valid Markdown']);
+      const evidence={'valid Markdown':'Verified files at '+row.changes!.sha+' and physical receipt '+row.publication!.receipt!.digest};
+      await active.deliver(id,restarted.get(id)!.sequence,chiefActor,evidence);await active.deliver(id,restarted.get(id)!.sequence,chiefActor,evidence);
+      await active.complete(id,restarted.get(id)!.sequence,chiefActor);await active.complete(id,restarted.get(id)!.sequence,chiefActor);
+      assert.equal((await provider.issue(binding,row.issue!.number)).state,'closed');assert.equal(wakeups,1);
+      assert.deepEqual(counts,{publish:0,merge:0,close:1});assert.equal(JSON.stringify(restarted.get(id)!.publication!.receipt),persistedReceipt);
+      assert.equal(restarted.db.prepare("SELECT count(*) n FROM events WHERE request_id=? AND kind='chief-delivery-attested'").get(id)!.n,1);
+      for(const file of row.changes!.files)assert.equal(fingerprint(readFileSync(path.join(checkout,file.path),'utf8')),file.after);
+      assert.equal(restarted.get(id)!.issue!.issueId,row.issue!.issueId);
+    }else t.diagnostic('Physical receiver resume qualification requires non-root Linux; provider permission/rework assertions above still ran.');
+  }finally{restarted?.close();if(fence)await fence.release(true).catch(()=>{});await remote.cleanup();}
 });

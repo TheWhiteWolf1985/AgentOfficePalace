@@ -105,13 +105,24 @@ export class RequestStore {
   }
   effects(id: string) { return this.db.prepare('SELECT * FROM effects WHERE request_id=? ORDER BY rowid').all(id) as Effect[]; }
   claimEffect(id:string) { return this.db.prepare("UPDATE effects SET state='started' WHERE id=? AND state='prepared'").run(id).changes===1; }
-  amend(scope:string,key:string,command:object,id:string,sequence:number,change:(r:RequestRow)=>void) {
+  /** Skip a durable intent only; this does not authorize or renew any effect. */
+  commandRecorded(scope:string,key:string,command:object,id:string){
+    const old=this.db.prepare('SELECT * FROM commands WHERE scope=? AND key=?').get(scope,key) as {fingerprint:string;request_id:string;created:number}|undefined;
+    if(!old)return false;check(old.fingerprint===fingerprint(canonical(command))&&old.request_id===id,'IDEMPOTENCY_CONFLICT',409);
+    return true;
+  }
+  commandReplay(scope:string,key:string,command:object,id:string){
+    if(!this.commandRecorded(scope,key,command,id))return false;
+    const old=this.db.prepare('SELECT created FROM commands WHERE scope=? AND key=?').get(scope,key) as {created:number};
+    check(this.now()-old.created<=LIMITS.idempotencyMs,'IDEMPOTENCY_EXPIRED',410);return true;
+  }
+  amend(scope:string,key:string,command:object,id:string,sequence:number,change:(r:RequestRow)=>void,kind='clarification') {
     return this.db.transaction(()=>{
       const old=this.db.prepare('SELECT * FROM commands WHERE scope=? AND key=?').get(scope,key) as {fingerprint:string;request_id:string;created:number}|undefined;
       const hash=fingerprint(canonical(command));
       if(old){check(old.fingerprint===hash&&old.request_id===id,'IDEMPOTENCY_CONFLICT',409);check(this.now()-old.created<=LIMITS.idempotencyMs,'IDEMPOTENCY_EXPIRED',410);return {row:this.get(id)!,replay:true};}
       check((this.db.prepare('SELECT count(*) n FROM commands').get() as {n:number}).n < 100_000,'STORE_CAPACITY',503);
-      const row=this.update(id,sequence,'clarification',change);
+      const row=this.update(id,sequence,kind,change);
       this.db.prepare('INSERT INTO commands VALUES(?,?,?,?,?)').run(scope,key,hash,id,this.now());return {row,replay:false};
     }).immediate();
   }

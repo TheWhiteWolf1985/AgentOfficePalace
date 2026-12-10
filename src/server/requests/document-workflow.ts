@@ -8,6 +8,8 @@ import { documentation, documentAllowed, changeFiles, changeDigest, verifiedChan
 import { canonical, fingerprint } from './security.js';
 import { withRequestEffect } from './effects.js';
 import { policyHash } from './policy.js';
+import { deliveryEvidence } from './delivery-contract.js';
+import { requestCompletion } from './completion.js';
 
 /** Finite create/update profile. Legacy pilot stays in RequestWorkflow. */
 export class DocumentWorkflow extends RequestWorkflow {
@@ -40,6 +42,14 @@ export class DocumentWorkflow extends RequestWorkflow {
     this.store.update(id,row.sequence,'document-effect-uncertain',r=>{r.execution='uncertain';r.anomaly='REMOTE_OUTCOME_UNCERTAIN';});throw error;
   }
   private async prepare(row:RequestRow,actor:Executor){this.actor(actor);await this.documents.assertOwner(this.binding,this.instance);await this.fresh(row);this.actor(actor);}
+  private async verifiedPublication(row:RequestRow){
+    check(row.publication?.state==='verified'&&row.publication.receipt,'PUBLICATION_NOT_VERIFIED',409);
+    check(row.acceptedBy===this.binding.chief&&row.chiefApproval?.actor===this.binding.chief&&row.chiefApproval.sha===row.changes?.sha&&
+      row.chiefApproval.revision===row.revision&&row.chiefApproval.policyHash===row.policyHash&&row.pr?.sha===row.changes?.sha&&
+      row.pr?.state==='merged'&&row.pr.merge===row.publication.merge&&row.pr.openedBy!==this.binding.chief,'PUBLICATION_EVIDENCE_CONFLICT',409);
+    const receipt=await this.publisher.apply('verify',this.binding,this.instance,row);
+    check(canonical(receipt)===canonical(row.publication.receipt),'PUBLICATION_RECEIPT_CHANGED',409);
+  }
   private releaseTransit(id:string){try{this.blobs.release(id);}catch{try{this.store.event(id,'transfer-buffer-cleanup-pending',{});}catch{}console.warn('Office document transfer cleanup pending.');}}
   private proof(row:RequestRow){return {revision:row.revision,attempt:row.attempt,policyHash:row.policyHash,changes:row.changes,approvals:row.approvals,pr:row.pr,chiefApproval:row.chiefApproval};}
   override async deliveredFile(row:RequestRow,file:string,offset:number){
@@ -168,14 +178,53 @@ export class DocumentWorkflow extends RequestWorkflow {
   }
   override async deliver(id:string,sequence:number,actor:Executor,evidence:Record<string,string>){
     this.actor(actor,'chief');const row=this.row(id);this.current(row);this.reviewedDocuments(row);
-    check(row.publication?.state==='verified'&&row.pr?.state==='merged'&&row.criteria.every(c=>evidence[c]?.trim())&&Object.keys(evidence).every(c=>row.criteria.includes(c)),'CRITERIA_NOT_ATTESTED',409);
-    await this.prepare(row,actor);await this.publisher.apply('verify',this.binding,this.instance,row);this.actor(actor,'chief');
+    check(row.acceptedBy===actor.id,'FORBIDDEN',403);check(row.sequence===sequence,'REVISION_CONFLICT',409);
+    deliveryEvidence(evidence,row.criteria);
+    check(row.publication?.state==='verified'&&row.pr?.state==='merged','PUBLICATION_NOT_VERIFIED',409);
+    if(row.delivery)check(canonical(row.delivery.evidence)===canonical(evidence),'DELIVERY_ALREADY_ATTESTED',409);
+    await this.prepare(row,actor);await this.verifiedPublication(row);this.actor(actor,'chief');
+    check(this.row(id).sequence===sequence,'REVISION_CONFLICT',409);if(row.delivery)return row;
     return this.store.db.transaction(()=>{const result=this.store.update(id,sequence,'chief-delivery-attested',r=>{r.delivery={...r.artifact!,evidence,observedAt:this.now()};delete r.blocked;});
-      for(const effect of this.store.effects(id))if(effect.operation==='notify-chief'&&JSON.parse(effect.payload).action==='publication')this.store.effectState(effect.id,'done');return result;}).immediate();
+      for(const effect of this.store.effects(id))if(effect.operation==='notify-chief'&&['publication','delivery-resume'].includes(JSON.parse(effect.payload).action))this.store.effectState(effect.id,'done');return result;}).immediate();
+  }
+  private async completedReplay(row:RequestRow,actor:Executor){
+    this.reviewedDocuments(row);await this.documents.assertOwner(this.binding,this.instance);
+    const observed=await this.trackerObservation(row);
+    check(requestCompletion(row,this.binding,observed).state==='completed'&&this.store.db.prepare("SELECT seq FROM events WHERE request_id=? AND kind='completed-document-proof' LIMIT 1").get(row.id),'RECONCILIATION_REQUIRED',409);
+    await this.verifiedPublication(row);this.actor(actor,'chief');
+    check(this.row(row.id).sequence===row.sequence,'REVISION_CONFLICT',409);return row;
+  }
+  /** Operator-only intent, not an external requester operation. Never merges or publishes. */
+  deliveryResumeRecorded(id:string,sequence:number,key:string){
+    const row=this.row(id);check(/^[A-Za-z0-9_-]{1,100}$/.test(key)&&Number.isSafeInteger(sequence),'INVALID_RESUME_KEY');
+    return this.store.commandRecorded('delivery-resume/'+this.instance+'/'+this.binding.id+'/'+id,key,
+      {sequence,chief:this.binding.chief,revision:row.revision,receipt:row.publication?.receipt?.digest??null},id);
+  }
+  async resumeDelivery(id:string,sequence:number,actor:Executor,key:string){
+    this.actor(actor,'chief');const row=this.row(id);check(row.acceptedBy===actor.id,'FORBIDDEN',403);
+    check(/^[A-Za-z0-9_-]{1,100}$/.test(key),'INVALID_RESUME_KEY');
+    const scope='delivery-resume/'+this.instance+'/'+this.binding.id+'/'+id;
+    const command={sequence,chief:actor.id,revision:row.revision,receipt:row.publication?.receipt?.digest??null};
+    const replay=this.store.commandReplay(scope,key,command,id);
+    if(row.issue?.state==='closed'){check(replay,'TRACKER_NOT_OPEN',409);return {row:await this.completedReplay(row,actor),replay:true};}
+    this.current(row);this.reviewedDocuments(row);
+    check(row.execution==='publishing'&&row.publication?.state==='verified'&&row.publication.receipt&&row.pr?.state==='merged','DELIVERY_RESUME_NOT_READY',409);
+    check(!this.store.effects(id).some(e=>e.state!=='done'&&e.operation!=='notify-chief'),'RECONCILIATION_REQUIRED',409);
+    if(!replay)check(row.sequence===sequence,'REVISION_CONFLICT',409);
+    await this.prepare(row,actor);await this.verifiedPublication(row);this.actor(actor,'chief');
+    check(this.row(id).sequence===row.sequence,'REVISION_CONFLICT',409);
+    if(replay)return {row,replay:true};
+    return this.store.db.transaction(()=>{
+      const saved=this.store.amend(scope,key,command,id,sequence,()=>{},'delivery-resume-requested');
+      if(!saved.replay)this.store.enqueue(id,'notify-chief',{authorization:row.authorization,action:'delivery-resume',revision:row.revision,key});
+      return saved;
+    }).immediate();
   }
   override async complete(id:string,sequence:number,actor:Executor){
-    this.actor(actor,'chief');const row=this.mutableRow(id);this.reviewedDocuments(row);check(row.delivery&&row.publication?.state==='verified'&&row.pr?.state==='merged','DELIVERY_NOT_ATTESTED',409);
-    await this.documents.assertOwner(this.binding,this.instance);await this.publisher.apply('verify',this.binding,this.instance,row);this.actor(actor,'chief');
+    this.actor(actor,'chief');const initial=this.row(id);
+    if(initial.issue?.state==='closed'){check(initial.sequence===sequence,'REVISION_CONFLICT',409);return this.completedReplay(initial,actor);}
+    const row=this.mutableRow(id);this.reviewedDocuments(row);check(row.delivery&&row.publication?.state==='verified'&&row.pr?.state==='merged','DELIVERY_NOT_ATTESTED',409);
+    await this.documents.assertOwner(this.binding,this.instance);await this.verifiedPublication(row);this.actor(actor,'chief');
     const saved=this.reservation(id,sequence,'document-close',{issue:row.issue!.number},actor);
     try{const current=await this.documents.issue(this.binding,row.issue!.number);check(current.issueId===row.issue!.issueId&&current.contentHash===row.issue!.contentHash,'TRACKER_BINDING_MISMATCH',409);
       const issue=await withRequestEffect(this.binding,()=>this.effectActor(id,saved.row.sequence,actor,'chief'),async()=>{
@@ -185,7 +234,8 @@ export class DocumentWorkflow extends RequestWorkflow {
       });
       this.actor(actor,'chief');check(issue.state==='closed','CLOSE_NOT_VERIFIED',409);
       const result=this.store.db.transaction(()=>{this.store.event(id,'completed-document-proof',{...this.proof(row),delivery:row.delivery,publication:row.publication});
-        const r=this.store.update(id,saved.row.sequence,'tracker-closed-with-target-evidence',r=>{r.issue=issue;r.execution='stopped';delete r.anomaly;delete r.blocked;});this.store.effectState(saved.effect,'done');return r;}).immediate();this.releaseTransit(id);return result;
+        const r=this.store.update(id,saved.row.sequence,'tracker-closed-with-target-evidence',r=>{r.issue=issue;r.execution='stopped';delete r.anomaly;delete r.blocked;});this.store.effectState(saved.effect,'done');
+        for(const e of this.store.effects(id))if(e.operation==='notify-chief'&&e.state==='prepared')this.store.effectState(e.id,'done');return r;}).immediate();this.releaseTransit(id);return result;
     }catch(error){return this.fail(id,saved.effect,error);}
   }
   override async reject(id:string,sequence:number,actor:Executor){
