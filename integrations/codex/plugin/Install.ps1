@@ -5,6 +5,7 @@ param(
     [Security.SecureString]$Token,
     [string]$AccessFile,
     [DateTimeOffset]$Expires = [DateTimeOffset]::UtcNow.AddHours(24),
+    [switch]$NoExpiry,
     [string]$Destination = (Join-Path $env:LOCALAPPDATA 'AgentOfficePalace/Codex'),
     [string]$CodexCommand = 'codex'
 )
@@ -36,11 +37,13 @@ if ($AccessFile) {
     $access = Get-Content -LiteralPath $AccessFile -Raw | ConvertFrom-Json
     if ($Instance -ne [guid]$access.instance) { throw 'Il file di accesso appartiene a unaltra istanza.' }
     $Token = ConvertTo-SecureString $access.token -AsPlainText -Force
-    $Expires = [DateTimeOffset]$access.expires
+    if (-not ($access.PSObject.Properties.Name -contains 'expires')) { throw 'Il file di accesso non dichiara la scadenza.' }
+    $NoExpiry = $null -eq $access.expires
+    if (-not $NoExpiry) { $Expires = [DateTimeOffset]$access.expires }
 }
 $endpoint = [uri]$Url
 if (-not $endpoint.IsAbsoluteUri -or $endpoint.Scheme -ne 'https' -or $endpoint.UserInfo -or $endpoint.Query -or $endpoint.Fragment -or $endpoint.AbsolutePath -ne '/mcp' -or $Instance -eq [guid]::Empty) { throw 'Servono URL HTTPS /mcp e identificativo istanza valido.' }
-if ($Expires -le [DateTimeOffset]::UtcNow -or $Expires -gt [DateTimeOffset]::UtcNow.AddHours(24).AddMinutes(1)) { throw 'La credenziale di collaudo ha validita massima 24 ore.' }
+if (-not $NoExpiry -and ($Expires -le [DateTimeOffset]::UtcNow -or $Expires -gt [DateTimeOffset]::UtcNow.AddHours(24).AddMinutes(1))) { throw 'Scadenza della credenziale temporanea non valida (massimo 24 ore).' }
 $null = Get-Command $CodexCommand -ErrorAction Stop
 $manifest = Get-Content -LiteralPath (Join-Path $PSScriptRoot '.codex-plugin/plugin.json') -Raw | ConvertFrom-Json
 $root = [IO.Path]::GetFullPath((Join-Path $Destination $Instance.ToString()))
@@ -78,7 +81,9 @@ foreach ($entry in $inventory.files.PSObject.Properties) {
     Copy-Item -LiteralPath $source -Destination $target -Force
 }
 $credential = Join-Path $private 'requester.json'
-Save-Json $credential @{ instance=$Instance.ToString(); expires=$Expires.ToString('o'); protectedToken=($Token | ConvertFrom-SecureString) }
+$expiryValue = $null
+if (-not $NoExpiry) { $expiryValue = $Expires.ToString('o') }
+Save-Json $credential @{ instance=$Instance.ToString(); expires=$expiryValue; protectedToken=($Token | ConvertFrom-SecureString) }
 $helper = Join-Path $plugin 'scripts/Get-OfficeHeaders.ps1'
 if ($helper.Contains('"') -or $credential.Contains('"')) { throw 'Percorso non supportato.' }
 $settings = Get-Content -LiteralPath (Join-Path $plugin '.mcp.json') -Raw | ConvertFrom-Json

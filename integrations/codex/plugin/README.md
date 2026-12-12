@@ -8,7 +8,7 @@ Estrarre il pacchetto in una cartella, quindi eseguire `powershell.exe -NoProfil
 
 Il certificato HTTPS deve essere attendibile prima del collegamento. Se fornita, `office-ca.pem` e la CA PUBBLICA dell’istanza: verificarne l’impronta con l’amministratore. L’installer non cambia il trust del PC.
 
-La credenziale rimane fuori dalla cartella del plugin, sotto `private/requester.json` nella destinazione locale, cifrata per lo stesso utente e con ACL privata. Non copiarla su altri PC. Il grant di collaudo scade entro24ore; per il rinnovo ottenere un nuovo token e ripetere Install.ps1 con la scadenza effettiva `-Expires`. Questo non estende la validita sul server. L’helper legge il token e stampa soltanto gli header per il trasporto Codex; non e uno strumento disponibile all’agente.
+La credenziale rimane fuori dalla cartella del plugin, sotto `private/requester.json` nella destinazione locale, cifrata per lo stesso utente e con ACL privata. Non copiarla su altri PC. Il server puo emettere accessi temporanei (24 ore per impostazione predefinita) oppure un accesso macchina senza scadenza automatica mediante `grant --no-expiry`. Il file di accesso dichiara sempre `expires`: una data per gli accessi temporanei, `null` esplicito per quelli persistenti. Il plugin0.1.2 supporta entrambi; un campo assente o non valido viene rifiutato. Per un token inserito manualmente usare `-NoExpiry` solo se il server lo ha emesso senza scadenza. Nessuna opzione client prolunga la validita del token sul server. Tutti gli accessi restano revocabili e limitati a istanza, ufficio e azioni. L’helper legge il token e stampa soltanto gli header per il trasporto Codex; non e uno strumento disponibile all’agente.
 
 ## Altri sistemi e configurazione esplicita
 

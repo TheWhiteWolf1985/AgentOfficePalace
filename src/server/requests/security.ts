@@ -9,12 +9,17 @@ export function canonical(value: unknown): string {
     .map(([k,v]) => JSON.stringify(k) + ':' + canonical(v)).join(',') + '}';
   return JSON.stringify(value);
 }
-export function machineGrant(instance: string, subject: string, offices: string[], actions: Action[], now = Date.now()) {
-  check(instance.length > 0 && subject.length > 0 && offices.length > 0, 'INVALID_GRANT');
+export function machineGrant(instance: string, subject: string, offices: string[], actions: Action[], now = Date.now(), persistent = false) {
+  check(instance.length > 0 && subject.length > 0 && offices.length > 0 && typeof persistent === 'boolean', 'INVALID_GRANT');
   const token = randomBytes(32).toString('base64url'), id = randomBytes(12).toString('hex');
   const grant: Grant = { id, hash: fingerprint(token), subject, instance, offices: [...offices], actions: [...actions],
-    expires: now + LIMITS.tokenTtlMs, revoked: false, assignedRequests: [] };
+    expires: persistent ? null : now + LIMITS.tokenTtlMs, revoked: false, assignedRequests: [] };
   return { token, grant };
+}
+/** A permanent grant is explicit and machine-only. Malformed or omitted expiries fail closed. */
+function liveGrant(grant: Grant, now: number) {
+  return !grant.revoked && (grant.expires === null ? grant.browserAccount === undefined :
+    typeof grant.expires === 'number' && Number.isFinite(grant.expires) && grant.expires > now);
 }
 /** Load on every operation: no positive authorization cache or browser/admin identity fallback. */
 export class RequestAuthority {
@@ -29,21 +34,21 @@ export class RequestAuthority {
     const matches = rows.filter(g => !g.browserAccount&&/^[a-f0-9]{64}$/.test(g.hash) && timingSafeEqual(hash, Buffer.from(g.hash, 'hex')));
     check(matches.length === 1, 'UNAUTHORIZED', 401);
     const grant = matches[0];
-    check(!grant.revoked && grant.instance === instance && Number.isFinite(grant.expires) && grant.expires > this.now(), 'UNAUTHORIZED', 401);
+    check(grant.instance === instance && liveGrant(grant,this.now()), 'UNAUTHORIZED', 401);
     check(typeof grant.subject === 'string' && Array.isArray(grant.offices) && Array.isArray(grant.actions) && Array.isArray(grant.assignedRequests), 'UNAUTHORIZED', 401);
     return { id: grant.id, subject: grant.subject, instance, grant };
   }
   browser(account:string):Principal {
-    const matches=this.grants().filter(g=>g.browserAccount===account&&!g.revoked&&g.instance===this.instance&&Number.isFinite(g.expires)&&g.expires>this.now());
+    const matches=this.grants().filter(g=>g.browserAccount===account&&g.instance===this.instance&&liveGrant(g,this.now()));
     check(matches.length===1,'UNAUTHORIZED',401);const grant=matches[0];return {id:grant.id,subject:grant.subject,instance:this.instance,grant};
   }
   receipt(row:RequestRow) {
     const matches=this.grants().filter(g=>g.id===row.authorization&&g.subject===row.requester&&g.instance===this.instance&&
-      !g.revoked&&Number.isFinite(g.expires)&&g.expires>this.now()&&g.offices.includes(row.office)&&g.actions.includes('submit'));
+      liveGrant(g,this.now())&&g.offices.includes(row.office)&&g.actions.includes('submit'));
     check(matches.length===1,'UNAUTHORIZED',401);
   }
   clarification(row:RequestRow,id:string) {
-    const matches=this.grants().filter(g=>g.id===id&&!g.revoked&&g.instance===this.instance&&Number.isFinite(g.expires)&&g.expires>this.now());
+    const matches=this.grants().filter(g=>g.id===id&&g.instance===this.instance&&liveGrant(g,this.now()));
     check(matches.length===1,'UNAUTHORIZED',401);const grant=matches[0];
     this.allow({id:grant.id,subject:grant.subject,instance:this.instance,grant},row.office,'clarify',row);
   }

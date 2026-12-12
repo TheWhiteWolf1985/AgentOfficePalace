@@ -18,10 +18,11 @@ export function renew(configFile,id,endpoint,output,now=Date.now()){
   const {stat,data:grants,raw}=privateFile(file);requireValue(Array.isArray(grants)&&grants.length<=256,'Invalid grant registry');
   const matches=grants.filter(g=>g.id===id);requireValue(matches.length===1,'Unknown or ambiguous grant');const grant=matches[0];
   requireValue(!grant.revoked&&grant.instance===config.instance&&!grant.browserAccount&&Array.isArray(grant.offices)&&grant.offices.every(o=>config.offices.some(b=>b.id===o)),'Only an existing, unrevoked machine grant may be renewed');
+  requireValue(grant.expires===null||typeof grant.expires==='number'&&Number.isFinite(grant.expires),'Invalid grant expiry');
   requireValue(path.isAbsolute(output)&&!existsSync(output)&&realpathSync(path.dirname(output))===path.dirname(output),'Use a new absolute output file');
   const parent=lstatSync(path.dirname(output));requireValue(parent.isDirectory()&&(process.platform==='win32'||!(parent.mode&0o077)),'Private output directory required');
-  const token=randomBytes(32).toString('base64url'),expires=now+86400000;
-  const access={version:1,endpoint:url.href,instance:grant.instance,token,expires:new Date(expires).toISOString(),offices:grant.offices,actions:grant.actions};
+  const token=randomBytes(32).toString('base64url'),expires=grant.expires===null?null:now+86400000;
+  const access={version:1,endpoint:url.href,instance:grant.instance,token,expires:expires===null?null:new Date(expires).toISOString(),offices:grant.offices,actions:grant.actions};
   // Persist the recovery credential privately before replacing the hash. If the
   // registry update fails, no success is reported; the operator renews again.
   const out=openSync(output,'wx',0o600);try{writeFileSync(out,JSON.stringify(access)+'\n');fsyncSync(out);}finally{closeSync(out);}

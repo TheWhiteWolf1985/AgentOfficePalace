@@ -6,7 +6,8 @@ if ($PSVersionTable.PSEdition -eq 'Desktop') {
 }
 try {
     $record = Get-Content -LiteralPath $CredentialPath -Raw | ConvertFrom-Json
-    if ($record.instance -ne $Instance.ToString() -or ([DateTimeOffset]$record.expires) -le [DateTimeOffset]::UtcNow) { throw 'Expired credential or instance mismatch' }
+    if ($record.instance -ne $Instance.ToString() -or -not ($record.PSObject.Properties.Name -contains 'expires')) { throw 'Invalid credential or instance mismatch' }
+    if ($null -ne $record.expires -and ([DateTimeOffset]$record.expires) -le [DateTimeOffset]::UtcNow) { throw 'Expired credential' }
     $secure = ConvertTo-SecureString $record.protectedToken
     $pointer = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure)
     try { $token = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($pointer) }

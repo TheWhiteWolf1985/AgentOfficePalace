@@ -81,7 +81,7 @@ may become uncertain, never claimed undone. An unavailable authorizer blocks the
 | Rate / concurrency | 60 per principal per minute / 4 active calls |
 | Network timeout | 10 seconds |
 | Provider response / protection audit | 1 MiB / 256 KiB |
-| Default token lifetime | 24 hours; explicit renewal |
+| Default token lifetime | 24 hours; operator may explicitly issue a revocable non-expiring machine grant with `--no-expiry`; browser grants remain bounded |
 | Idempotency | 30-day replay; expired keys remain tombstones |
 | Command capacity | 100,000; fails closed rather than reusing keys |
 | Recovery inventory | 100 requests/issues/branches/PRs; bounded pages/comments |

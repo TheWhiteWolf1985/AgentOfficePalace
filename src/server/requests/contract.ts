@@ -47,7 +47,8 @@ export interface OfficeBinding {
 }
 export type Action = 'discover' | 'read' | 'submit' | 'clarify' | 'execute';
 export interface Grant {
-  id: string; hash: string; subject: string; instance: string; expires: number; revoked: boolean;
+  /** null explicitly denotes an operator-provisioned non-expiring machine grant. Missing/invalid values never do. */
+  id: string; hash: string; subject: string; instance: string; expires: number | null; revoked: boolean;
   offices: string[]; actions: Action[]; assignedRequests: string[];
   linkableIssues?: Record<string, number[]>;
   browserAccount?: string;

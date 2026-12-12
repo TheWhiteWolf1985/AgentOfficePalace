@@ -19,6 +19,9 @@ MAX_INPUT = 65536
 MAX_FILES = 32
 MAX_FILE = 1048576
 MAX_TOTAL = 4194304
+MAX_PENDING_FILES = 10000
+MAX_PENDING_BYTES = 64 * 1024 * 1024
+MAX_PENDING_HISTORY = 256 * 1024 * 1024
 
 
 class Closed(Exception):
@@ -36,6 +39,15 @@ def canonical(value):
 
 def digest(value):
     return hashlib.sha256(value if isinstance(value, bytes) else canonical(value).encode()).hexdigest()
+
+
+def bounded_digest(stream, size):
+    result = hashlib.sha256(); remaining = size
+    while remaining:
+        chunk = stream.read(min(remaining, 1024 * 1024))
+        require(chunk, 'TARGET_PENDING_CHANGED'); remaining -= len(chunk); result.update(chunk)
+    require(not stream.read(1), 'TARGET_PENDING_CHANGED')
+    return result.hexdigest()
 
 
 def private_file(path):
@@ -88,6 +100,7 @@ def git(repo, args, env, limit=4194304):
 class Receiver:
     def __init__(self, config, runner=git):
         self.cfg = config
+        require(type(config.get('preservePending', False)) is bool, 'INVALID_PENDING_MODE')
         require(config.get('version') == 1 and os.getuid() != 0, 'DEDICATED_NON_ROOT_OWNER_REQUIRED')
         require(re.fullmatch(r'[a-z0-9][a-z0-9_-]{0,99}', config.get('id', '')) is not None, 'INVALID_TARGET')
         self.repo = Path(config['checkout'])
@@ -104,7 +117,8 @@ class Receiver:
         self.run = runner
         self.env = {k: os.environ[k] for k in ['PATH', 'HOME', 'LANG'] if k in os.environ}
         options = [('credential.helper', ''), ('core.hooksPath', '/dev/null'), ('http.followRedirects', 'false'),
-                   ('http.sslVerify', 'true'), ('core.autocrlf', 'false'), ('core.fsmonitor', 'false')]
+                   ('http.sslVerify', 'true'), ('core.autocrlf', 'false'), ('core.fsmonitor', 'false'),
+                   ('merge.autoStash', 'false'), ('core.fileMode', 'true')]
         if config.get('tokenFile'):
             token = private_file(config['tokenFile']).strip()
             require(0 < len(token) <= 1024 and '\n' not in token, 'INVALID_READ_CREDENTIAL')
@@ -114,7 +128,7 @@ class Receiver:
         for i, (k, v) in enumerate(options):
             self.env['GIT_CONFIG_KEY_' + str(i)] = k
             self.env['GIT_CONFIG_VALUE_' + str(i)] = v
-        self.env.update(GIT_CONFIG_COUNT=str(len(options)), GIT_CONFIG_GLOBAL='/dev/null', GIT_CONFIG_NOSYSTEM='1', GIT_TERMINAL_PROMPT='0')
+        self.env.update(GIT_CONFIG_COUNT=str(len(options)), GIT_CONFIG_GLOBAL='/dev/null', GIT_CONFIG_NOSYSTEM='1', GIT_TERMINAL_PROMPT='0', GIT_OPTIONAL_LOCKS='0')
 
     def command(self, *args, limit=4194304):
         return self.run(self.repo, list(args), self.env, limit)
@@ -136,13 +150,130 @@ class Receiver:
         require(self.command('symbolic-ref', 'HEAD').decode().strip() == 'refs/heads/' + self.cfg['branch'], 'TARGET_BRANCH_MISMATCH')
         # Reject executable local Git extensions even if no selected file changes them.
         raw = self.command('config', '--local', '--list').decode()
-        require(not re.search(r'(?im)^(filter\.|alias\.|include\.|includeif\.|core\.sshcommand=|core\.fsmonitor=(?!false$))', raw), 'UNSAFE_TARGET_GIT_CONFIG')
+        require(not re.search(r'(?im)^(filter\.|alias\.|include\.|includeif\.|url\.|core\.worktree=|core\.sshcommand=|core\.fsmonitor=(?!false$)|core\.(?:splitindex|sparsecheckout)=true|extensions\.worktreeconfig=true)', raw), 'UNSAFE_TARGET_GIT_CONFIG')
+        require(Path(self.command('rev-parse', '--show-toplevel').decode().strip()) == self.repo, 'TARGET_CHECKOUT_REQUIRED')
 
     def head(self):
         return self.command('rev-parse', 'HEAD').decode().strip()
 
     def clean(self):
         require(not self.command('status', '--porcelain=v1', '-z', '--untracked-files=all'), 'TARGET_DIRTY')
+
+    def pending(self):
+        """Inventory only: never stash, reset, clean, stage or commit a local edit."""
+        for marker in ['index.lock', 'MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'rebase-merge', 'rebase-apply', 'sequencer']:
+            require(not (self.repo / '.git' / marker).exists(), 'TARGET_GIT_OPERATION_PENDING')
+        if not self.cfg.get('preservePending', False):
+            self.clean()
+            return None
+        raw = self.command('status', '--porcelain=v1', '-z', '--untracked-files=all')
+        entries = raw.split(b'\0'); names = set(); i = 0
+        while i < len(entries) and entries[i]:
+            entry = entries[i]; i += 1
+            require(len(entry) > 3 and entry[2:3] == b' ', 'TARGET_PENDING_UNSUPPORTED')
+            code = entry[:2]
+            require(b'U' not in code and code not in [b'AA', b'DD'], 'TARGET_LOCAL_CONFLICT')
+            names.add(entry[3:])
+            if b'R' in code or b'C' in code:
+                require(i < len(entries) and entries[i], 'TARGET_PENDING_UNSUPPORTED')
+                names.add(entries[i]); i += 1
+        names.update(p for p in self.command('ls-files', '--others', '--ignored', '--exclude-standard', '-z').split(b'\0') if p)
+        require(len(names) <= MAX_PENDING_FILES, 'TARGET_PENDING_LIMIT')
+        files = []; total = 0
+        for raw_name in sorted(names):
+            name = raw_name.decode('utf-8', errors='strict')
+            require(name and not name.startswith('/') and '\\' not in name and
+                    all(p not in ['', '.', '..', '.git'] for p in name.split('/')), 'TARGET_PENDING_UNSUPPORTED')
+            file = self.repo / name
+            if not file.exists():
+                require(not file.is_symlink(), 'TARGET_SYMLINK')
+                files.append({'path': name, 'missing': True}); continue
+            before = file.lstat()
+            require(stat.S_ISREG(before.st_mode), 'TARGET_PENDING_UNSUPPORTED')
+            total += before.st_size
+            require(total <= MAX_PENDING_BYTES, 'TARGET_PENDING_LIMIT')
+            with file.open('rb') as stream:
+                value = bounded_digest(stream, before.st_size)
+                after = os.fstat(stream.fileno())
+            require((before.st_ino, before.st_dev, before.st_size, before.st_mtime_ns) ==
+                    (after.st_ino, after.st_dev, after.st_size, after.st_mtime_ns), 'TARGET_PENDING_CHANGED')
+            files.append({'path': name, 'sha256': value, 'bytes': before.st_size, 'mode': stat.S_IMODE(before.st_mode),
+                          'inode': before.st_ino, 'device': before.st_dev, 'mtimeNs': before.st_mtime_ns})
+        staged = self.command('diff', '--cached', '--raw', '--no-abbrev', '--no-renames', '--no-ext-diff', '-z')
+        result = {'version': 1, 'status': base64.b64encode(raw).decode(), 'staged': base64.b64encode(staged).decode(), 'files': files}
+        require(len(canonical(result).encode()) <= 240000, 'TARGET_PENDING_LIMIT')
+        return result
+
+    def no_local_conflict(self, pending, files):
+        if pending is None:
+            return
+        for local in pending['files']:
+            for remote in files:
+                a, b = [unicodedata.normalize('NFC', p).casefold() for p in [local['path'], remote['path']]]
+                require(a != b and not a.startswith(b + '/') and not b.startswith(a + '/'), 'TARGET_LOCAL_CONFLICT')
+
+    def preserve(self, key, pending, job):
+        if pending is None:
+            return None
+        require(len(canonical(pending).encode()) + len(canonical(job).encode()) + 1024 <= 262144, 'TARGET_PENDING_LIMIT')
+        root = self.state / 'pending'
+        root.mkdir(mode=0o700, exist_ok=True)
+        info = root.lstat()
+        require(stat.S_ISDIR(info.st_mode) and info.st_uid == os.getuid() and not info.st_mode & 0o077, 'PRIVATE_STATE_REQUIRED')
+        directory = root / digest(key.encode())
+        marker = directory / 'snapshot.json'
+        if directory.exists():
+            state = directory.lstat()
+            require(stat.S_ISDIR(state.st_mode) and state.st_uid == os.getuid() and not state.st_mode & 0o077 and marker.exists(), 'TARGET_PRESERVATION_INCOMPLETE')
+            saved = json.loads(private_file(marker))
+            require(saved.get('version') == 1 and saved.get('snapshot') == pending and saved.get('job') == job and
+                    saved.get('capturedHead') in [job['base'], job['merge']], 'TARGET_PRESERVATION_INCOMPLETE')
+            for index, file in enumerate(pending['files']):
+                if not file.get('missing'):
+                    self.backup_hash(directory / ('file-' + str(index)), file['sha256'], file['bytes'])
+            self.backup_hash(directory / 'index', saved['index']['sha256'], saved['index']['bytes'])
+            return str(directory)
+        used = sum(p.stat().st_size for p in root.rglob('*') if p.is_file())
+        required = sum(f.get('bytes', 0) for f in pending['files']) + (self.repo / '.git/index').stat().st_size
+        require(used + required <= MAX_PENDING_HISTORY, 'TARGET_PENDING_LIMIT')
+        directory.mkdir(mode=0o700)
+        def copy(source, destination, size, expected=None):
+            require(0 <= size <= MAX_PENDING_BYTES, 'TARGET_PENDING_LIMIT')
+            descriptor = os.open(source, os.O_RDONLY | os.O_NOFOLLOW)
+            with os.fdopen(descriptor, 'rb') as read, destination.open('xb') as write:
+                os.fchmod(write.fileno(), 0o600)
+                remaining = size
+                while remaining:
+                    chunk = read.read(min(remaining, 1024 * 1024))
+                    require(chunk, 'TARGET_PENDING_CHANGED'); remaining -= len(chunk); write.write(chunk)
+                require(not read.read(1), 'TARGET_PENDING_CHANGED')
+                write.flush(); os.fsync(write.fileno())
+            if expected:
+                with destination.open('rb') as saved:
+                    require(hashlib.file_digest(saved, 'sha256').hexdigest() == expected, 'TARGET_PENDING_CHANGED')
+        for index, file in enumerate(pending['files']):
+            if not file.get('missing'):
+                copy(self.repo / file['path'], directory / ('file-' + str(index)), file['bytes'], file['sha256'])
+        copy(self.repo / '.git/index', directory / 'index', (self.repo / '.git/index').stat().st_size)
+        require(self.pending() == pending, 'TARGET_PENDING_CHANGED')
+        with (directory / 'index').open('rb') as index:
+            index_hash = hashlib.file_digest(index, 'sha256').hexdigest()
+        saved = {'version': 1, 'snapshot': pending, 'job': job, 'capturedHead': self.head(),
+                 'index': {'sha256': index_hash, 'bytes': (directory / 'index').stat().st_size}}
+        with marker.open('x') as stream:
+            os.fchmod(stream.fileno(), 0o600); stream.write(canonical(saved)); stream.flush(); os.fsync(stream.fileno())
+        for folder in [directory, root, self.state]:
+            descriptor = os.open(folder, os.O_RDONLY | os.O_DIRECTORY)
+            try: os.fsync(descriptor)
+            finally: os.close(descriptor)
+        return str(directory)
+
+    def backup_hash(self, path, expected, size):
+        info = path.lstat()
+        require(stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid() and not info.st_mode & 0o077 and
+                info.st_size == size, 'TARGET_PRESERVATION_INCOMPLETE')
+        with path.open('rb') as stream:
+            require(hashlib.file_digest(stream, 'sha256').hexdigest() == expected, 'TARGET_PRESERVATION_INCOMPLETE')
 
     def physical(self, files):
         result = []
@@ -181,7 +312,7 @@ class Receiver:
     def apply(self, operation, job=None):
         self.custody()
         if operation == 'inspect':
-            self.clean()
+            self.pending()
             return {'version': 1, 'target': self.cfg['id'], 'instance': self.cfg['instance'], 'office': self.cfg['office'],
                     'repositoryId': self.cfg['repositoryId'], 'remote': self.cfg['remote'], 'branch': self.cfg['branch'],
                     'scopeDigest': digest(self.scope), 'head': self.head(), 'exclusive': 'dedicated-owner'}
@@ -199,9 +330,11 @@ class Receiver:
         with sqlite3.connect(journal) as db:
             db.execute('pragma synchronous=FULL')
             db.execute('create table if not exists jobs(id text primary key,fingerprint text not null,receipt text)')
+            db.execute('create table if not exists preservations(id text primary key,snapshot text not null,directory text not null)')
             row = db.execute('select fingerprint,receipt from jobs where id=?', (key,)).fetchone()
             require(not row or row[0] == digest(job), 'PUBLICATION_KEY_CONFLICT')
-            self.clean()
+            pending = self.pending()
+            self.no_local_conflict(pending, job['files'])
             current = self.head()
             require(current in [job['base'], job['merge']], 'TARGET_DIVERGED')
             self.command('fetch', '--no-tags', 'origin', 'refs/heads/' + self.cfg['branch'])
@@ -210,9 +343,10 @@ class Receiver:
                 require(row and row[1] and current == job['merge'], 'PUBLICATION_NOT_VERIFIED')
                 self.physical(job['files'])
                 return json.loads(row[1])
-            if not row:
-                db.execute('insert into jobs values(?,?,NULL)', (key, digest(job)))
-                db.commit()
+            saved = db.execute('select snapshot,directory from preservations where id=?', (key,)).fetchone()
+            if saved and not (row and row[1]):
+                require(pending == json.loads(saved[0]), 'TARGET_PENDING_CHANGED')
+                require(self.preserve(key, pending, job) == saved[1], 'TARGET_PRESERVATION_INCOMPLETE')
             raw = self.command('diff', '--raw', '--no-abbrev', '--no-renames', '-z', job['base'], job['merge']).split(b'\0')
             actual = []
             for i in range(0, len(raw) - 1, 2):
@@ -235,10 +369,20 @@ class Receiver:
                         require(not local.exists(), 'TARGET_LOCAL_CONFLICT')
                     else:
                         require(local.is_file() and digest(local.read_bytes()) == f['before'], 'TARGET_BASE_MISMATCH')
+            require(self.pending() == pending, 'TARGET_PENDING_CHANGED')
+            if not row:
+                directory = self.preserve(key, pending, job)
+                db.execute('insert into jobs values(?,?,NULL)', (key, digest(job)))
+                if directory is not None:
+                    db.execute('insert into preservations values(?,?,?)', (key, canonical(pending), directory))
+                db.commit()
+            elif pending is not None and not saved and not row[1]:
+                directory = self.preserve(key, pending, job)
+                db.execute('insert into preservations values(?,?,?)', (key, canonical(pending), directory)); db.commit()
             if current == job['base']:
                 self.command('merge', '--ff-only', '--no-overwrite-ignore', job['merge'])
             require(self.head() == job['merge'], 'TARGET_SHA_MISMATCH')
-            self.clean()
+            require(self.pending() == pending, 'TARGET_PENDING_CHANGED')
             files = self.physical(job['files'])
             if row and row[1]:
                 return json.loads(row[1])
@@ -251,7 +395,9 @@ class Receiver:
 
 
 def serve(config_file, payload):
-    os.umask(0o077)
+    # Checkout updates stay readable by the operator-provisioned reader group.
+    # Private state, locks and recovery copies all use explicit0700/0600 modes.
+    os.umask(0o027)
     require(set(payload) <= {'operation', 'job'} and 'operation' in payload, 'INVALID_PUBLISHER_COMMAND')
     cfg = json.loads(private_file(config_file))
     receiver = Receiver(cfg)

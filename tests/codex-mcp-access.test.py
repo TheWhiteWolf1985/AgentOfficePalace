@@ -12,6 +12,19 @@ access = importlib.util.module_from_spec(spec); spec.loader.exec_module(access)
 
 
 class Grants(unittest.TestCase):
+    def test_explicit_no_expiry_preserves_scope_hash_and_revocation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);grants=root/'grants.json';config=root/'config.json'
+            grants.write_text('[]');grants.chmod(0o600)
+            config.write_text(json.dumps({'version':1,'mode':'controlled','instance':'test','offices':[{'id':'office'}],'grantsFile':str(grants)}));config.chmod(0o600)
+            result=access.apply(config,'grant','client',['office'],True,root/'access.json',now=100,no_expiry=True)
+            secret=json.loads((root/'access.json').read_text());row=json.loads(grants.read_text())[0]
+            self.assertIsNone(result['expires']);self.assertIsNone(secret['expires']);self.assertIsNone(row['expires'])
+            self.assertEqual(row['actions'],['discover','read','submit','clarify']);self.assertEqual(row['offices'],['office'])
+            self.assertEqual(row['hash'],hashlib.sha256(secret['token'].encode()).hexdigest())
+            self.assertNotIn(secret['token'],json.dumps(result));self.assertNotIn(secret['token'],json.dumps(access.apply(config,'list')))
+            access.apply(config,'revoke',grant_id=result['id']);self.assertTrue(json.loads(grants.read_text())[0]['revoked'])
+
     def test_create_scope_hash_and_revoke_without_returning_secrets(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory); grants = root / 'grants.json'; config = root / 'config.json'

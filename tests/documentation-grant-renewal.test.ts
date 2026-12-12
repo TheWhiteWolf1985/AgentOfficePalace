@@ -6,6 +6,18 @@ import {renew} from '../bin/office-request-renew.mjs';
 import {RequestAuthority,grantFile} from '../src/server/requests/security.js';
 import {requestFixture} from './support/request-fixture.js';
 
+test('rotating a persistent credential retains its identity, non-expiring mode and pending request authorization',async t=>{
+  const f=requestFixture(t);f.alice.grant.expires=null;const received=await f.submit();
+  const registry=path.join(f.dir,'grants.json'),config=path.join(f.dir,'configuration.json'),out=path.join(f.dir,'persistent-access.json');
+  writeFileSync(registry,JSON.stringify(f.grants),{mode:0o600});writeFileSync(config,JSON.stringify({version:1,instance:f.instance,grantsFile:registry,offices:[f.binding]}),{mode:0o600});
+  const result=renew(config,f.alice.grant.id,'https://office.invalid/mcp',out,100*365*86400000),access=JSON.parse(readFileSync(out,'utf8'));
+  assert.equal(result.expires,null);assert.equal(access.expires,null);assert.equal(result.id,f.alice.grant.id);
+  const authority=new RequestAuthority(f.instance,()=>grantFile(registry),()=>200*365*86400000);
+  authority.authenticate(access.token,f.instance,'1');authority.receipt(f.store.get(received.request)!);
+  assert.throws(()=>authority.authenticate(f.alice.token,f.instance,'1'),/UNAUTHORIZED/);
+  assert.deepEqual(grantFile(registry)[1],f.bob.grant);
+});
+
 test('operator renewal keeps pending request identity and scopes while replacing only the credential and expiry',async t=>{
   const f=requestFixture(t),received=await f.submit(),registry=path.join(f.dir,'grants.json'),config=path.join(f.dir,'configuration.json'),out=path.join(f.dir,'access.json');
   writeFileSync(registry,JSON.stringify(f.grants),{mode:0o600});writeFileSync(config,JSON.stringify({version:1,instance:f.instance,grantsFile:registry,offices:[f.binding]}),{mode:0o600});

@@ -18,7 +18,7 @@ def private(path):
     return json.loads(path.read_text())
 
 
-def apply(config_file, command, subject=None, offices=(), write=False, output=None, grant_id=None, now=None):
+def apply(config_file, command, subject=None, offices=(), write=False, output=None, grant_id=None, now=None, no_expiry=False):
     now = time.time() if now is None else now
     config = private(config_file)
     if config.get('version') != 1 or config.get('mode') not in ['read-only', 'controlled']:
@@ -43,7 +43,7 @@ def apply(config_file, command, subject=None, offices=(), write=False, output=No
             if output is None or not output.is_absolute() or output.exists():
                 raise ValueError('Choose a new absolute private output file')
             token = base64.urlsafe_b64encode(secrets.token_bytes(32)).decode().rstrip('=')
-            grant_id = secrets.token_hex(12); expires = int((now + 86400) * 1000)
+            grant_id = secrets.token_hex(12); expires = None if no_expiry else int((now + 86400) * 1000)
             actions = ['discover', 'read'] + (['submit', 'clarify'] if write else [])
             rows.append({'id': grant_id, 'hash': hashlib.sha256(token.encode()).hexdigest(), 'subject': subject,
                          'instance': config['instance'], 'offices': list(dict.fromkeys(offices)), 'actions': actions,
@@ -53,7 +53,7 @@ def apply(config_file, command, subject=None, offices=(), write=False, output=No
             with output.open('x') as stream:
                 os.fchmod(stream.fileno(), 0o600)
                 json.dump({'instance': config['instance'], 'token': token,
-                           'expires': datetime.fromtimestamp(expires / 1000, timezone.utc).isoformat()}, stream)
+                           'expires': None if expires is None else datetime.fromtimestamp(expires / 1000, timezone.utc).isoformat()}, stream)
                 stream.flush(); os.fsync(stream.fileno())
             result = {'id': grant_id, 'expires': expires, 'output': str(output), 'actions': actions}
         else:
@@ -77,10 +77,11 @@ if __name__ == '__main__':
     parser.add_argument('--config', type=Path, required=True)
     commands = parser.add_subparsers(dest='command', required=True)
     grant = commands.add_parser('grant'); grant.add_argument('--subject', required=True); grant.add_argument('--office', action='append', required=True); grant.add_argument('--write', action='store_true'); grant.add_argument('--output', type=Path, required=True)
+    grant.add_argument('--no-expiry', action='store_true', help='Provision a revocable machine grant without automatic expiry')
     revoke = commands.add_parser('revoke'); revoke.add_argument('--id', required=True)
     commands.add_parser('list')
     args = parser.parse_args()
     if os.getuid() == 0:
         raise SystemExit('Use runuser -u agentoffice from the administrative VM console; no root file writes')
     print(json.dumps(apply(args.config, args.command, getattr(args, 'subject', None), getattr(args, 'office', ()),
-                           getattr(args, 'write', False), getattr(args, 'output', None), getattr(args, 'id', None))))
+                           getattr(args, 'write', False), getattr(args, 'output', None), getattr(args, 'id', None), no_expiry=getattr(args, 'no_expiry', False))))

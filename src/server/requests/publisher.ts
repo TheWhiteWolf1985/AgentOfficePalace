@@ -8,6 +8,27 @@ import { canonical, fingerprint } from './security.js';
 export interface PublisherTarget {id:string;host:string;port:number;user:string;keyFile:string;knownHostsFile:string;remote:string;branch:string}
 export interface PublicationJob {version:1;target:string;instance:string;office:string;request:string;revision:number;attempt:number;repositoryId:number;base:string;merge:string;changeSet:string;files:NonNullable<RequestRow['changes']>['files']}
 export type PublisherRun=(command:object)=>Promise<unknown>;
+/** Fixed, non-sensitive failure codes only. Never return the receiver's raw output. */
+export function decodePublisherResponse(raw:Buffer,code:number|null):unknown {
+  let response:any;
+  try {response=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(raw));}
+  catch {throw new RequestError('PUBLISHER_UNAVAILABLE',503);}
+  const hints:Record<string,string>={
+    TARGET_LOCAL_CONFLICT:'Modifiche locali su un file da pubblicare. Conservare le modifiche e risolvere il conflitto prima di riprovare.',
+    TARGET_PENDING_CHANGED:'Lo stato locale e cambiato durante il tentativo. Le copie di recupero sono conservate; serve una verifica prima della ripresa.',
+    TARGET_GIT_OPERATION_PENDING:'Operazione Git o conflitto gia in corso nel vault. Risolverlo prima della pubblicazione.',
+    TARGET_PENDING_LIMIT:'Le modifiche pendenti superano i limiti di conservazione. Nessuna cancellazione automatica e stata eseguita.',
+    TARGET_PRESERVATION_INCOMPLETE:'Copia privata di recupero mancante, incompleta o diversa. Verificarla prima della ripresa.',
+    TARGET_NOT_EXCLUSIVE:'Il checkout non ha custodia di scrittura esclusiva. La pubblicazione resta bloccata.',
+    TARGET_DIVERGED:'La cronologia del vault e diversa dal commit atteso. Nessuna riscrittura automatica e consentita.',
+    TARGET_DIRTY:'Il target usa ancora la modalita che richiede un checkout pulito.',
+    PUBLISHER_BUSY:'Un altro tentativo di pubblicazione e in corso.'
+  };
+  if(response?.ok===false&&typeof response.error==='string'&&Object.hasOwn(hints,response.error))
+    throw new RequestError(response.error,409,hints[response.error]);
+  check(code===0&&response?.ok===true,'PUBLISHER_REJECTED',409);
+  return response.result;
+}
 /** Fixed forced-command SSH transport. Keys, checkout and shell are never exposed to an agent. */
 export class SshPublisher {
   private run:PublisherRun;
@@ -27,8 +48,7 @@ export class SshPublisher {
       child.stdout.on('data',b=>{size+=b.length;if(size<=65536)chunks.push(b);else child.kill('SIGKILL');});child.stderr.resume();child.stdin.on('error',()=>{});
       child.once('error',()=>{clearTimeout(timer);reject(new RequestError('PUBLISHER_UNAVAILABLE',503));});
       child.once('close',code=>{clearTimeout(timer);try{
-        check(size<=65536,'PUBLISHER_RESPONSE_LIMIT',503);const result=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(chunks)));
-        check(code===0&&result.ok===true,'PUBLISHER_REJECTED',409);resolve(result.result);
+        check(size<=65536,'PUBLISHER_RESPONSE_LIMIT',503);resolve(decodePublisherResponse(Buffer.concat(chunks),code));
       }catch(e){reject(e instanceof RequestError?e:new RequestError('PUBLISHER_UNAVAILABLE',503));}});child.stdin.end(input);
     }));
   }
