@@ -1,3 +1,4 @@
+import { managedOffice } from '../../requests/guards.js';
 // Files a floor's windows show or take: pictures on the walls and the whiteboard, files dropped into
 // a terminal, changed pictures in the Changes window, and the bookshelf's Markdown.
 import type { Floor } from '../../floor.js';
@@ -68,6 +69,7 @@ export const fileRoutes = {
       if (!sameOrigin(req, ctx.cfg)) return send(res, 403, { error: 'Forbidden' });
       if (!floor) return send(res, 404, { error: 'No such floor' });
       const workerId = str(url.searchParams.get('worker'), 32);
+      if (managedOffice(ctx.cfg.dataDir,floor.id)) return send(res,403,{error:'Read-only terminal'});
       if (!floor.workers.get(workerId)) return send(res, 404, { error: 'No such worker' });
       if (floor.workers.get(workerId)?.runtime === 'docker' && !ctx.meOf(session.account?.id).admin &&
         (!session.account?.id || session.account.id !== floor.workers.ownerOf(workerId))) return send(res, 403, { error: 'Forbidden' });

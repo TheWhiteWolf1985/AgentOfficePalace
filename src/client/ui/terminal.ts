@@ -142,7 +142,7 @@ export function openTerminal(net: Net, workerId: string, onChanges?: () => void,
   // What you say is typed in at the terminal's cursor, as a paste, for you to read over and send (see dictate.ts).
   const mic = dictation(
     {
-      off: () => !ready || isAsleep(store.workers.get(workerId)?.status ?? 'exited'),
+      off: () => !ready || observeOnly || isAsleep(store.workers.get(workerId)?.status ?? 'exited'),
       insert: (text) => {
         sendSize(true);
         sayTyping();
@@ -170,7 +170,7 @@ export function openTerminal(net: Net, workerId: string, onChanges?: () => void,
   term.loadAddon(fit);
   term.loadAddon(new WebLinksAddon());
 
-  let ready = false;
+  let ready = false, observeOnly = false;
   let lastSentSize = '';
   /**
    * Sizes the shared PTY to this window. Typing always claims it (latest typist wins); merely
@@ -178,7 +178,7 @@ export function openTerminal(net: Net, workerId: string, onChanges?: () => void,
    * looking doesn't reflow the terminal under whoever is working.
    */
   const sendSize = (typing = false) => {
-    if (!ready) return;
+    if (!ready || observeOnly) return;
     if (!typing && (store.workers.get(workerId)?.viewers.length ?? 0) > 1) {
       const w = store.workers.get(workerId);
       if (w && (w.cols !== term.cols || w.rows !== term.rows)) term.resize(w.cols, w.rows);
@@ -246,7 +246,7 @@ export function openTerminal(net: Net, workerId: string, onChanges?: () => void,
   let typingSentAt = 0;
   const sayTyping = () => {
     const now = Date.now();
-    if (now - typingSentAt < 1000) return;
+    if (!ready || observeOnly || now - typingSentAt < 1000) return;
     typingSentAt = now;
     net.send({ t: 'term.typing', workerId });
   };
@@ -268,13 +268,13 @@ export function openTerminal(net: Net, workerId: string, onChanges?: () => void,
     renderPresence(w);
     const openCode = w.kind === 'agent' && resolvedProvider(w.provider, store.project) === 'opencode';
     detailsBtn.classList.toggle('hidden', workerProvider !== 'codex');
-    detailsBtn.disabled = workerProvider !== 'codex' || !ready || isAsleep(w.status);
+    detailsBtn.disabled = workerProvider !== 'codex' || !ready || observeOnly || isAsleep(w.status);
     modelsBtn.classList.toggle('hidden', !openCode);
-    modelsBtn.toggleAttribute('disabled', !openCode || !ready || isAsleep(w.status));
-    escBtn.toggleAttribute('disabled', !ready || isAsleep(w.status));
-    mic.button?.toggleAttribute('disabled', !ready || isAsleep(w.status));
-    for (const b of keys.children) b.toggleAttribute('disabled', !ready || isAsleep(w.status));
-    sayBtn.toggleAttribute('disabled', isAsleep(w.status));
+    modelsBtn.toggleAttribute('disabled', !openCode || !ready || observeOnly || isAsleep(w.status));
+    escBtn.toggleAttribute('disabled', !ready || observeOnly || isAsleep(w.status));
+    mic.button?.toggleAttribute('disabled', !ready || observeOnly || isAsleep(w.status));
+    for (const b of keys.children) b.toggleAttribute('disabled', !ready || observeOnly || isAsleep(w.status));
+    sayBtn.toggleAttribute('disabled', !ready || observeOnly || isAsleep(w.status));
     // Someone else resized the shared PTY (the latest typist wins): follow it so this view renders
     // correctly. Typing here fits the terminal back to this window and reclaims the size.
     const ptySize = `${w.cols}x${w.rows}`;
@@ -319,6 +319,15 @@ export function openTerminal(net: Net, workerId: string, onChanges?: () => void,
       const w = store.workers.get(workerId);
       if (w) renderPresence(w);
     } else if (msg.t === 'term.snapshot' && msg.workerId === workerId) {
+      if (msg.readOnly && !observeOnly) {
+        observeOnly = true;
+        term.options.disableStdin = true;
+        for (const control of [modelsBtn,mic.button,escBtn,detailsBtn,changesBtn,keypad,sayForm,tabs.bar]) {
+          if (control instanceof HTMLElement) control.style.setProperty('display','none','important');
+        }
+        host.removeAttribute('data-drop');
+        title.before(h('span.pill',{},'Sola lettura'));
+      }
       term.reset();
       term.resize(msg.cols, msg.rows);
       term.write(msg.data, () => {
@@ -407,6 +416,7 @@ export function openTerminal(net: Net, workerId: string, onChanges?: () => void,
     return true;
   });
   term.onData((data) => {
+    if (!ready || observeOnly) return;
     sendSize(true);
     net.send({ t: 'term.input', workerId, data });
   });
@@ -419,7 +429,7 @@ export function openTerminal(net: Net, workerId: string, onChanges?: () => void,
   // where they are, as a terminal does with a file dragged into it: Claude Code attaches a picture.
   let uploading = 0;
   const insertFiles = async (files: File[]) => {
-    if (!files.length) return;
+    if (!ready || observeOnly || !files.length) return;
     el.classList.toggle('uploading', ++uploading > 0);
     try {
       const paths = await Promise.all(files.map((f) => uploadDrop(workerId, f)));

@@ -17,7 +17,22 @@ export function dispatch(ctx: Ctx, c: Client, msg: ClientMsg): void {
   const input=msg as unknown as Record<string,unknown>;
   const targets=[input.workerId,input.targetWorkerId].filter((id):id is string=>typeof id==='string').map(id=>ctx.workerFloor?.(id));
   const repositories=[input.repo,...(Array.isArray(input.repos)?input.repos:[])].filter((id):id is string=>typeof id==='string').map(id=>ctx.floors?.get(id));
-  if([floor,...targets,...repositories].some(f=>f&&managedOffice(ctx.cfg.dataDir,f.id))&&/^(gh\.|queue\.|worker\.|changes\.)/.test(msg.t)) {
+  // Resolve the very same id the handler will consume. A malformed id must never
+  // become a valid target by truncation, or by changing floors after attaching.
+  if ('workerId' in msg && (typeof msg.workerId !== 'string' || msg.workerId.length > 32)) return;
+  if (msg.t === 'worker.detach') {
+    if (c.attached.has(msg.workerId)) handlers['worker.detach'](ctx,c,msg);
+    return;
+  }
+  if([floor,...targets,...repositories].some(f=>f&&managedOffice(ctx.cfg.dataDir,f.id))&&/^(gh\.|queue\.|worker\.|changes\.|term\.|station\.)/.test(msg.t)) {
+    if(msg.t==='worker.attach'&&floor&&targets[0]===floor) {
+      const w=floor.workers.get(msg.workerId);
+      if(w && (ctx.meOf(c.accountId).admin || (c.accountId && floor.workers.ownerOf(msg.workerId)===c.accountId))){
+        const snap=floor.workers.attach(msg.workerId,c.id,c.peer.name,true);
+        if(snap){c.attached.add(msg.workerId);ctx.sendTo(c,{t:'term.snapshot',workerId:msg.workerId,...snap,readOnly:true});}
+        return;
+      }
+    }
     ctx.warn(c,'Questo ufficio usa il servizio incarichi controllato');return;
   }
   (handlers[msg.t] as AnyHandler)(ctx, c, msg);

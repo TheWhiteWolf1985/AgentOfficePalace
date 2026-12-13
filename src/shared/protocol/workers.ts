@@ -195,7 +195,7 @@ export type WorkerServerMsg =
   | { t: 'worker.remove'; workerId: string }
   | { t: 'worker.worktree'; workerId: string; state: WorktreeState }
   | { t: 'screen'; workerId: string; cols: number; rows: number; lines: Record<number, Run[]>; full: boolean; cursor: [number, number] }
-  | { t: 'term.snapshot'; workerId: string; data: string; cols: number; rows: number }
+  | { t: 'term.snapshot'; readOnly?: boolean; workerId: string; data: string; cols: number; rows: number }
   | { t: 'term.data'; workerId: string; data: string }
   /** Someone else in that terminal (`id`, a PeerInfo id) is typing; only its other viewers get these. */
   | { t: 'term.typing'; workerId: string; id: string };

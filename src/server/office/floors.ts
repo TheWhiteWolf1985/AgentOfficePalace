@@ -1,3 +1,4 @@
+import { managedOffice } from '../requests/guards.js';
 import { existsSync } from 'node:fs';
 import { WebSocket } from 'ws';
 import type { FloorDef } from '../building.js';
@@ -87,6 +88,9 @@ export async function openFloors(ctx: Ctx, hookPort: number): Promise<FloorsOpen
       for (const id of viewers) {
         const c = clients.get(id);
         if (!c || c.ws.readyState !== WebSocket.OPEN) continue;
+        const current=ctx.workerFloor(workerId);
+        if(current&&managedOffice(ctx.cfg.dataDir,current.id)&&(ctx.floorOf(c)!==current||
+            (!ctx.meOf(c.accountId).admin&&(!c.accountId||current.workers.ownerOf(workerId)!==c.accountId))))continue;
         // A viewer on a slow link skips output and gets a fresh snapshot once it catches up,
         // instead of queueing unbounded data in server memory.
         if (c.stale.has(workerId) || c.ws.bufferedAmount > SLOW_CLIENT_BYTES) c.stale.add(workerId);
