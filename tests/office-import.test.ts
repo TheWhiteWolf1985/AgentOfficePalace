@@ -23,8 +23,8 @@ import { updateActivity } from '../src/server/http/routes/updates.js';
 
 const source={version:'0.1.341',release:null,commit:'b'.repeat(40)};
 function prepare(importer:OfficeImporter,payload=portable()) {
-  const bytes=createOfficePackage(payload,source),id=randomUUID(),preview=importer.preview(bytes,id);
-  const options={officeName:preview.officeName,agentNames:Object.fromEntries(preview.agents.map(a=>[a.key,a.name]))};
+  const bytes=createOfficePackage(payload,source),id=randomUUID(),preview=importer.preview(bytes,id,{createPrivateRepository:true});
+  const options={createPrivateRepository:true,officeName:preview.officeName,agentNames:Object.fromEntries(preview.agents.map(a=>[a.key,a.name]))};
   return {bytes,id,preview,options,start:()=>importer.start(bytes,id,options,preview.confirmation,'admin')};
 }
 function empty(f:Awaited<ReturnType<typeof importFixture>>) {
@@ -43,7 +43,9 @@ test('import creates new private identities and a complete paused office, never 
   assert.equal(f.calls.length,0);p.start();assert.equal((await importer.wait(p.id)).state,'completed');
   const job=importer.status(p.id);assert.equal(f.opened.length,1);assert.equal(f.repos.size,1);assert.equal(f.users.size,3);
   const actual=readPortableOffice(f.data,job.floorId!,{provider:'codex'}),expected=portable();
-  assert.deepEqual(actual,expected);
+  assert.deepEqual(actual,{...expected,formatVersion:2,profile:{
+    mode:'unmanaged',runtime:'codex-docker',contract:1,repository:'manual',publication:'none',roles:{},
+    sharedLogin:{'agent-1':true,'agent-2':true,'agent-3':true},policy:null}});
   const db=openConfiguration(f.data);try {
     const agents=db.prepare('SELECT a.id,a.role,a.tenure,c.paused,c.shared_login,b.status,b.repository_id FROM agents a JOIN agent_containers c ON a.id=c.agent_id JOIN agent_forgejo_bindings b ON b.agent_id=a.id').all() as any[];
     assert.equal(agents.length,3);assert.ok(agents.every(a=>a.tenure==='permanent'&&a.paused===1&&a.shared_login===1&&a.status==='ready'));
@@ -255,8 +257,8 @@ test('a process killed before a seed rename leaves recoverable owned temporary f
     const original=fs.renameSync;fs.renameSync=(from,to)=>{if(String(to).endsWith(path.join('.agent-office','floorplan.json')))process.kill(process.pid,'SIGKILL');return original(from,to);};syncBuiltinESMExports();
     const ctx={cfg:{dataDir:data},building:new Building(data,projects),floors:new Map(),prompts:{agent:()=>({provider:'codex'})},floorsChanged(){},openFloor(){throw Error('Unexpected open');}};
     const clone=async(_s,_a,_r,destination)=>{await promisify(execFile)('git',['clone','--',path.join(root,'seed'),destination]);};
-    const i=new OfficeImporter(ctx,{clone}),bytes=createOfficePackage(portable(),${JSON.stringify(source)}),id=randomUUID(),p=i.preview(bytes,id);
-    i.start(bytes,id,{officeName:p.officeName,agentNames:Object.fromEntries(p.agents.map(a=>[a.key,a.name]))},p.confirmation,'admin');await i.wait(id);
+    const i=new OfficeImporter(ctx,{clone}),bytes=createOfficePackage(portable(),${JSON.stringify(source)}),id=randomUUID(),p=i.preview(bytes,id,{createPrivateRepository:true});
+    i.start(bytes,id,{createPrivateRepository:true,officeName:p.officeName,agentNames:Object.fromEntries(p.agents.map(a=>[a.key,a.name]))},p.confirmation,'admin');await i.wait(id);
   `);
   await assert.rejects(promisify(execFile)(process.execPath,['--import',pathToFileURL(path.resolve('node_modules/tsx/dist/loader.mjs')).href,childFile,f.root,f.data,f.projects],{timeout:60000}));
   const j=readImports(f.data)[0];assert.equal(j.stage,'agent-3');
@@ -366,4 +368,44 @@ test('portable validation and protected rows share one snapshot despite a concur
   }).deferred();}finally{db.close();}
   assert.throws(()=>f.building.discardImport(def,snapshot),/cambiata/);
   assert.equal(readPortableOffice(f.data,def.id,{provider:'codex'}).agents[0].initialInstructions,'Concurrent edit');
+});
+
+test('unbound import retains prompts and policy without provisioning, binding or activating anything',async t=>{
+  const f=await importFixture(t), importer=new OfficeImporter(f.ctx), o=portable();
+  o.formatVersion=2;
+  o.profile={mode:'controlled',runtime:'codex-docker',contract:1,repository:'manual',publication:'verified-git-target',
+    roles:{'agent-1':'chief','agent-2':'editor','agent-3':'writer'},sharedLogin:{'agent-1':true,'agent-2':false,'agent-3':true},
+    policy:{id:'docs',revision:4,guidance:'Regole di prova – 東京',required:['analysis','editing'],publication:'verified-git-target',
+      documentation:{version:1,allowed:['wiki/'],sources:[],protected:['wiki/private/'],reviewers:{writing:1,analysis:1,editing:1},maxFiles:8,maxFileBytes:2048,maxTotalBytes:8192}}};
+  o.agents[0].initialInstructions='Ruolo precedente VM999';
+  const id=randomUUID(),bytes=createOfficePackage(o,source),p=importer.preview(bytes,id);
+  assert.equal(p.repository,'');assert.deepEqual(p.profile,o.profile);assert.match(p.warnings.join(' '),/riferimenti locali/);
+  const input={officeName:p.officeName,agentNames:{}};
+  assert.throws(()=>importer.start(bytes,id,{...input,createPrivateRepository:true},p.confirmation,'admin'),/Anteprima/);
+  importer.start(bytes,id,input,p.confirmation,'admin');
+  const job=await importer.wait(id);assert.equal(job.state,'completed');assert.equal(job.repository,undefined);
+  assert.deepEqual(readPortableOffice(f.data,job.floorId!,{provider:'codex'}),o);
+  assert.equal(f.calls.length,0);assert.deepEqual(f.store.snapshot().bindings,[]);
+  const original=process.env.AGENT_OFFICE_REQUESTS_CONFIG, config=path.join(f.data,'test-profile.json'),executionFile=path.join(f.data,'test-roles.json');
+  const journal=readImports(f.data)[0];
+  const office=job.floorId!;
+  writeFileSync(executionFile,JSON.stringify(journal.workerIds.map((id,i)=>({id,office,role:o.profile!.roles['agent-'+(i+1)]}))));
+  writeFileSync(config,JSON.stringify({instance:'instance-local',mode:'controlled',executionFile,offices:[{
+    id:office,server:'private-host',provider:'forgejo',repositoryId:123,repository:'private/repository',policy:{...o.profile.policy,
+      approved:true,documentation:{...o.profile.policy!.documentation,target:'private-target'}}}]}));
+  try{
+    process.env.AGENT_OFFICE_REQUESTS_CONFIG=config;
+    assert.deepEqual(readPortableOffice(f.data,office,{provider:'codex'}),o);
+  }finally{if(original===undefined)delete process.env.AGENT_OFFICE_REQUESTS_CONFIG;else process.env.AGENT_OFFICE_REQUESTS_CONFIG=original;}
+  for(const key of ['target','approved','server','token','repositoryId']){
+    const bad=structuredClone(o);Object.assign(bad.profile!.policy!.documentation!,{[key]:'local'});
+    assert.throws(()=>createOfficePackage(bad,source));
+  }
+});
+test('unbound import recovery never calls Forgejo, even after registry attach',async t=>{
+  const f=await importFixture(t);
+  const i=new OfficeImporter(f.ctx,{checkpoint:async j=>{if(j.stage==='registered')throw Error('interrupt');}});
+  const bytes=createOfficePackage(portable(),source),id=randomUUID(),p=i.preview(bytes,id);
+  i.start(bytes,id,{officeName:p.officeName,agentNames:{}},p.confirmation,'admin');
+  assert.equal((await i.wait(id)).state,'rolled-back');empty(f);assert.equal(f.calls.length,0);
 });

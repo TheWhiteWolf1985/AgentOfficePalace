@@ -6,6 +6,7 @@ import { connectionButton as button, connectionField as field } from './connecti
 
 export function officeImportControls(file: HTMLInputElement, saved: () => boolean, imported?: (id: string) => void) {
   const controller=new AbortController(), message=h('p.connection-status',{role:'status','aria-live':'polite'});
+  const createRepo=h('input',{type:'checkbox'}) as HTMLInputElement;
   const previewArea=h('div'), jobs=h('div');let preview:OfficeImportPreview|undefined,id=crypto.randomUUID(),lastFile:File|undefined;
   let encoded='',dirty=false,busy=false,timer:ReturnType<typeof setTimeout>|undefined,notified='';
   let revision=0,refreshing=false,failures=0,pollError='',watched:string|undefined;
@@ -21,15 +22,16 @@ export function officeImportControls(file: HTMLInputElement, saved: () => boolea
     finally{busy=false;check.disabled=controller.signal.aborted;apply.disabled=controller.signal.aborted||!preview||dirty||file.files?.[0]!==lastFile;}
   }
   function options():OfficeImportOptions|undefined {
-    return officeName?{officeName:officeName.value,agentNames:Object.fromEntries(Object.entries(names).map(([key,input])=>[key,input.value]))}:undefined;
+    return officeName?{...(createRepo.checked?{createPrivateRepository:true}:{}),officeName:officeName.value,agentNames:Object.fromEntries(Object.entries(names).map(([key,input])=>[key,input.value]))}:undefined;
   }
   const changed=()=>{revision++;dirty=true;apply.disabled=true;message.textContent=t('Refresh the import preview after editing.');};
+  createRepo.onchange=changed;
   const check=button(t('Preview office import'),()=>run(async()=>{
     if(!saved())throw Error(t('Apply the office changes before importing.'));
     const selected=file.files?.[0];if(!selected)throw Error(t('Choose an office ZIP package'));
-    const requestedRevision=revision,requestedOptions=options();
+    const requestedRevision=revision,requestedOptions=lastFile===selected?options():undefined;
     if(selected.size>OFFICE_PACKAGE_MAX_BYTES)throw Error(t('Package exceeds 4 MiB'));
-    if(lastFile!==selected){lastFile=selected;id=crypto.randomUUID();preview=undefined;officeName=undefined;names={};
+    if(lastFile!==selected){createRepo.checked=false;lastFile=selected;id=crypto.randomUUID();preview=undefined;officeName=undefined;names={};
       const bytes=new Uint8Array(await selected.arrayBuffer());let binary='';
       for(let i=0;i<bytes.length;i+=32768)binary+=String.fromCharCode(...bytes.subarray(i,i+32768));encoded=btoa(binary);
     }
@@ -45,11 +47,16 @@ export function officeImportControls(file: HTMLInputElement, saved: () => boolea
       const value=(field:'model'|'effort')=>h('td',{},a[field]??t('CLI default'),h('p.setting-note',{},source(a[field+'Source' as 'modelSource'|'effortSource'])));
       return h('tr',{},h('td',{},a.originalName),h('td',{},input),h('td',{},t(a.role==='chief'?'Office chief':a.role==='supervisor'?'Lead operator':'Operator')),value('model'),value('effort'));
     });
-    previewArea.replaceChildren(field(t('Imported office name'),officeName),h('p.setting-note',{},preview.repository),
+    previewArea.replaceChildren(field(t('Imported office name'),officeName),h('label',{},createRepo,' Crea e collega un nuovo repository privato locale'),
+      h('p.setting-note',{},preview.repository||'Nessun repository collegato. Sceglilo dopo in Gestione piani.'),
+      h('details',{},h('summary',{},'Istruzioni e policy da verificare'),
+        h('p.setting-note',{},'Profilo proposto. Permessi, destinazione di pubblicazione e accessi restano locali.'),
+        h('pre',{style:'white-space:pre-wrap;overflow-wrap:anywhere'},JSON.stringify(preview.profile??{},null,2)),
+        ...preview.agents.map(a=>h('details',{},h('summary',{},a.name),h('pre',{style:'white-space:pre-wrap;overflow-wrap:anywhere'},preview?.prompts?.[a.key]??'—')))),
       h('p.setting-note',{},preview.workspace),h('div',{style:'overflow-x:auto'},h('table',{},h('thead',{},h('tr',{},
         ...[t('Original name'),t('Imported agent name'),t('Role'),t('Model'),t('Reasoning')].map(text=>h('th',{},text)))),h('tbody',{},...rows))),
       h('details',{},h('summary',{},t('Defaults and compatibility notes')+' · '+preview.warnings.length),...preview.warnings.map(text=>h('p.setting-note',{},text))),
-      h('p.setting-note',{},t('A new private repository is created. All agents remain paused; no documents, sessions or credentials are transferred.')));
+      h('p.setting-note',{},'Gli agenti restano in pausa. Nessun documento, sessione o credenziale viene trasferito.'));
     dirty=false;message.textContent=t('Review the preview, then confirm the import.');
   }));
   const apply=button(t('Import office in pause'),()=>run(async()=>{

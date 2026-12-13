@@ -39,7 +39,7 @@ test('ZIP32 interoperable headers and CRC; manifest and payload roundtrip', () =
   const expected = definition(), zip = createOfficePackage(expected, source, stamp), result = validateOfficePackage(zip);
   assert.deepEqual(result.office, expected); assert.deepEqual(result.report.source, source);
   assert.equal(result.report.validationOnly, true); assert.equal(result.report.office.permanentAgents, 1);
-  assert.equal(result.report.warnings.length, 1); assert.equal(result.report.exportedAt, stamp);
+  assert.equal(result.report.warnings.length, 2); assert.match(result.report.warnings[0],/senza policy/); assert.equal(result.report.exportedAt, stamp);
   assert.deepEqual([...readOfficeZip(zip).keys()], ['manifest.xml', 'office.json']);
 });
 test('independent Python ZIP reader and DEFLATE writer interoperate with the package', () => {

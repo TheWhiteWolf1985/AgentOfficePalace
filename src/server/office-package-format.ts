@@ -1,3 +1,4 @@
+import { validateProfile } from './office-portable-profile.js';
 import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { TextDecoder } from 'node:util';
@@ -27,7 +28,8 @@ function portableValue(value: unknown, field: 'model' | 'effort'): PortableValue
 }
 /** Allowlisted portable fields only; local identities, paths and secrets have no slots in this schema. */
 export function validatePortableOffice(value: unknown): PortableOffice {
-  const root = object(value, ['formatVersion', 'office', 'agents']); configCheck(root.formatVersion === 1);
+  const v2=(value as PortableOffice|null)?.formatVersion===2;
+  const root = object(value, ['formatVersion', 'office', 'agents',...(v2?['profile']:[])]); configCheck(v2||root.formatVersion === 1);
   const office = object(root.office, ['name', 'palette', 'wing', 'labels']);
   configCheck(text(office.name, 80) && office.name.trim() === office.name);
   configCheck(Number.isSafeInteger(office.palette) && office.palette >= 0 && office.palette <= 65535);
@@ -56,10 +58,11 @@ export function validatePortableOffice(value: unknown): PortableOffice {
     configCheck(agent.initialInstructions === null || typeof agent.initialInstructions === 'string' && agent.initialInstructions.length <= 20000 && !agent.initialInstructions.includes('\0'));
   }
   configCheck(chiefs <= 1);
+  if(v2)validateProfile(root.profile,root.agents);
   return value as PortableOffice;
 }
 
-export interface OfficeManifest { source: PackageSource; exportedAt: string; bytes: number; sha256: string }
+export interface OfficeManifest { formatVersion?:1|2; source: PackageSource; exportedAt: string; bytes: number; sha256: string }
 const version = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 function validManifest(m: OfficeManifest) {
   packageCheck(version.test(m.source.version) && (m.source.release === null || m.source.release === 'v' + m.source.version || new RegExp('^v' + m.source.version.replaceAll('.', '\\.') + '-rc\\.[1-9]\\d*$').test(m.source.release))
@@ -69,7 +72,7 @@ function validManifest(m: OfficeManifest) {
 }
 export function writeOfficeManifest(m: OfficeManifest): Buffer {
   validManifest(m);
-  return Buffer.from(`<?xml version="1.0" encoding="UTF-8"?>\n<office-package format-version="1" application="agent-office-palace">\n  <source version="${m.source.version}" release="${m.source.release ?? ''}" commit="${m.source.commit ?? ''}"/>\n  <exported-at>${m.exportedAt}</exported-at>\n  <requirements reader-format="1" layout="office-v1" runtime="codex"/>\n  <files>\n    <file path="office.json" bytes="${m.bytes}" sha256="${m.sha256}"/>\n  </files>\n</office-package>\n`, 'utf8');
+  return Buffer.from(`<?xml version="1.0" encoding="UTF-8"?>\n<office-package format-version="${m.formatVersion??1}" application="agent-office-palace">\n  <source version="${m.source.version}" release="${m.source.release ?? ''}" commit="${m.source.commit ?? ''}"/>\n  <exported-at>${m.exportedAt}</exported-at>\n  <requirements reader-format="${m.formatVersion??1}" layout="office-v1" runtime="codex"/>\n  <files>\n    <file path="office.json" bytes="${m.bytes}" sha256="${m.sha256}"/>\n  </files>\n</office-package>\n`, 'utf8');
 }
 const utf8 = new TextDecoder('utf-8', { fatal: true });
 function decode(bytes: Buffer): string {
@@ -96,16 +99,16 @@ export function readOfficeManifest(bytes: Buffer): OfficeManifest {
   const source = attributes(match[2], ['version', 'release', 'commit']);
   const requirements = attributes(match[4], ['reader-format', 'layout', 'runtime']);
   const file = attributes(match[5], ['path', 'bytes', 'sha256']);
-  packageCheck(root['format-version'] === '1' && root.application === 'agent-office-palace' && requirements['reader-format'] === '1'
+  packageCheck(['1','2'].includes(root['format-version']) && root.application === 'agent-office-palace' && requirements['reader-format'] === root['format-version']
     && requirements.layout === 'office-v1' && requirements.runtime === 'codex', 'INCOMPATIBLE', 'Formato o requisiti del pacchetto non supportati');
   packageCheck(file.path === 'office.json' && /^[1-9]\d{0,7}$/.test(file.bytes), 'MANIFEST_FILES', 'Inventario dei file nel manifest non valido');
-  const manifest: OfficeManifest = { source: { version: source.version, release: source.release || null, commit: source.commit || null }, exportedAt: match[3], bytes: Number(file.bytes), sha256: file.sha256 };
+  const manifest: OfficeManifest = { ...(root['format-version']==='2'&&{formatVersion:2 as const}),source: { version: source.version, release: source.release || null, commit: source.commit || null }, exportedAt: match[3], bytes: Number(file.bytes), sha256: file.sha256 };
   validManifest(manifest); return manifest;
 }
 export function createOfficePackage(office: PortableOffice, source: PackageSource, exportedAt = new Date().toISOString()): Buffer {
   validatePortableOffice(office);
   const payload = Buffer.from(JSON.stringify(office, null, 2) + '\n', 'utf8');
-  const manifest = writeOfficeManifest({ source, exportedAt, bytes: payload.length, sha256: packageSha256(payload) });
+  const manifest = writeOfficeManifest({ formatVersion:office.formatVersion,source, exportedAt, bytes: payload.length, sha256: packageSha256(payload) });
   return writeOfficeZip(new Map([['manifest.xml', manifest], ['office.json', payload]]));
 }
 export function validateOfficePackage(zip: Buffer): { office: PortableOffice; report: OfficePackageReport } {
@@ -118,8 +121,12 @@ export function validateOfficePackage(zip: Buffer): { office: PortableOffice; re
     throw new OfficePackageError('CONFIG_INVALID', 'office.json non contiene JSON valido');
   }
   const office = validatePortableOffice(value), warnings: string[] = [];
+  packageCheck(office.formatVersion===(manifest.formatVersion??1),'INCOMPATIBLE','Versione interna non coerente con il manifest');
+  if(!office.profile)warnings.push('Pacchetto storico senza policy. Verificare le istruzioni prima di avviare gli agenti.');
+  for(const a of office.agents)if(/\bVM\s*\d+\b|\boffice_repository\b|https?:\/\/|\b(?:\d{1,3}\.){3}\d{1,3}\b/i.test(a.initialInstructions??''))
+    warnings.push(a.name+' — riferimenti locali nelle istruzioni. Adattarli prima di avviare.');
   for (const agent of office.agents) for (const field of ['model', 'effort'] as const)
     if (agent.engine[field].source === 'destination-default') warnings.push(`${agent.name}: ${field} ereditato dalla destinazione`);
-  return { office, report: { valid: true, validationOnly: true, formatVersion: 1, source: manifest.source, exportedAt: manifest.exportedAt,
+  return { office, report: { valid: true, validationOnly: true, formatVersion: office.formatVersion, source: manifest.source, exportedAt: manifest.exportedAt,
     office: { name: office.office.name, permanentAgents: office.agents.length, deskLabels: Object.keys(office.office.labels).length }, warnings } };
 }

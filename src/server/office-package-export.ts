@@ -1,3 +1,4 @@
+import { portableProfile } from './office-portable-profile.js';
 import Database from 'better-sqlite3';
 import { execFileSync } from 'node:child_process';
 import { existsSync, lstatSync, readFileSync } from 'node:fs';
@@ -68,7 +69,8 @@ export function readPortableOffice(dataDir: string, officeId: string, defaults: 
     db.pragma('query_only = ON');
     packageCheck(db.pragma('user_version', { simple: true }) === CONFIGURATION_SCHEMA, 'STORAGE_INCOMPATIBLE', 'Schema della configurazione non supportato');
     return db.transaction(() => {
-      return readPortableOfficeSnapshot(db,officeId,defaults);
+      const office=readPortableOfficeSnapshot(db,officeId,defaults);
+      return validatePortableOffice({...office,formatVersion:2,profile:portableProfile(db,dataDir,officeId,office.agents)});
     }).deferred();
   } finally { db.close(); }
 }
