@@ -1,5 +1,6 @@
+import { progress } from './progress.js';
 import { randomUUID } from 'node:crypto';
-import { CONTRACT, CLOSED_GATES, LIMITS, check, fields, object, text, type Gates, type OfficeBinding, type Operation, type Principal, type Provider, type RequestRow } from './contract.js';
+import { CONTRACT, CLOSED_GATES, LIMITS, sourceSpecs, successCriteria, check, fields, object, text, type Gates, type OfficeBinding, type Operation, type Principal, type Provider, type RequestRow } from './contract.js';
 import { approvedPolicy, policyHash } from './policy.js';
 import { RequestAuthority, RequestLimits, canonical } from './security.js';
 import { RequestStore } from './store.js';
@@ -27,6 +28,22 @@ export class OfficeRequests {
   }
   private binding(id: unknown, p: Principal, action: 'discover'|'read'|'submit'|'clarify') {
     const b=this.bindings.find(b=>b.id===id);check(b,'NOT_FOUND',404);this.authority.allow(p,b.id,action);return b;
+  }
+  /** Per-viewer projection. No tracker refresh, prompt, evidence or queue mutation. */
+  board(office:string,account:string|undefined,admin:boolean) {
+    const b=this.bindings.find(b=>b.id===office);
+    if(!b||!this.healthy()||!this.store)return [];
+    let viewer:Principal|undefined;
+    try{if(account)viewer=this.authority.browser(account);}catch{/* No requester projection. */}
+    if(!admin&&!viewer)return [];
+    return this.store.recent(office).flatMap(r=>{
+      let own=false;
+      if(viewer)try{this.authority.allow(viewer,office,'read',r);own=true;}catch{/* Restricted. */}
+      if(!admin&&!own)return [];
+      const p=progress(this.store!,b,r);
+      return [{number:r.issue?.number,revision:r.revision,sequence:r.sequence,...p,
+        ...(own?{title:r.title}:{}),phase:r.policyHash===policyHash(b.policy)?p.phase:'blocked'}];
+    });
   }
   private mutable() { check(!this.stopped&&!this.failure&&this.store && Object.values(this.gates).every(v=>v===true),'MUTATIONS_DISABLED',409); }
   async stop(){this.stopped=true;await Promise.allSettled([...this.active]);}
@@ -81,23 +98,25 @@ export class OfficeRequests {
       const completion=requestCompletion(r,b,observation,this.failure);
       return {request:r.id,office:b.id,revision:r.revision,sequence:r.sequence,receipt:{receivedAt:r.receivedAt},
         intake:r.acceptedBy?'taken':'awaiting',tracker:facts?{issueId:facts.issueId,number:facts.number,state:facts.state,observedAt:facts.observedAt,freshness}:null,
-        technical:r.execution,completion,conformity:anomaly||r.blocked||this.failure||completion.state==='uncertain'?'uncertain':r.delivery?'attested-as-of':'not-attested',anomaly:anomaly??null,blocked:r.blocked??null,runtimeFailure:this.failure??null,
+        sourceChecks:r.sourceChecks?{base:r.sourceChecks.base,results:r.sourceChecks.status.map((status,index)=>({index,status,required:r.sources?.[index]?.required}))}:null,
+        rework:r.rework??null,technical:r.execution,progress:progress(this.store!,b,r,completion.state==='completed'),completion,conformity:anomaly||r.blocked||this.failure||completion.state==='uncertain'?'uncertain':r.delivery?'attested-as-of':'not-attested',anomaly:anomaly??null,blocked:r.blocked??null,runtimeFailure:this.failure??null,
         publication:r.publication?{target:r.publication.target,state:r.publication.state,merge:r.publication.merge,error:r.publication.error??null}:null,
         delivery:op==='delivery'&&r.delivery?{...r.delivery,...(r.changes?{changes:r.changes,publication:r.publication}:{} )}:null};
     }
     if(op==='submit'||op==='link') {
-      fields(a,['office','title','criteria','key','policyHash',...(op==='link'?['issue']:[])]);
+      fields(a,['office','title','criteria','sources','key','policyHash',...(op==='link'?['issue']:[])]);
       const b=this.binding(a.office,p,'submit');approvedPolicy(b);this.mutable();
       check(a.policyHash===policyHash(b.policy),'POLICY_REVISION_CONFLICT',409);
-      check(Array.isArray(a.criteria)&&a.criteria.length>0&&a.criteria.length<=20,'CRITERIA_REQUIRED');
-      const title=text(a.title,200),criteria=a.criteria.map(c=>text(c,500)),key=text(a.key,100);
+      const title=text(a.title,200),criteria=successCriteria(a.criteria),key=text(a.key,100);
       check(new Set(criteria).size===criteria.length,'DUPLICATE_CRITERION');
       check(/^[A-Za-z0-9._:-]{1,100}$/.test(key),'INVALID_KEY');
       if(op==='link')check(Number.isSafeInteger(a.issue)&&p.grant.linkableIssues?.[b.id]?.includes(a.issue as number),'NOT_FOUND',404);
-      const row:RequestRow={id:randomUUID(),office:b.id,requester:p.subject,assigned:[],revision:1,sequence:1,title,criteria,
+      const sources=a.sources===undefined?undefined:sourceSpecs(a.sources);
+      check(!sources||b.policy.documentation,'DOCUMENTATION_PROFILE_REQUIRED',409);
+      const row:RequestRow={...(sources?{sources}:{}),id:randomUUID(),office:b.id,requester:p.subject,assigned:[],revision:1,sequence:1,title,criteria,
         policyHash:policyHash(b.policy),receivedAt:this.now(),execution:'received',attempt:1,approvals:[],clarifications:[],authorization:p.id,
         ...(op==='link'?{linkedIssue:a.issue as number}:{})};
-      const command={op,office:b.id,title,criteria,policyHash:row.policyHash,...(op==='link'?{issue:a.issue}:{})};
+      const command={...(sources?{sources}:{}),op,office:b.id,title,criteria,policyHash:row.policyHash,...(op==='link'?{issue:a.issue}:{})};
       const result=this.store!.receive(canonical([this.instance,b.id,p.subject,op]),key,command,row,'register');
       // Registration is an independently recoverable command, never acknowledgement by the chief.
       return {request:result.row.id,receipt:'received',replay:result.replay,intake:'not-yet-taken',registration:'pending'};

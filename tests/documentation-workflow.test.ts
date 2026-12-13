@@ -44,12 +44,12 @@ function fixture(t:any){
   return {...f,base,sha,merge,flow,actor,blobs,setBroken:(v:boolean)=>broken=v,providerV2:provider};
 }
 test('multi-file ten-person review, editor PR, rejection same issue and automatic publication before chief completion',async t=>{
-  const f=fixture(t),receipt=await f.submit({policyHash:policyHash(f.binding.policy)}),id=receipt.request;
+  const f=fixture(t),receipt=await f.submit({sources:[{file:'pages/private/hidden.md',required:false}],policyHash:policyHash(f.binding.policy)}),id=receipt.request;
   const run=async(operation:string,who='chief',args?:any)=>{
     const r=f.store.get(id)!,a=f.actor(who);switch(operation){
       case 'take':return f.flow.take(id,r.sequence,a);case 'attest':return f.flow.attest(id,r.sequence,a,'Verified current SHA against synthetic source');
       case 'final-pr':return f.flow.finalPr(id,r.sequence,a);case 'approve':return f.flow.approve(id,r.sequence,a);case 'merge':return f.flow.merge(id,r.sequence,a);
-      case 'reject':return f.flow.reject(id,r.sequence,a);case 'stage':return f.flow.stageChanges(id,r.sequence,a,args);
+      case 'reject':return f.flow.reject(id,r.sequence,a);case 'stage':return f.flow.stageChanges(id,r.sequence,a,args,r.attempt>1?'Address rejected draft':undefined);
     }
   };
   await f.flow.register(id,()=>{});await run('take');
@@ -68,6 +68,7 @@ test('multi-file ten-person review, editor PR, rejection same issue and automati
   f.setBroken(false);await f.flow.publish(id,()=>{});r=f.store.get(id)!;assert.equal(r.delivery,undefined);
   await f.flow.deliver(id,r.sequence,f.actor('chief'),{'valid Markdown':'pages/one.md SHA256 and target receipt verified'});r=f.store.get(id)!;
   await f.flow.complete(id,r.sequence,f.actor('chief'));r=f.store.get(id)!;
+  assert.deepEqual(r.delivery?.limitations,[{index:0,status:'restricted'}]);
   assert.equal(requestCompletion(r,f.binding,{facts:r.issue,freshness:'current'}).state,'completed');
   assert.equal(f.provider.prs.length,2);assert.equal(f.provider.prs[0].state,'closed');
   assert.equal(readdirSync(f.blobs.root).length,0,'Only transient upload buffers are retired after verified completion');
@@ -122,10 +123,22 @@ test('controlled source reads expose complete large Unicode Markdown without she
 test('changed multi-file SHA invalidates all reviews and clarification recovers closing the old PR before rework',async t=>{
   const f=fixture(t),received=await f.submit({policyHash:policyHash(f.binding.policy)}),id=received.request;await f.flow.register(id,()=>{});await f.flow.take(id,f.store.get(id)!.sequence,f.actor('chief'));
   const stage=async(value:string)=>{const r=f.store.get(id)!,digest=fingerprint(value);f.flow.upload(id,r.sequence,f.actor('writer-1'),{digest,bytes:Buffer.byteLength(value),offset:0,base64:Buffer.from(value).toString('base64')});
-    return f.flow.stageChanges(id,r.sequence,f.actor('writer-1'),[{path:'pages/one.md',operation:'create',before:null,after:digest,bytes:Buffer.byteLength(value)}]);};
+    return f.flow.stageChanges(id,r.sequence,f.actor('writer-1'),[{path:'pages/one.md',operation:'create',before:null,after:digest,bytes:Buffer.byteLength(value)}],r.changes?'Correct factual error':undefined);};
   await stage('# First\n');await assert.rejects(f.flow.attest(id,f.store.get(id)!.sequence,f.actor('analyst-1'),'Premature analysis'),/PRIOR_REVIEWS_REQUIRED/);
   const review=async()=>{for(const role of ['writer','analyst','editor'])for(let n=1;n<=2;n++)await f.flow.attest(id,f.store.get(id)!.sequence,f.actor(role+'-'+n),'Verified current SHA');};
-  await review();const old=f.store.get(id)!.changes!.sha;await stage('# Second\n');assert.notEqual(f.store.get(id)!.changes!.sha,old);assert.equal(f.store.get(id)!.approvals.length,0);
+  await review();const old=f.store.get(id)!.changes!.sha;
+  await assert.rejects(f.flow.stageChanges(id,f.store.get(id)!.sequence,f.actor('writer-1'),f.store.get(id)!.changes!.files),/REWORK_REASON_REQUIRED/);
+  await stage('# Second\n');
+  const rework=f.store.get(id)!.rework!;
+  assert.equal(rework.previous,old);assert.equal(rework.reason,'Correct factual error');assert.equal(rework.actor,'writer-1');
+  assert.deepEqual(rework.repeat,['writing','analysis','editing']);
+  f.providerV2.git.diff=async(_b,before,after,file)=>{
+    assert.equal(before,old);assert.equal(after,rework.current);assert.equal(file,'pages/one.md');
+    return Buffer.from('-First\n+Second\n');
+  };
+  assert.match((await f.flow.source(id,f.actor('analyst-1'),{file:'pages/one.md',diff:true}) as any).content,/Second/);
+  await assert.rejects(f.flow.source(id,f.actor('analyst-1'),{file:'another.md',diff:true}),/NO_PREVIOUS_CHANGESET/);
+  assert.notEqual(f.store.get(id)!.changes!.sha,old);assert.equal(f.store.get(id)!.approvals.length,0);
   await assert.rejects(f.flow.finalPr(id,f.store.get(id)!.sequence,f.actor('editor-1')),/REVIEWS_REQUIRED/);await review();await f.flow.finalPr(id,f.store.get(id)!.sequence,f.actor('editor-1'));
   let r=f.store.get(id)!;await f.service.call('clarify',{office:f.binding.id,request:id,text:'Keep the original title',sequence:r.sequence,key:'clarification-1'},f.caller);
   const effect=f.store.effects(id).find(e=>e.operation==='clarify')!;await f.flow.syncClarification(id,effect.id,()=>{});
@@ -158,7 +171,7 @@ test('missing transfer bytes fail before reserving an external effect; rework re
   await f.flow.finalPr(id,f.store.get(id)!.sequence,f.actor('editor-1'));await f.flow.reject(id,f.store.get(id)!.sequence,f.actor('chief'));assert.equal(readdirSync(f.blobs.root).length,0);
   f.providerV2.git.read=async()=>Buffer.from('substituted Git bytes');await assert.rejects(f.flow.stageChanges(id,f.store.get(id)!.sequence,f.actor('writer-1'),[file]),/DOCUMENT_BLOB_MISMATCH/);assert.equal(f.store.get(id)!.execution,'working');
   f.providerV2.git.read=async(_b,sha,path)=>{assert.equal(sha,prior);assert.equal(path,file.path);return Buffer.from(text);};
-  await f.flow.stageChanges(id,f.store.get(id)!.sequence,f.actor('writer-1'),[file]);assert.equal(f.store.get(id)!.approvals.length,0);assert.equal(f.store.get(id)!.attempt,2);
+  await f.flow.stageChanges(id,f.store.get(id)!.sequence,f.actor('writer-1'),[file],'Re-evaluate after rejection');assert.equal(f.store.get(id)!.approvals.length,0);assert.equal(f.store.get(id)!.attempt,2);
 });
 
 async function existingPublished(t:any){
@@ -283,4 +296,51 @@ test('lost chief approval in a pre-existing publication is refused before a new 
  await assert.rejects(f.flow.resumeDelivery(f.id,f.store.get(f.id)!.sequence,f.actor('chief'),'missing-approval'),/PUBLICATION_EVIDENCE_CONFLICT/);
  assert.equal(f.store.effects(f.id).filter(e=>JSON.parse(e.payload).action==='delivery-resume').length,0);
  assert.equal(f.counts.merge,0);assert.equal(f.counts.publish,0);assert.equal(f.counts.close,0);
+});
+
+test('source preflight distinguishes optional, mandatory and protected inputs without querying restricted paths',async t=>{
+  const f=fixture(t),sources=[{file:'sources/a.md',required:true},{file:'pages/private/hidden.md',required:false},{file:'sources/missing.md',required:true}];
+  const {request:id}=await f.submit({policyHash:policyHash(f.binding.policy),sources});
+  await f.flow.register(id,()=>{});
+  let missing=true;const reads:string[]=[];
+  f.providerV2.git.read=async(_,base,file)=>{reads.push(file);assert.equal(base,f.base);
+    if(missing&&file.endsWith('missing.md'))throw new RequestError('SOURCE_MISSING',404);return Buffer.from('ok');};
+  const take=()=>f.flow.take(id,f.store.get(id)!.sequence,f.actor('chief'));
+  const r=await take();
+  assert.equal(r.acceptedBy,undefined);assert.equal(r.blocked?.code,'REQUIRED_SOURCE_UNAVAILABLE');
+  assert.deepEqual(r.sourceChecks?.status,['available','restricted','missing']);
+  assert.deepEqual(reads,['sources/a.md','sources/missing.md']);
+  const state=await f.service.call('status',{office:'documents',request:id},f.caller) as any;
+  assert.equal(state.progress.phase,'blocked');assert.ok(!JSON.stringify(state).includes('hidden.md'));
+  missing=false;
+  const accepted=await take();assert.equal(accepted.acceptedBy,'chief');assert.equal(accepted.blocked,undefined);
+  assert.deepEqual(accepted.sourceChecks?.status,['available','restricted','available']);
+});
+
+test('ten synthetic identities in the fixture, delegated workers and exact SHA reviews stay distinct on board and requester status',async t=>{
+  const f=fixture(t),{request:id}=await f.submit({policyHash:policyHash(f.binding.policy)});
+  const office=f.binding.id;
+  const team:any[]=[{id:'chief',role:'chief',office},...['writer','analyst','editor'].flatMap(role=>['lead','1','2'].map(n=>({id:role+'-'+n,role,office})))];
+  const api=new RequestExecutors(f.store,[f.binding],()=>f.flow,()=>team,()=>true,row=>f.authority.receipt(row));
+  const run=(worker:string,operation:string,args={})=>api.call(worker,office,{request:id,operation,arguments:args,sequence:f.store.get(id)!.sequence});
+  const status=async()=>((await f.service.call('status',{office,request:id},f.caller)) as any).progress;
+  await f.flow.register(id,()=>{});assert.equal((await status()).phase,'awaiting-chief');
+  await run('chief','take');
+  for(const w of team.slice(1))await run('chief','delegate',{worker:w.id});
+  const content='Test source',digest=fingerprint(content);
+  f.flow.upload(id,f.store.get(id)!.sequence,f.actor('writer-1'),{digest,bytes:content.length,offset:0,base64:Buffer.from(content).toString('base64')});
+  await run('writer-1','stage-changes',{files:[{path:'pages/check.md',operation:'create',before:null,after:digest,bytes:content.length}]});
+  for(const [role,phase] of [['writer','writing'],['analyst','analysis'],['editor','editing']]){
+    const p=await status();assert.equal(p.phase,phase);assert.equal(p.assigned.length,9);assert.ok(p.at);
+    assert.deepEqual(f.service.board(office,undefined,true)[0].reviews,p.reviews);
+    for(const w of team.filter(w=>w.role===role))await run(w.id,'attest',{evidence:'Verified '+p.sha});
+  }
+  const p=await status();assert.equal(p.phase,'awaiting-pr');assert.deepEqual(p.reviews.map((r:any)=>r.actors.length),[3,3,3]);
+  assert.ok(!JSON.stringify(p).includes('Verified '));
+  await run('editor-lead','final-pr');assert.equal((await status()).phase,'chief-review');
+  await run('chief','approve');assert.equal((await status()).phase,'awaiting-merge');
+  await run('chief','merge');assert.equal((await status()).phase,'publishing');
+  await f.flow.publish(id,()=>{});assert.equal((await status()).phase,'awaiting-delivery');
+  await run('chief','deliver',{evidence:{'valid Markdown':'verified'}});assert.equal((await status()).phase,'awaiting-closure');
+  await run('chief','complete');assert.equal((await status()).phase,'completed');
 });

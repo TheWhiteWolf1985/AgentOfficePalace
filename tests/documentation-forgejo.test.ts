@@ -50,7 +50,7 @@ test('real Forgejo multi-file editor/chief identities, protected merge, response
     const actor=(id:string)=>f.actor(id,role(id));
     const stage=async()=>{const r=f.store.get(id)!,content='# Updated 🧪\n',digest=fingerprint(content),index='# Index updated\n',indexHash=fingerprint(index);
       for(const [hash,value]of [[digest,content],[indexHash,index]])flow.upload(id,r.sequence,actor('writer-1'),{digest:hash,bytes:Buffer.byteLength(value),offset:0,base64:Buffer.from(value).toString('base64')});
-      return flow.stageChanges(id,r.sequence,actor('writer-1'),[{path:'pages/old.md',operation:'update',before:fingerprint('# Original\n'),after:digest,bytes:Buffer.byteLength(content)},{path:'indexes/Home.md',operation:'update',before:fingerprint('# Index\n'),after:indexHash,bytes:Buffer.byteLength(index)}]);};
+      return flow.stageChanges(id,r.sequence,actor('writer-1'),[{path:'pages/old.md',operation:'update',before:fingerprint('# Original\n'),after:digest,bytes:Buffer.byteLength(content)},{path:'indexes/Home.md',operation:'update',before:fingerprint('# Index\n'),after:indexHash,bytes:Buffer.byteLength(index)}],r.attempt>1?'Review after first PR':undefined);};
     const review=async()=>{for(const r of ['writer','analyst','editor'])for(let n=1;n<=2;n++)await flow.attest(id,f.store.get(id)!.sequence,actor(r+'-'+n),'Verified all current change-set files against the synthetic source');};
     await stage();await review();await assert.rejects(flow.finalPr(id,f.store.get(id)!.sequence,actor('editor-1')),/SIMULATED_RESPONSE_LOSS/);
     await flow.recover(id,(who)=>actor(who));row=f.store.get(id)!;const firstPr=row.pr!.id;

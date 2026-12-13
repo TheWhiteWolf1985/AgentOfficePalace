@@ -1,6 +1,6 @@
 import http from 'node:http';
 import { chmodSync, existsSync } from 'node:fs';
-import { LIMITS, OPERATIONS, RequestError, check, fields, object, type Operation } from './contract.js';
+import { LIMITS, OPERATIONS, CriteriaError, RequestError, check, fields, object, type Operation } from './contract.js';
 import type { OfficeRequests } from './service.js';
 
 export function redact(value: unknown, token = ''): unknown {
@@ -37,7 +37,7 @@ export function requestHandler(service: OfficeRequests): http.RequestListener {
       fields(value,['operation','arguments']);check(OPERATIONS.includes(value.operation as Operation),'OPERATION_UNSUPPORTED',404);
       const result=await service.call(value.operation as Operation,value.arguments??{}, {token,instance:String(req.headers['x-aop-instance']??''),
         contract:String(req.headers['x-aop-contract']??''),signal:controller.signal});send(200,result);
-    } catch(e) { if(!res.headersSent)send(e instanceof RequestError?e.status:503,{error:e instanceof RequestError?e.code:'SERVICE_UNAVAILABLE'}); }
+    } catch(e) { if(!res.headersSent)send(e instanceof RequestError?e.status:503,{error:e instanceof RequestError?e.code:'SERVICE_UNAVAILABLE',...(e instanceof CriteriaError?{issues:e.issues}:{})}); }
     finally{clearTimeout(timer);}
   };
 }

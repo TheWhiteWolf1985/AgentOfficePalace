@@ -47,9 +47,15 @@ export class DocumentGit {
     result.sort((a,b)=>Buffer.compare(Buffer.from(a.path),Buffer.from(b.path)));
     return {files:result.slice(0,50),next:result.length>50?result[49].path:null,base:sha};
   }
+  async diff(binding:OfficeBinding,previous:string,current:string,file:string){
+    documentAllowed(documentation(binding),file);
+    check(gitSha(previous)&&gitSha(current),'INVALID_BASE_COMMIT');
+    return this.run(['--literal-pathspecs','diff','--no-ext-diff','--no-textconv','--no-renames',
+      '--no-color',previous,current,'--',file]);
+  }
   async read(binding:OfficeBinding,sha:string,file:string){
     documentAllowed(documentation(binding),file,false);check(gitSha(sha),'INVALID_BASE_COMMIT');
-    const tree=(await this.run(['--literal-pathspecs','ls-tree','-z',sha,'--',file])).toString();check(tree.startsWith('100644 blob ')&&tree.endsWith('\t'+file+'\0')&&tree.split('\0').length===2,'SOURCE_NOT_REGULAR',409);
+    const tree=(await this.run(['--literal-pathspecs','ls-tree','-z',sha,'--',file])).toString();check(tree,'SOURCE_MISSING',404);check(tree.startsWith('100644 blob ')&&tree.endsWith('\t'+file+'\0')&&tree.split('\0').length===2,'SOURCE_NOT_REGULAR',409);
     const bytes=await this.run(['show',sha+':'+file],undefined,undefined,documentation(binding).maxFileBytes);
     try{new TextDecoder('utf-8',{fatal:true}).decode(bytes);}catch{throw new RequestError('DOCUMENT_NOT_UTF8',409);}return bytes;
   }

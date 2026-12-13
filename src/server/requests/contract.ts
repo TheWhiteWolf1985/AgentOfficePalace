@@ -3,9 +3,29 @@ export const OPERATIONS = ['identity', 'offices', 'policy', 'status', 'delivery'
 export type Operation = typeof OPERATIONS[number];
 export const LIMITS = Object.freeze({ bodyBytes: 65_536, responseBytes: 262_144, mcpResponseBytes: 1_048_576,
   policyBytes: 65_536, pageSize: 50, perMinute: 60,
-  concurrency: 4, timeoutMs: 10_000, tokenTtlMs: 86_400_000, idempotencyMs: 30 * 86_400_000, maxText: 16_000,executors:10 });
+  concurrency: 4, timeoutMs: 10_000, tokenTtlMs: 86_400_000, idempotencyMs: 30 * 86_400_000, maxCriteria:20,criterionCharacters:500,maxText: 16_000,executors:10 });
 export class RequestError extends Error {
   constructor(readonly code: string, readonly status = 400, readonly hint?:string) { super(hint?code+': '+hint:code); }
+}
+export class CriteriaError extends RequestError {
+  constructor(readonly issues:{field:'criteria';index:number;length:number;limit:number}[]){
+    super('CRITERIA_TOO_LONG',400);
+  }
+}
+export function successCriteria(input:unknown) {
+  check(Array.isArray(input)&&input.length>0&&input.length<=LIMITS.maxCriteria,'CRITERIA_REQUIRED');
+  const issues:CriteriaError['issues']=[];
+  input.forEach((value,index)=>{
+    if(typeof value!=='string')return;
+    const length=Array.from(value).length;
+    if(length>LIMITS.criterionCharacters)issues.push({field:'criteria',index,length,limit:LIMITS.criterionCharacters});
+  });
+  if(issues.length)throw new CriteriaError(issues);
+  return input.map(value=>{
+    const checked=text(value,2*LIMITS.criterionCharacters);
+    check(Buffer.from(checked).toString('utf8')===checked,'INVALID_TEXT');
+    return checked;
+  });
 }
 export function check(value: unknown, code: string, status = 400): asserts value {
   if (!value) throw new RequestError(code, status);
@@ -65,14 +85,29 @@ export interface TrackerFacts {
   repositoryId: number; server: string; marker: string;
   contentHash?:string;
 }
+export interface SourceSpec {file:string;required:boolean}
+export function sourceSpecs(value:unknown):SourceSpec[]{
+  check(Array.isArray(value)&&value.length<=20,'INVALID_SOURCES');
+  const files=new Set<string>();
+  return value.map(item=>{
+    const v=object(item);fields(v,['file','required']);
+    const file=text(v.file,512);
+    check(typeof v.required==='boolean'&&!files.has(file),'INVALID_SOURCES');files.add(file);
+    return {file,required:v.required};
+  });
+}
 export interface RequestRow {
+  sources?:SourceSpec[];
+  sourceChecks?:{base:string;status:('available'|'missing'|'restricted'|'unreadable')[]};
+  rework?:{previous:string;current:string;actor:string;role:string;reason:string;repeat:string[];next:string[];revision:number;files:string[]};
+
   id: string; office: string; requester: string; assigned: string[]; revision: number; sequence: number; title: string; criteria: string[];
   clarifications: { by: string; text: string; at: number }[];
   policyHash: string; receivedAt: number; execution: 'received' | 'registering' | 'awaiting-chief' | 'working' | 'review' | 'publishing' | 'stopped' | 'uncertain';
   issue?: TrackerFacts; acceptedBy?: string; attempt: number; artifact?: { sha: string; path: string; digest: string };
   approvals: { stage: 'writing' | 'analysis' | 'editing'; actor: string; revision: number; policyHash: string; sha: string; evidence: string }[];
   pr?: { id: number; sha: string; state: 'open' | 'closed' | 'merged';openedBy?:string;creator?:string;merge?:string };
-  delivery?: { sha: string; path: string; digest: string; evidence: Record<string, string>; observedAt: number };
+  delivery?: { sha: string; path: string; digest: string; evidence: Record<string, string>; observedAt: number; limitations?:{index:number;status:string}[] };
   anomaly?: string;
   delegates?: {id:string;role:'writer'|'analyst'|'editor';revision:number;policyHash:string}[];
   authorization?:string;

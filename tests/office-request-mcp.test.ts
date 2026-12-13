@@ -111,3 +111,31 @@ test('MCP serialized-result expansion is bounded with an explicit error',async t
   assert.equal(result.isError,true);assert.match(result.content[0].text,/RESPONSE_LIMIT/);
   assert.ok(Buffer.byteLength(JSON.stringify(result))<1024);
 });
+
+test('SDK submit and link advertise the same Unicode limit and report every offending index without leaking the text',async t=>{
+  const f=requestFixture(t),socket=process.platform==='win32'?'\\\\.\\pipe\\aop-test-'+randomUUID():path.join(f.dir,'backend.sock');
+  const privateServer=await listenRequests(f.service,socket);t.after(()=>privateServer.close());
+  const server=startAdapter({socket,port:0});await new Promise<void>(r=>server.once('listening',r));t.after(()=>server.close());
+  const port=(server.address() as any).port,url=new URL('http://127.0.0.1:'+port+'/mcp');
+  const headers={Authorization:'Bearer '+f.caller.token,'X-AOP-Instance':f.instance,'X-AOP-Contract':'1'};
+  const client=new Client({name:'office-synthetic-client',version:'1'},{capabilities:{}});
+  await client.connect(new StreamableHTTPClientTransport(url,{requestInit:{headers},redirect:'error'}));t.after(()=>client.close());
+
+  f.alice.grant.linkableIssues={documents:[72]};
+  const listing=await client.listTools();
+  for(const name of ['office_submit','office_link']){
+    const tool=listing.tools.find((x:any)=>x.name===name);
+    assert.equal(tool.inputSchema.properties.criteria.items.maxLength,500);
+    assert.ok(!tool.inputSchema.required.includes('sources'));
+    const args={office:'documents',title:'Test',key:name,policyHash:policyHash(f.binding.policy),...(name==='office_link'?{issue:72}:{})};
+    const invalid=await client.callTool({name,arguments:{...args,criteria:['😀'.repeat(501),'ok','X'.repeat(504)]}});
+    assert.equal(invalid.isError,true);
+    assert.deepEqual(JSON.parse(invalid.content[0].text),{error:'CRITERIA_TOO_LONG',issues:[{field:'criteria',index:0,length:501,limit:500},{field:'criteria',index:2,length:504,limit:500}]});
+    assert.equal(f.provider.creates,0);
+    const command={name,arguments:{...args,criteria:['😀'.repeat(500)]}};
+    const a=await client.callTool(command),b=await client.callTool(command);
+    assert.ok(a.structuredContent.request);
+    assert.equal(a.structuredContent.request,b.structuredContent.request);assert.equal(b.structuredContent.replay,true);
+  }
+  assert.equal(f.store.list('documents').length,2);
+});

@@ -125,3 +125,35 @@ test('authorization rechecked after awaited tracker read and before delivery dis
   const original=f.provider.issue.bind(f.provider);f.provider.issue=async(...args)=>{f.alice.grant.revoked=true;return original(...args);};
   await assert.rejects(f.service.call('status',{office:'documents',request:r.request},f.caller),/UNAUTHORIZED/);
 });
+
+test('submit and link reject every oversized criterion before receipt, counting Unicode scalars',async t=>{
+  const f=requestFixture(t);
+  const input={office:'documents',title:'QA',criteria:['x'.repeat(501),'ok','🧪'.repeat(502)],key:'length',policyHash:(await f.service.call('policy',{office:'documents'},f.caller) as any).policy.hash};
+  for(const op of ['submit','link'] as const){
+    await assert.rejects(f.service.call(op,{...input,...(op==='link'?{issue:1}:{})},f.caller),(e:any)=>{
+      assert.deepEqual(e.issues,[{field:'criteria',index:0,length:501,limit:500},{field:'criteria',index:2,length:502,limit:500}]);
+      assert.doesNotMatch(JSON.stringify(e),/xxxx|🧪/);return true;
+    });
+  }
+  assert.equal(f.store.list('documents').length,0);assert.equal(f.provider.creates,0);
+  const valid={...input,criteria:['🧪'.repeat(500)]};
+  const a=await f.service.call('submit',valid,f.caller) as any;
+  assert.equal((await f.service.call('submit',valid,f.caller) as any).request,a.request);
+  assert.equal(f.store.list('documents').length,1);
+});
+
+test('controlled board filters per account, clears on revocation and never populates the legacy queue',async t=>{
+  const f=requestFixture(t),{request}=await f.submit({title:'own title'});
+  const g={...f.alice.grant,id:'browser',browserAccount:'Alice'};
+  f.grants.push(g);
+  assert.deepEqual(f.service.board('other','Alice',true),[]);
+  assert.deepEqual(f.service.board('documents','guest',false),[]);
+  const before=f.store.get(request)!;
+  assert.equal(f.service.board('documents','Alice',false)[0].title,'own title');
+  const op=f.service.board('documents',undefined,true)[0];
+  assert.equal(op.phase,'registering');assert.equal(op.title,undefined);
+  assert.ok(!JSON.stringify(op).includes('valid Markdown'));
+  g.revoked=true;
+  assert.deepEqual(f.service.board('documents','Alice',false),[]);
+  assert.deepEqual(f.store.get(request),before);assert.equal(f.provider.creates,0);
+});

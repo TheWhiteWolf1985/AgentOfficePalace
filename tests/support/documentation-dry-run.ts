@@ -58,7 +58,7 @@ try{
         written=await call(1,'write-document',{file:name,key:run+'-attempt-'+attempt,offset,content:bytes.subarray(offset,end).toString('utf8'),final:end===bytes.length});assert.equal(written.received,end);offset=end;}
       assert.equal(written.entry.after,fingerprint(value));files.push(written.entry);if(attempt===1)firstFiles.set(name,written.entry);
     }
-    await call(1,'stage-changes',{files});let text='',chunk:any={next:0};while(chunk.next!==null){chunk=await call(4,'source-read',{file:'pages/chain-a.md',proposed:true,offset:chunk.next});text+=chunk.content;}
+    await call(1,'stage-changes',{files,...(attempt>1?{reason:'Address first review of page A'}:{})});let text='',chunk:any={next:0};while(chunk.next!==null){chunk=await call(4,'source-read',{file:'pages/chain-a.md',proposed:true,offset:chunk.next});text+=chunk.content;}
     assert.equal(fingerprint(text),files.find(f=>f.path==='pages/chain-a.md').after);
     for(let i=1;i<10;i++)await call(i,'attest',{evidence:'Verified exact current SHA, synthetic sources, links and scope; '+e.people[i].role});
   };

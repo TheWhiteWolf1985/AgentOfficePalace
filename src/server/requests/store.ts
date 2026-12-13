@@ -54,6 +54,12 @@ export class RequestStore {
     const row = this.db.prepare('SELECT payload FROM requests WHERE id=?').get(id) as {payload:string}|undefined;
     return row && JSON.parse(row.payload);
   }
+  lastEvent(id:string) {
+    return this.db.prepare("SELECT kind,at FROM events WHERE request_id=? AND kind NOT IN ('effect-reserved','transfer-buffer-cleanup-pending') ORDER BY seq DESC LIMIT 1").get(id) as {kind:string;at:number}|undefined;
+  }
+  recent(office:string) {
+    return (this.db.prepare("SELECT payload FROM requests WHERE office=? ORDER BY json_extract(payload,'$.issue.state')='closed',rowid DESC LIMIT 50").all(office) as {payload:string}[]).map(r=>JSON.parse(r.payload) as RequestRow);
+  }
   list(office:string,after=''):RequestRow[] {
     return (this.db.prepare('SELECT payload FROM requests WHERE office=? AND id>? ORDER BY id LIMIT 51').all(office,after) as {payload:string}[]).map(r=>JSON.parse(r.payload));
   }

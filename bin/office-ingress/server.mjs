@@ -14,11 +14,11 @@ const readTools=[
 ].map(([name,description,properties])=>({name:'office_'+name,description,inputSchema:{type:'object',properties,
   required:Object.keys(properties).filter(k=>!['after','file','offset'].includes(k)),additionalProperties:false},annotations:{readOnlyHint:true,openWorldHint:false}}));
 const mutationTools=[
-  ['submit',{office:{type:'string'},title:{type:'string'},criteria:{type:'array',items:{type:'string'},maxItems:20},key:{type:'string'},policyHash:{type:'string'}}],
-  ['link',{office:{type:'string'},title:{type:'string'},criteria:{type:'array',items:{type:'string'},maxItems:20},key:{type:'string'},policyHash:{type:'string'},issue:{type:'integer',minimum:1}}],
+  ['submit',{office:{type:'string'},title:{type:'string'},sources:{type:'array',maxItems:20,items:{type:'object',properties:{file:{type:'string',maxLength:512},required:{type:'boolean'}},required:['file','required'],additionalProperties:false}},criteria:{type:'array',items:{type:'string',minLength:1,maxLength:500},minItems:1,maxItems:20},key:{type:'string'},policyHash:{type:'string'}}],
+  ['link',{office:{type:'string'},title:{type:'string'},sources:{type:'array',maxItems:20,items:{type:'object',properties:{file:{type:'string',maxLength:512},required:{type:'boolean'}},required:['file','required'],additionalProperties:false}},criteria:{type:'array',items:{type:'string',minLength:1,maxLength:500},minItems:1,maxItems:20},key:{type:'string'},policyHash:{type:'string'},issue:{type:'integer',minimum:1}}],
   ['clarify',{office:{type:'string'},request:{type:'string'},text:{type:'string'},sequence:{type:'integer'},key:{type:'string'}}],
-].map(([name,properties])=>({name:'office_'+name,description:'Submit a durable '+name+' command under the approved office policy. Receipt is not acceptance or completion.',
-  inputSchema:{type:'object',properties,required:Object.keys(properties),additionalProperties:false},annotations:{readOnlyHint:false,openWorldHint:true}}));
+].map(([name,properties])=>({name:'office_'+name,description:'Submit a durable '+name+' command under the approved office policy. Receipt is not acceptance or completion.'+(name==='clarify'?'':' Supply 1–20 criteria, up to 500 Unicode code points each. Error indexes start at zero. Optional sources are authorized Markdown paths checked at intake, each marked required or optional.'),
+  inputSchema:{type:'object',properties,required:Object.keys(properties).filter(k=>k!=='sources'),additionalProperties:false},annotations:{readOnlyHint:false,openWorldHint:true}}));
 
 export function backend(socket,headers,operation,args) {
   return new Promise((resolve,reject)=>{
