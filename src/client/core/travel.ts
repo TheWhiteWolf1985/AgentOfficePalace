@@ -34,6 +34,7 @@ export function installTravel(ctx: Ctx, core: CoreState, parts: TravelParts) {
   const { placeInCar, downstairs } = parts.place;
 
   let wingsShown = '';
+  let generation = 0;
   /** Move the surrounding tower and street relative to the active office. */
   function syncStack() {
     const floors = builtFloors();
@@ -110,6 +111,7 @@ export function installTravel(ctx: Ctx, core: CoreState, parts: TravelParts) {
     stopForTrip();
     const inside = inElevator(player.pos.x, player.pos.z);
     const within = floorId === store.floor;
+    const ticket=++generation;
     core.trip = { floor: floorId, how: 'elevator', garage, timer: window.setTimeout(tripFailed, floorId === SERVER_ROOM ? 60_000 : 10_000) };
     player.enabled = false;
     player.clearKeys();
@@ -122,13 +124,15 @@ export function installTravel(ctx: Ctx, core: CoreState, parts: TravelParts) {
     // Wait for the doors to shut on you, then dim the lights and go.
     setTimeout(
       () => {
+        if (generation!==ticket || core.trip?.floor!==floorId) return;
         fade(true);
         setTimeout(() => {
+          if (generation!==ticket || core.trip?.floor!==floorId) return;
           placeInCar(inside ? player.pos : undefined, garage && within);
           if (within) setTimeout(rodeWithin, 700);
           // Down to the garage from the roof: the bottom floor, and down its shaft once it's here (see arrive).
           else void prepared.then(() => {
-            if (core.trip?.floor === floorId) net.send({ t: 'floor.go', floor: floorId, ...(garage ? { at: { x: player.pos.x, y: streetBelow(0), z: player.pos.z, rotY: 0 } } : {}) });
+            if (generation===ticket && core.trip?.floor === floorId) net.send({ t: 'floor.go', floor: floorId, ...(garage ? { at: { x: player.pos.x, y: streetBelow(0), z: player.pos.z, rotY: 0 } } : {}) });
           });
         }, 320);
       },
@@ -152,7 +156,9 @@ export function installTravel(ctx: Ctx, core: CoreState, parts: TravelParts) {
 
   /** There: the doors open onto it, with a ding. */
   function doorsOpen() {
+    const ticket=generation;
     setTimeout(() => {
+      if(generation!==ticket || core.trip)return;
       lift()?.setOpen(true);
       sound.ding('done');
       player.enabled = !modalOpen();
@@ -163,6 +169,8 @@ export function installTravel(ctx: Ctx, core: CoreState, parts: TravelParts) {
   function tripFailed() {
     const t = core.trip;
     if (!t) return;
+    clearTimeout(t.timer);
+    generation++;
     core.trip = null;
     fade(false);
     if (t.how === 'elevator') lift()?.setOpen(!!store.floor);
@@ -177,7 +185,9 @@ export function installTravel(ctx: Ctx, core: CoreState, parts: TravelParts) {
     const up = store.floor === ROOF;
     const lobby = store.floor === LOBBY;
     const server = store.floor === SERVER_ROOM;
-    if (up === core.upTop && lobby === core.atLobby && server === core.atServer) return;
+    // A reconnect or a trip between two offices can have the same room flags
+    // but different visibility, colliders and tower state. Rebind on every arrival.
+    wingsShown = '';
     core.upTop = up;
     core.atLobby = lobby;
     core.atServer = server;
@@ -197,10 +207,11 @@ export function installTravel(ctx: Ctx, core: CoreState, parts: TravelParts) {
     // Keep the company's own tower visible above/below the common rooms, including many offices.
     camera.far = up || lobby || server ? 700 : FAR;
     camera.updateProjectionMatrix();
-    void parts.stage.graphics.reveal(server ? serverRoom!.group : up ? r!.group : lobby ? atrium!.group : world.group);
+    const prepared=parts.stage.graphics.reveal(server ? serverRoom!.group : up ? r!.group : lobby ? atrium!.group : world.group);
     const { hanger } = parts.hanging;
     if (hanger.active) hanger.cancel();
     ctx.hint.invalidate();
+    return prepared;
   }
 
   /**
@@ -208,14 +219,16 @@ export function installTravel(ctx: Ctx, core: CoreState, parts: TravelParts) {
    * the pole…). `back` is standing in the spot you left from last time, the doors open already.
    */
   function arrive(how: TripKind | 'back' = core.trip?.how ?? 'elevator') {
-    setPlace();
+    const ticket=++generation;
+    player.enabled=false;
+    const ready=setPlace();
     parts.floorStatus.paintFloor();
     parts.arrival.renderProject();
     parts.floorStatus.noticeWaiting();
     syncStack();
     if (core.trip) {
       // Down to the garage: into the car at the bottom of the shaft, now that the street is where this floor has it.
-      if (core.trip.garage && store.floor) placeInCar(player.pos, true);
+      if (store.floor) placeInCar(core.trip.floor===store.floor ? player.pos : undefined,core.trip.garage);
       clearTimeout(core.trip.timer);
       core.trip = null;
     }
@@ -227,6 +240,8 @@ export function installTravel(ctx: Ctx, core: CoreState, parts: TravelParts) {
       showElevator();
       return;
     }
+    void ready.then(()=>{
+    if (ticket!==generation || core.trip) return;
     fade(false);
     if (how === 'back') {
       // The doors stand open, the way the last one out left them.
@@ -235,6 +250,7 @@ export function installTravel(ctx: Ctx, core: CoreState, parts: TravelParts) {
       return;
     }
     doorsOpen();
+    });
   }
 
   return { syncStack, takenAway, showElevator, lift, ride, switchFloor: ride, setPlace, arrive, cancelTrip: tripFailed };

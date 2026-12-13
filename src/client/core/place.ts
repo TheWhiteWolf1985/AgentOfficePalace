@@ -37,6 +37,8 @@ export function installPlace(ctx: Ctx, core: CoreState, parts: Pick<Parts, 'worl
 
     player.pos.set(at.x, at.y, at.z);
     player.vy = 0;
+    player.grounded = true;
+    player.stepOffset = 0;
     player.facing = at.rotY;
     player.camYaw = player.facing - Math.PI;
     player.lookPitch = -0.08;

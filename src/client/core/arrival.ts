@@ -96,7 +96,13 @@ export function installArrival(ctx: Ctx, core: CoreState, parts: ArrivalParts) {
       if (core.carrying) parts.cards.setCarrying(null);
       travel.arrive();
       floorWentWhileAway(wasOn);
-    } else if (!store.floor) travel.arrive();
+    } else if (!store.floor || core.trip) travel.arrive();
+    else {
+      travel.setPlace();
+      travel.syncStack();
+      // Recover an invalid saved landing once on reconnect. Keep valid positions intact.
+      if (inOffice() && player.pos.y < -0.1 && inElevator(player.pos.x,player.pos.z)) placeInCar();
+    }
     if (voice.inVoice || voice.sharing) net.send({ t: 'voice', voice: voice.inVoice, muted: voice.muted, sharing: voice.sharing });
     if (player.seat) net.send({ t: 'sit', seat: player.seat.key });
     const carrying = core.carrying;

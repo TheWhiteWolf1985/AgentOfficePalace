@@ -26,7 +26,7 @@ before(async () => {
 });
 after(async()=>{await browser?.close();application?.shutdown();if(home)await rm(home,{recursive:true,force:true});});
 
-test('built application visits the Industrial office, atrium and server room and shared meeting room with existing live bindings', {timeout:180000},async()=>{
+test('built application visits the Industrial office, atrium and server room and shared meeting room with existing live bindings', {timeout:540000},async()=>{
   const page=await browser.newPage({viewport:{width:960,height:600}});
   await page.addInitScript(()=>{
     localStorage.setItem('agent-office.profile',JSON.stringify({name:'CollaudoGrafica',color:'#112233',look:{skin:0,hair:0,style:0,model:'male',hairstyle:'short'}}));
@@ -42,7 +42,7 @@ test('built application visits the Industrial office, atrium and server room and
     await page.goto(base+'/?floor='+encodeURIComponent(floor)+'&name=CollaudoGrafica&x=0&y=0&z=6',{waitUntil:'domcontentloaded'});
     await page.waitForFunction(()=>!!window.__office,undefined,{timeout:30000});
     console.log('Application debug state ready');
-    await page.waitForFunction(id=>window.__office?.store.floor===id&&window.__office.office.desks.size===38,floor,{timeout:60000});
+    await page.waitForFunction(id=>window.__office?.store.floor===id&&window.__office.office.desks.size===38,floor,{timeout:100000});
     const office=await page.evaluate(()=>{
       const {office,store}=window.__office;
       return {boards:Object.values(office.boardMeshes).map(m=>!!m.material.map?.isCanvasTexture),
@@ -53,10 +53,42 @@ test('built application visits the Industrial office, atrium and server room and
     assert.ok(office.boards.every(Boolean)&&office.meeting&&office.sign&&office.whiteboard);
     assert.equal(office.workers,0);assert.equal(office.chiefY,0);
     console.log('Office live bindings verified');
-    for(const id of ['@lobby','@server-room','@roof',floor]){
+    const snapshot=()=>page.evaluate(()=>{
+      const {office,player,world,store,scene}=window.__office;
+      let meshes=0;
+      office.group.traverseVisible(o=>{if(o.isMesh)meshes++;});
+      return {id:store.floor,visible:office.group.visible,attached:office.group.parent===scene,
+        collision:player.colliders===office.colliders&&world().colliders===player.colliders,
+        count:office.colliders.length,desks:office.desks.size,elevator:!!office.elevator,
+        boards:Object.values(office.boardMeshes).every(m=>m.material.map?.isCanvasTexture),
+        meshes,y:player.pos.y,street:player.street};
+    });
+    await page.waitForFunction(()=>window.__office.player.enabled,undefined,{timeout:60000});
+    const initial=await snapshot();
+    assert.ok(initial.meshes>20&&initial.collision&&initial.attached);
+    // Simulate an interrupted landing after the client has sent floor.go.
+    await page.evaluate(f=>{
+      const o=window.__office,send=o.net.send.bind(o.net);
+      o.net.send=m=>{
+        if(m.t==='floor.go'&&m.floor===f){
+          o.player.pos.y=-0.6;o.player.vy=-4;
+          setTimeout(()=>send(m),250);return;
+        }
+        send(m);
+      };
+    },floor);
+    for(const id of ['@lobby',floor,'@server-room',floor,'@roof',floor,'@lobby',floor]){
       await page.evaluate(id=>window.__office.ride(id),id);
-      await page.waitForFunction(id=>window.__office.store.floor===id,id,{timeout:60000});
-      await page.waitForFunction(()=>window.__office.player.enabled,undefined,{timeout:20000});
+      await page.waitForFunction(id=>window.__office.store.floor===id,id,{timeout:100000});
+      await page.waitForFunction(()=>window.__office.player.enabled,undefined,{timeout:60000});
+      if(id===floor){
+        await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
+        const current=await snapshot();
+        assert.ok(current.visible&&current.attached&&current.collision&&current.boards&&current.elevator,JSON.stringify(current));
+        assert.equal(current.count,initial.count);assert.equal(current.desks,initial.desks);
+        assert.ok(Math.abs(current.y)<0.1&&current.street<0&&current.meshes>=initial.meshes*0.9,JSON.stringify(current));
+        await page.evaluate(()=>{const p=window.__office.player;p.view=p.view==='third'?'first':'third';});
+      }else assert.equal((await snapshot()).visible,false);
       console.log('Visited',id);
     }
     const state=await page.evaluate(()=>({floor:window.__office.store.floor,workers:window.__office.store.workers.size,

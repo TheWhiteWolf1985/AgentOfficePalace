@@ -27,7 +27,7 @@ test('real office wings and permanent rooms close the rear while keeping the ope
       const {buildServerRoom}=await import('/src/client/features/server-room/world.ts');
       const {buildRooftop}=await import('/src/client/features/rooftop/world.ts');
       const {createNightParts}=await import('/src/client/world/night.ts');
-      const {stepTo}=await import('/src/client/player/collide.ts');
+      const {stepTo,groundAt}=await import('/src/client/player/collide.ts');
       const {ELEVATOR,ELEVATOR_FRONT,FLOOR}=await import('/src/shared/layout.ts');
       const {Vector3}=await import('/node_modules/three/build/three.module.js');
       const office=buildOffice(),rooms=[['atrium',buildAtrium(createNightParts())],['server',buildServerRoom(createNightParts())],['meeting',buildRooftop(createNightParts())]];
@@ -37,6 +37,9 @@ test('real office wings and permanent rooms close the rear while keeping the ope
         if(!lift.group.getObjectByName('elevator-back-wall'))throw Error(name+': rear geometry missing');
         for(const open of [false,true]){
           lift.setOpen(open);lift.update(1);
+          for(const dx of [-.6,0,.6])for(let z=FLOOR.minZ+.4;z<ELEVATOR_FRONT+(open?.45:-.45);z+=.05){
+            if(groundAt(room.colliders,ELEVATOR.x+dx,z,0)!==0)throw Error(name+': unsupported elevator at '+z);
+          }
           for(const offset of [-.6,0,.6]){
             const body={pos:new Vector3(ELEVATOR.x+offset,0,FLOOR.minZ+.8),colliders:room.colliders,grounded:true,stepOffset:0};
             for(let i=0;i<60;i++)stepTo(body,body.pos.x,body.pos.z-.18);

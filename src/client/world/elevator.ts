@@ -45,6 +45,10 @@ export function buildElevator(height = WALL_HEIGHT, imported?: THREE.Object3D): 
   const maxX = x + width / 2;
   const back = FLOOR.minZ;
   const front = ELEVATOR_FRONT;
+  // The office GLB deliberately leaves the whole shaft out of its floor slabs.
+  // Provide a walkable car and sill independently of door position and room model.
+  const deck: Collider = {minX,maxX,minZ:back,maxZ:front,bottom:-SLAB,top:0};
+  colliders.push(deck);
   const pillar = (width - doorWidth) / 2;
   const half = doorWidth / 2 + 0.02;
   const header = height - doorHeight;
@@ -210,6 +214,7 @@ export function buildElevator(height = WALL_HEIGHT, imported?: THREE.Object3D): 
     group.position.y = y;
     interactable.y = y;
     for (const c of colliders) {
+      if (c === deck) { c.bottom = y - SLAB; c.top = y; continue; }
       c.bottom = y;
       c.top = topOf(y);
     }

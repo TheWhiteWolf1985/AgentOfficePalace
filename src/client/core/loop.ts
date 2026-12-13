@@ -35,7 +35,8 @@ export function installLoop(ctx: Ctx, core: CoreState, parts: Pick<Parts, 'stage
   });
   ctx.ticks.add('pre', watchFrameRate);
   ctx.ticks.add('pre', easeShake);
-  ctx.ticks.add('move', ({ dt }) => ctx.player.update(dt));
+  // Disabling input alone still integrates gravity against the departing room.
+  ctx.ticks.add('move', ({ dt }) => { if (!core.trip) ctx.player.update(dt); });
   ctx.ticks.add('me', moveMe);
   ctx.ticks.add('me', listen);
   ctx.ticks.add('me', tellWhereYouAre);
