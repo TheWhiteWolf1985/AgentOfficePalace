@@ -20,6 +20,7 @@ export interface PortableProfile {
   repository:'manual';
   publication:'none'|'tracker-default-branch'|'verified-git-target';
   roles:Record<string,'chief'|'writer'|'analyst'|'editor'>;
+  instance?: { model:string|null; effort:string|null; templates:Record<string,string> };
   sharedLogin:Record<string,boolean>;
   policy: {
     id:string; revision:number; guidance:string; required:readonly ['analysis','editing'];

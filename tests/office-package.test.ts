@@ -146,7 +146,7 @@ test('export materializes the resolved legacy appearance without exposing source
 });
 test('HTTP admin/origin/type gates; real export to validator and aborted requests preserve data and service', async t => {
   const f = fixture(t); let admin = false;
-  const ctx = { cfg: { dataDir: f.data, trustProxy: false }, meOf: () => ({ admin }), floors: new Map([['docs', { workers: { officeDefault: { provider: 'codex' } } }]]) } as unknown as Ctx;
+  const ctx = { prompts:{state:()=>({custom:{'issue.work':{text:'Scrivi {{title}}',by:'private-author',at:34}}})}, cfg: { dataDir: f.data, trustProxy: false }, meOf: () => ({ admin }), floors: new Map([['docs', { workers: { officeDefault: { provider: 'codex' } } }]]) } as unknown as Ctx;
   const server = http.createServer((req, res) => {
     const url = new URL(req.url!, 'http://localhost'); void officePackagesRoute.handle(ctx, { req, res, session: {}, url, path: url.pathname });
   }); server.listen(0, '127.0.0.1'); await once(server, 'listening');
@@ -166,6 +166,12 @@ test('HTTP admin/origin/type gates; real export to validator and aborted request
   assert.equal((await send('validate', new Uint8Array(), origin, 'text/plain')).status, 415);
   const before = readFileSync(f.database), exported = await send('export?floor=docs'); assert.equal(exported.status, 200);
   const zip = new Uint8Array(await exported.arrayBuffer()); assert.equal((await send('validate', zip)).status, 200);
+  const snapshot=validateOfficePackage(Buffer.from(zip)).office;
+  assert.deepEqual(snapshot.profile!.instance,{model:null,effort:null,templates:{'issue.work':'Scrivi {{title}}'}});
+  for(const key of ['token','origin','login','server','target']){
+    const bad=structuredClone(snapshot);Object.assign(bad.profile!.instance!,{[key]:'test'});
+    assert.throws(()=>createOfficePackage(bad,source));
+  }
   assert.equal((await send('validate', zip.slice(0, 70))).status, 400);
   assert.equal((await send('validate', new Uint8Array(OFFICE_PACKAGE_MAX_BYTES + 1))).status, 413);
   for (const length of [1, Math.floor(zip.length / 2)]) {

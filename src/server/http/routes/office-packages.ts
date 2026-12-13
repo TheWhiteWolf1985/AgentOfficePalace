@@ -24,7 +24,7 @@ export const officePackagesRoute: Route = {
         if(req.aborted || res.destroyed) return;
         packageCheck(body && typeof body==='object' && !Array.isArray(body),'IMPORT_INVALID','Richiesta non valida');
         const importer=officeImporter(ctx);
-        if(path.endsWith('/operations')) return send(res,200,body.id?importer.status(body.id):importer.list());
+        if(path.endsWith('/operations')) return send(res,200,body.settings===true?importer.importedSettings(body.id):body.id?importer.status(body.id):importer.list());
         if(path.endsWith('/cancel')) return send(res,200,importer.cancel(body.id));
         if(path.endsWith('/recover')) return send(res,202,importer.retry(body.id));
         packageCheck(Object.keys(body).every(k=>['id','packageBase64','options','confirmation'].includes(k))
@@ -39,7 +39,7 @@ export const officePackagesRoute: Route = {
         if (!/^[a-z0-9-]{1,40}$/.test(id)) return send(res, 400, { error: 'Identificativo ufficio non valido' });
         const floor = ctx.floors.get(id);
         if (!floor) return send(res, 404, { error: 'Ufficio non trovato' });
-        const bytes = exportOfficePackage(ctx.cfg.dataDir, id, floor.workers.officeDefault);
+        const bytes = exportOfficePackage(ctx.cfg.dataDir, id, floor.workers.officeDefault,undefined,ctx.prompts.state().custom);
         if (req.aborted || res.destroyed) return;
         res.writeHead(200, { 'content-type': 'application/zip', 'content-length': bytes.length,
           'content-disposition': `attachment; filename="office-${id}.zip"`, 'x-content-type-options': 'nosniff' });

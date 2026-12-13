@@ -92,6 +92,17 @@ export function officeImportControls(file: HTMLInputElement, saved: () => boolea
       const stage=job.stage.startsWith('agent-')?t('Agent identities configured')+' · '+job.stage.slice(6):stages[job.stage];
       const row=h('div.connection-card',{},h('strong',{},job.officeName),h('p',{},t(job.state)+(stage?' · '+stage:'')),
         h('p.setting-note',{},job.message??''),...job.remaining.map(text=>h('p.setting-note',{},text)));
+      if(job.state==='completed'){
+        const details=h('details',{},h('summary',{},'Configurazione di origine e istruzioni importate'));
+        const data=h('pre',{style:'white-space:pre-wrap;overflow-wrap:anywhere;max-height:24rem;overflow:auto'});
+        details.append(h('p.setting-note',{},'Fotografia dell’importazione. Policy, modelli di testo globali e destinazioni richiedono verifica locale.'),data);
+        details.ontoggle=async()=>{
+          if(!details.open||data.textContent)return;
+          try{data.textContent=JSON.stringify(await request('operations',{id:job.id,settings:true}),null,2);}
+          catch(e){message.textContent=(e as Error).message;}
+        };
+        row.append(details);
+      }
       if(['queued','running'].includes(job.state)) row.append(button(t('Cancel import'),async()=>{
         try{await request('cancel',{id:job.id});await refresh(job.id);}catch(e){message.textContent=(e as Error).message;}
       }));

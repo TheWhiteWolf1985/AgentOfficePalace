@@ -385,6 +385,9 @@ test('unbound import retains prompts and policy without provisioning, binding or
   importer.start(bytes,id,input,p.confirmation,'admin');
   const job=await importer.wait(id);assert.equal(job.state,'completed');assert.equal(job.repository,undefined);
   assert.deepEqual(readPortableOffice(f.data,job.floorId!,{provider:'codex'}),o);
+  const settings=importer.importedSettings(id);
+  assert.deepEqual(settings.profile,o.profile);
+  assert.deepEqual(settings.agents.map(a=>a.id),readImports(f.data)[0].workerIds);
   assert.equal(f.calls.length,0);assert.deepEqual(f.store.snapshot().bindings,[]);
   const original=process.env.AGENT_OFFICE_REQUESTS_CONFIG, config=path.join(f.data,'test-profile.json'),executionFile=path.join(f.data,'test-roles.json');
   const journal=readImports(f.data)[0];

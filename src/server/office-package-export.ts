@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, lstatSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { AgentChoice } from '../shared/protocol.js';
+import type { AgentChoice, PromptsState } from '../shared/protocol.js';
 import { agentAppearanceForId } from '../shared/agent-appearance.js';
 import type { ForgeRole } from '../shared/forgejo-agent.js';
 import type { PackageSource, PortableAgent, PortableOffice, PortableValue } from '../shared/office-package.js';
@@ -61,7 +61,7 @@ export function readPortableOfficeSnapshot(db: Database.Database, officeId: stri
 }
 
 /** A read-only, short SQLite snapshot. No migration, manager, credential store or runtime is opened. */
-export function readPortableOffice(dataDir: string, officeId: string, defaults: AgentChoice): PortableOffice {
+export function readPortableOffice(dataDir: string, officeId: string, defaults: AgentChoice, custom?:PromptsState['custom']): PortableOffice {
   const file = path.join(dataDir, CONFIGURATION_DATABASE);
   packageCheck(existsSync(file) && !lstatSync(file).isSymbolicLink() && lstatSync(file).isFile(), 'STORAGE_UNAVAILABLE', 'Database di configurazione non disponibile');
   const db = new Database(file, { readonly: true, fileMustExist: true, timeout: 5000 });
@@ -70,10 +70,10 @@ export function readPortableOffice(dataDir: string, officeId: string, defaults: 
     packageCheck(db.pragma('user_version', { simple: true }) === CONFIGURATION_SCHEMA, 'STORAGE_INCOMPATIBLE', 'Schema della configurazione non supportato');
     return db.transaction(() => {
       const office=readPortableOfficeSnapshot(db,officeId,defaults);
-      return validatePortableOffice({...office,formatVersion:2,profile:portableProfile(db,dataDir,officeId,office.agents)});
+      return validatePortableOffice({...office,formatVersion:2,profile:portableProfile(db,dataDir,officeId,office.agents,defaults,custom)});
     }).deferred();
   } finally { db.close(); }
 }
-export function exportOfficePackage(dataDir: string, officeId: string, defaults: AgentChoice, source = officePackageSource()): Buffer {
-  return createOfficePackage(readPortableOffice(dataDir, officeId, defaults), source);
+export function exportOfficePackage(dataDir: string, officeId: string, defaults: AgentChoice, source = officePackageSource(), custom?:PromptsState['custom']): Buffer {
+  return createOfficePackage(readPortableOffice(dataDir, officeId, defaults, custom), source);
 }

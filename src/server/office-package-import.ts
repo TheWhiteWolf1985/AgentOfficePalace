@@ -69,6 +69,13 @@ export class OfficeImporter {
       ...(j.state==='completed' && {floorId:j.floor.id,repository:j.floor.repo,workspace:j.floor.dir}),message:j.message,remaining:j.remaining };
   }
   list() { return this.jobs().sort((a,b)=>Number(unfinishedImport(b))-Number(unfinishedImport(a))||b.createdAt-a.createdAt).map(j=>this.view(j)); }
+  importedSettings(id:unknown) {
+    const j=this.job(id);
+    check(j.state==='completed','Importazione non completata');
+    return {profile:j.definition.profile??null,agents:j.definition.agents.map((a,i)=>({
+      key:a.key,id:j.workerIds[i],name:a.name,initialInstructions:a.initialInstructions
+    }))};
+  }
   status(id: unknown) { return this.view(this.job(id)); }
   activity() { return new Set([...this.active.keys(),...this.jobs().filter(j=>['queued','running','rolling-back'].includes(j.state)).map(j=>j.id)]).size; }
 

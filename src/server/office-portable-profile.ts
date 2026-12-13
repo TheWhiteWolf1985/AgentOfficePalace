@@ -1,6 +1,9 @@
 import type Database from 'better-sqlite3';
 import { lstatSync, readFileSync } from 'node:fs';
 import type { PortableProfile, PortableAgent } from '../shared/office-package.js';
+import { savedEffort, savedModel } from '../shared/providers.js';
+import { isPromptId, PROMPT_MAX } from '../shared/prompts.js';
+import type { AgentChoice, PromptsState } from '../shared/protocol.js';
 import { readImports } from './office-import-journal.js';
 import { packageCheck } from './office-package-zip.js';
 import { approvedPolicy } from './requests/policy.js';
@@ -14,7 +17,14 @@ function record(v:unknown):asserts v is Record<string,unknown>{
 }
 export function validateProfile(v:unknown, agents:PortableAgent[]):asserts v is PortableProfile {
   record(v);
-  valid(Object.keys(v).sort().join(' ')==='contract mode policy publication repository roles runtime sharedLogin');
+  if(Object.hasOwn(v,'instance')){
+    const i=v.instance;record(i);record(i.templates);
+    valid(Object.keys(i).sort().join(' ')==='effort model templates');
+    valid(i.model===null||(typeof i.model==='string'&&savedModel('codex',i.model)===i.model));
+    valid(i.effort===null||(typeof i.effort==='string'&&savedEffort('codex',i.effort)===i.effort));
+    for(const [id,t] of Object.entries(i.templates))valid(isPromptId(id)&&typeof t==='string'&&t.length<=PROMPT_MAX);
+  }
+  valid(Object.keys(v).filter(k=>k!=='instance').sort().join(' ')==='contract mode policy publication repository roles runtime sharedLogin');
   valid(v.runtime==='codex-docker'&&v.contract===1&&v.repository==='manual');
   const keys=new Map(agents.map(a=>[a.key,a]));
   record(v.roles);record(v.sharedLogin);
@@ -42,13 +52,18 @@ function json(file:string){
   return JSON.parse(readFileSync(file,'utf8'));
 }
 /** Map real worker IDs onto archive-local keys, never copy a configuration object. */
-export function portableProfile(db:Database.Database,dataDir:string,id:string,agents:PortableAgent[]){
+export function portableProfile(db:Database.Database,dataDir:string,id:string,agents:PortableAgent[],defaults:AgentChoice,custom?:PromptsState['custom']){
   const rows=db.prepare(`SELECT a.id,c.shared_login FROM agents a JOIN agent_containers c ON a.id=c.agent_id
     WHERE a.office_id=? AND a.tenure='permanent' AND a.kind='agent' ORDER BY a.position,a.id`).all(id) as {id:string;shared_login:number}[];
   valid(rows.length===agents.length);
   const map=new Map(rows.map((r,i)=>[r.id,agents[i].key]));
   const profile:PortableProfile={runtime:'codex-docker',contract:1,mode:'unmanaged',publication:'none',repository:'manual',
     roles:{},sharedLogin:Object.fromEntries(rows.map((r,i)=>[agents[i].key,!!r.shared_login])),policy:null};
+  if(custom){
+    const codex=defaults.provider==='codex'?defaults:undefined;
+    profile.instance={model:codex?.model??null,effort:codex?.effort??null,
+      templates:Object.fromEntries(Object.entries(custom).flatMap(([key,value])=>value?[[key,value.text]]:[]))};
+  }
   const source=process.env.AGENT_OFFICE_REQUESTS_CONFIG;
   const cfg=source?json(source):undefined;
   const binding:OfficeBinding|undefined=cfg?.offices.find((o:OfficeBinding)=>o.id===id);
@@ -72,6 +87,7 @@ export function portableProfile(db:Database.Database,dataDir:string,id:string,ag
     const j=readImports(dataDir).find(j=>j.floor.id===id&&j.state==='completed');
     const saved=j?.definition.profile;
     if(j&&saved){
+      if(saved.instance)profile.instance=saved.instance;
       profile.mode=saved.mode;profile.publication=saved.publication;profile.policy=saved.policy;
       j.workerIds.forEach((worker,i)=>{
         const key=map.get(worker),role=saved.roles[j.definition.agents[i].key];
