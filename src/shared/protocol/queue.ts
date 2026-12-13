@@ -38,7 +38,12 @@ export interface QueueTask {
   pr?: { number: number; url: string; state: string; title: string };
 }
 
+export interface ControlledTask {
+  number?:number;title?:string;phase:string;revision:number;sequence:number;at:number;lastEvent:string;attempt:number;sha:string|null;
+  pr:number|null;chief:string|null;assigned:{id:string;role:string}[];reviews:{stage:string;required:number;actors:string[]}[];waitingFor:string|number|null;
+}
 export interface QueueState {
+  controlled?: ControlledTask[];
   tasks: QueueTask[];
   /** How many workers the queue may keep busy at once; 0 pauses it. */
   maxWorkers: number;

@@ -14,7 +14,7 @@ before(async()=>{
 });
 after(async()=>{await browser?.close();await vite?.close();if(cache)await rm(cache,{recursive:true,force:true});});
 const preview=body=>({packageSha256:'a'.repeat(64),confirmation:'preview-'+body.id,officeName:body.options?.officeName??'Documenti',
-  repository:'uffici/Uff_import',workspace:'/projects/import/workspace',warnings:[],agents:[{key:'agent-1',originalName:'Pixel',
+  profile:{mode:'controlled',policy:{guidance:'Approved office rules'}},prompts:{'agent-1':'Synthetic role'},repository:body.options?.createPrivateRepository?'uffici/Uff_import':'',workspace:'/projects/import/workspace',warnings:[],agents:[{key:'agent-1',originalName:'Pixel',
     name:body.options?.agentNames?.['agent-1']??'Pixel',role:'operator',deskId:'desk-1',model:'gpt-6.1-terra',effort:'high',modelSource:'explicit',effortSource:'explicit'}]});
 async function open(t,handler){
   const page=await browser.newPage();t.after(()=>page.close());
@@ -43,6 +43,9 @@ test('a stale preview preserves newer names and requires confirmation of their r
     throw Error('Unexpected '+action);
   });
   await check(page).click();await page.getByLabel('Imported office name',{exact:true}).waitFor();
+  assert.equal(await page.getByRole('checkbox').first().isChecked(),false);
+  assert.match(await page.locator('body').textContent(),/Approved office rules/);
+  assert.match(await page.locator('body').textContent(),/Synthetic role/);
   await page.getByLabel('Imported office name',{exact:true}).fill('First edit');await check(page).click();await pending;
   await page.getByLabel('Imported office name',{exact:true}).fill('Keep latest office');
   await page.getByLabel('Imported agent name · Pixel',{exact:true}).fill('Keep latest Pixel');

@@ -1,3 +1,4 @@
+import { phaseLabel } from '../../ui/request-phases';
 import { t as uiText } from '../../../shared/i18n';
 import * as THREE from 'three';
 import type { GhIssue, GhPull, GhState, QueueState, QueueTask, ServiceInfo, WorkerInfo } from '../../../shared/protocol';
@@ -294,6 +295,8 @@ export class QueueBoardTexture {
     const queued = state.tasks.filter((t) => t.status === 'queued');
     const done = state.tasks.filter((t) => t.status === 'done').slice(-3).reverse();
     const rows = [
+      ...(state.controlled??[]).map(t=>({icon:'📄',text:[t.number?'#'+t.number:'MCP',t.title??'Incarico', '· rev. '+t.revision].join(' '),
+        side:phaseLabel(t.phase),color:t.phase==='blocked'?'#ad3621':'#214e83'})),
       ...running.map((t) => {
         const w = t.workerId ? workers.get(t.workerId) : undefined;
         const st = { starting: 'starting', idle: 'ready', working: 'working', needs_input: uiText('needs input ✋'), done: 'done', exited: 'stopped', offline: 'asleep' }[w?.status ?? 'working'];
@@ -307,7 +310,7 @@ export class QueueBoardTexture {
         color: '#8a8f98',
       })),
     ];
-    const summary = state.maxWorkers === 0 ? 'paused' : uiText`${running.length} working · ${queued.length} waiting · up to ${state.maxWorkers} at once`;
+    const summary = state.controlled ? 'Incarichi controllati · '+state.controlled.length : state.maxWorkers === 0 ? 'paused' : uiText`${running.length} working · ${queued.length} waiting · up to ${state.maxWorkers} at once`;
     const key = JSON.stringify([rows, summary]);
     if (key === this.drawn) return;
     this.drawn = key;
@@ -351,10 +354,10 @@ export class QueueBoardTexture {
       g.textAlign = 'center';
       g.fillStyle = '#2b2d42';
       g.font = `900 50px ${font}`;
-      g.fillText(uiText('Nothing queued'), W / 2, H / 2 - 10);
+      g.fillText(state.controlled?'Nessun incarico visibile':uiText('Nothing queued'), W / 2, H / 2 - 10);
       g.fillStyle = '#6b7280';
       g.font = `700 30px ${font}`;
-      g.fillText(uiText('Add issues from the 📌 Issues board, or press E here'), W / 2, H / 2 + 44);
+      g.fillText(state.controlled?'Solo lettura':uiText('Add issues from the 📌 Issues board, or press E here'), W / 2, H / 2 + 44);
       g.textAlign = 'left';
       this.texture.needsUpdate = true;
       return;

@@ -1,3 +1,4 @@
+import { phaseLabel } from './request-phases';
 import { t as uiText } from '../../shared/i18n';
 import './queue.css';
 import type { AgentProvider, QueueTask, Usage } from '../../shared/protocol';
@@ -158,6 +159,22 @@ export function openQueue(net: Net, actions: QueueActions) {
   const floor = store.floor;
   const render = () => {
     if (store.floor !== floor) return;
+    const rows=store.queue.controlled;
+    if(rows){
+      form.hidden=limit.hidden=true;
+      form.style.display=limit.style.display='none';
+      el.querySelector('footer')!.textContent='Registro dell’ufficio · sola lettura · fino a 50 incarichi recenti. Stato registrato, senza interrogare Forgejo.';
+      const name=(id:string)=>store.workers.get(id)?.name??id;
+      list.replaceChildren(...rows.map(t=>h('section',{},
+        h('h3',{},[t.number?'#'+t.number:'Incarico',t.title,phaseLabel(t.phase)].filter(Boolean).join(' · ')),
+        h('p',{},['Rev. '+t.revision,'Tentativo '+t.attempt,t.pr?'PR #'+t.pr:'',t.sha?.slice(0,12),new Date(t.at).toLocaleString(),t.lastEvent].filter(Boolean).join(' · ')),
+        h('p',{},'Capo: '+(t.chief?name(t.chief):'in attesa')+' · Delegati: '+(t.assigned.map(d=>name(d.id)).join(', ')||'—')),
+        ...t.reviews.map(s=>h('div',{},phaseLabel(s.stage)+' · '+s.actors.length+'/'+s.required+' attestazioni · '+(s.actors.map(name).join(', ')||'—'))),
+        t.waitingFor?h('p.note',{},typeof t.waitingFor==='number'?'Attestazioni mancanti: '+t.waitingFor:t.waitingFor):null
+      )));
+      if(!rows.length)list.textContent='Nessun incarico visibile per questo accesso.';
+      return;
+    }
     const key = Array.from(store.workers.keys()).join('|');
     if (key !== rosterKey) {
       rosterKey = key;

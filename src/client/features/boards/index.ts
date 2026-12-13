@@ -140,7 +140,7 @@ export function installBoards(ctx: Ctx, deps: BoardsDeps) {
   ctx.interactions.define('queue', {
     reach: 9,
     hint: () => {
-      const n = store.queue.tasks.filter((t) => t.status !== 'done').length;
+      const n = store.queue.controlled?.length ?? store.queue.tasks.filter((t) => t.status !== 'done').length;
       return { k: String(n), parts: [hintTitle(uiText`📋 Task queue${n ? ` · ${n}` : ''}`), key('E', uiText('Open'))] };
     },
     use: onE(() => deps.showQueue()),
