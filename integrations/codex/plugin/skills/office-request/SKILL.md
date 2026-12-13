@@ -7,6 +7,10 @@ Use the connected `office_*` requester tools. Verify `office_identity` against t
 
 For an authorized submission, agree observable success criteria, retain the returned request ID, and use one stable idempotency key for retries of that exact command. A changed command needs an explicit new key or revision; a conflict or uncertain result is not permission to submit a duplicate. Link an existing issue only when the user selected it and Office grants that action.
 
+Use 1–20 criteria, each up to 500 Unicode code points. Validation errors identify zero-based indexes. When the tool schema lists sources and the policy supports document publication, declare up to 20 relevant Markdown references as {file,required}. Use repository-relative paths only. Never include credentials. If an indispensable reference is unavailable, report the request ID to the user for integration by the chief.
+
+For servers exposing progress, report phase, revision, commit, last significant event time, outstanding reviews, rework and source limitations. Delegation and attestation are distinct. A verified publication can still await delivery or issue closure.
+
 Read progress and delivery through the request ID. Distinguish a durable receipt, chief intake, technical execution, observed tracker state and attested delivery. Report the actual artifacts, revisions, evidence and unresolved limits. An agent turn ending or an issue closing does not prove delivery.
 
 For a delivered multi-file change set, `office_delivery` lists the approved manifest and publication receipt. Retrieve only listed files using its optional `file` and byte `offset`, follow `next` until null, concatenate decoded base64 bytes and verify total size/SHA256 against the manifest before using or saving the result. Do not fetch arbitrary source paths or invent a provider URL. Discovery tells you which profile the instance supports; a legacy single-file profile is not a physical publication service.

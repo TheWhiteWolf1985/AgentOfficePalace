@@ -109,7 +109,8 @@ jobs:
       - name: Include generic Codex plugin and qualification report
         run: |
           python3 -B tests/codex-plugin-pack.test.py
-          python3 scripts/pack-codex-plugin.py delivery/agent-office-plugin-0.1.1-generic.zip
+          plugin="$(jq -er .version integrations/codex/plugin/.codex-plugin/plugin.json)"
+          python3 scripts/pack-codex-plugin.py "delivery/agent-office-plugin-${plugin}-generic.zip"
           cp docs/documentation-production.md delivery/
           python3 - <<'PY'
           from pathlib import Path
