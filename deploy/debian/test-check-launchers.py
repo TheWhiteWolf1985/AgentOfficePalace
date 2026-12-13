@@ -39,8 +39,10 @@ class ArchiveTest(unittest.TestCase):
                 checker.check(self.archive({name: (b'#!/usr/bin/env node\r\nexit;\r\n', checker.MODES[name])}))
 
     def test_missing_executable_bit_is_rejected(self):
-        with self.assertRaisesRegex(ValueError, 'mode'):
-            checker.check(self.archive({'bin/office-queue.js': (b'#!/usr/bin/env node\n', 0o644)}))
+        for name, mode in checker.MODES.items():
+            if mode == 0o755:
+                with self.subTest(name=name), self.assertRaisesRegex(ValueError, 'mode'):
+                    checker.check(self.archive({name: (b'#!/usr/bin/env node\n', 0o644)}))
 
     def test_crlf_shell_helper_anywhere_in_archive_is_rejected(self):
         with self.assertRaisesRegex(ValueError, 'Nonportable'):
