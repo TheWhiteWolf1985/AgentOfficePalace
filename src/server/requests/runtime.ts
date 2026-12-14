@@ -1,3 +1,4 @@
+import { OfficeValidators } from './validators.js';
 import { existsSync, lstatSync, readFileSync, mkdirSync, chmodSync } from 'node:fs';
 import path from 'node:path';
 import type { OfficeBinding } from './contract.js';
@@ -95,7 +96,7 @@ export async function startRequestRuntime(dataDir:string, officeExists:(b:Office
     };
     if(controlled)identities();
     const gates=controlled?{providerFence:true,providerGuards:true,allIngresses:true,recovery:true,policyMapping:true,distribution:true}:CLOSED_GATES;
-    const documentFlow=documents?new DocumentWorkflow(store!,provider as DocumentProvider,binding,config.instance,blobs!,publisher!):undefined;
+    const documentFlow=documents?new DocumentWorkflow(store!,provider as DocumentProvider,binding,config.instance,blobs!,publisher!,Date.now,new OfficeValidators(dataDir,store!,documentGit!)):undefined;
     const service=new OfficeRequests(config.instance,authority,bindings,provider,store,gates,Date.now,officePackageSource(),documentFlow?()=>documentFlow:undefined);
     const executors=controlled?new RequestExecutors(store!,bindings,id=>service.workflow(id),identities,currentWorker!,row=>authority.receipt(row)):undefined;
     if(fence){

@@ -90,7 +90,7 @@ test('internal controlled tools expose no repository or connector bypass; peer d
   people[1].revoked=true;await assert.rejects(executions.peer('documents',r.id,'chief','writer'),/FORBIDDEN/);
   const io={env:{AGENT_OFFICE_HOOK_SOCKET:'fixture',AGENT_OFFICE_CONTROLLED_REQUESTS:'1'},fetch:()=>{throw Error('Unexpected connector call');}};
   const tools=await handleMcp({jsonrpc:'2.0',id:1,method:'tools/list'},io);
-  assert.deepEqual(tools.result.tools.map((tool:any)=>tool.name),['list_workers','tell_worker','office_request']);
+  assert.deepEqual(tools.result.tools.map((tool:any)=>tool.name),['list_workers','tell_worker','office_request','list_validators','describe_validator','run_validator']);
   const tell=tools.result.tools[1];assert(tell.inputSchema.required.includes('officeRequest'));
   const rejected=await handleMcp({jsonrpc:'2.0',id:2,method:'tools/call',params:{name:'use_office_tool',arguments:{name:'canva'}}},io);
   assert.equal(rejected.error.code,-32602);

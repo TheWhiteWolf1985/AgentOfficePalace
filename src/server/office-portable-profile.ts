@@ -1,3 +1,5 @@
+import { validSettings } from '../shared/validators.js';
+import { settings } from './requests/validator-settings.js';
 import type Database from 'better-sqlite3';
 import { lstatSync, readFileSync } from 'node:fs';
 import type { PortableProfile, PortableAgent } from '../shared/office-package.js';
@@ -24,7 +26,8 @@ export function validateProfile(v:unknown, agents:PortableAgent[]):asserts v is 
     valid(i.effort===null||(typeof i.effort==='string'&&savedEffort('codex',i.effort)===i.effort));
     for(const [id,t] of Object.entries(i.templates))valid(isPromptId(id)&&typeof t==='string'&&t.length<=PROMPT_MAX);
   }
-  valid(Object.keys(v).filter(k=>k!=='instance').sort().join(' ')==='contract mode policy publication repository roles runtime sharedLogin');
+  if(Object.hasOwn(v,'validators'))valid(validSettings(v.validators));
+  valid(Object.keys(v).filter(k=>k!=='instance'&&k!=='validators').sort().join(' ')==='contract mode policy publication repository roles runtime sharedLogin');
   valid(v.runtime==='codex-docker'&&v.contract===1&&v.repository==='manual');
   const keys=new Map(agents.map(a=>[a.key,a]));
   record(v.roles);record(v.sharedLogin);
@@ -87,6 +90,7 @@ export function portableProfile(db:Database.Database,dataDir:string,id:string,ag
     const j=readImports(dataDir).find(j=>j.floor.id===id&&j.state==='completed');
     const saved=j?.definition.profile;
     if(j&&saved){
+      if(saved.validators)profile.validators=saved.validators;
       if(saved.instance)profile.instance=saved.instance;
       profile.mode=saved.mode;profile.publication=saved.publication;profile.policy=saved.policy;
       j.workerIds.forEach((worker,i)=>{
@@ -95,6 +99,8 @@ export function portableProfile(db:Database.Database,dataDir:string,id:string,ag
       });
     }
   }
+  const configured=settings(dataDir,id);
+  if(configured)profile.validators=configured;
   validateProfile(profile,agents);
   return profile;
 }

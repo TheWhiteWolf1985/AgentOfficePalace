@@ -1,4 +1,5 @@
 import { check, fields, type ChangeSet, type ChangedFile, type DocumentationPolicy, type OfficeBinding } from './contract.js';
+import { REGISTRY, REGISTRY_LIMIT } from './wiki-metadata.js';
 import { canonical, fingerprint } from './security.js';
 
 export const CHANGE_LIMITS=Object.freeze({files:32,fileBytes:1_048_576,totalBytes:4_194_304,chunkBytes:24_576});
@@ -33,14 +34,17 @@ export function documentation(binding:OfficeBinding) {
     check(Number.isSafeInteger(p[name])&&p[name]>0&&p[name]<=maximum,'INVALID_CHANGE_LIMIT',409);
   return p;
 }
-export function changeFiles(binding:OfficeBinding,files:ChangedFile[]) {
+export function changeFiles(binding:OfficeBinding,files:ChangedFile[],derived=false) {
   const p=documentation(binding);check(Array.isArray(files)&&files.length>0&&files.length<=p.maxFiles,'CHANGESET_FILE_LIMIT',409);
   const names=new Set<string>();let total=0;
   for(const f of files){
-    fields(f as unknown as Record<string,unknown>,['path','operation','before','after','bytes']);documentAllowed(p,f.path);
+    fields(f as unknown as Record<string,unknown>,['path','operation','before','after','bytes']);
+    const registry=derived&&f.path===REGISTRY;
+    if(registry)check(f.operation==='update'&&files.length>1,'INVALID_REGISTRY_CHANGE',409);
+    else documentAllowed(p,f.path);
     check(!names.has(f.path.toLowerCase()),'DUPLICATE_DOCUMENT_PATH',409);names.add(f.path.toLowerCase());
     check((f.operation==='create'&&f.before===null||f.operation==='update'&&typeof f.before==='string'&&digest.test(f.before))&&
-      digest.test(f.after)&&Number.isSafeInteger(f.bytes)&&f.bytes>=0&&f.bytes<=p.maxFileBytes,'INVALID_CHANGED_FILE',409);
+      digest.test(f.after)&&Number.isSafeInteger(f.bytes)&&f.bytes>=0&&f.bytes<=(registry?REGISTRY_LIMIT:p.maxFileBytes),'INVALID_CHANGED_FILE',409);
     total+=f.bytes;
   }
   check(total<=p.maxTotalBytes,'CHANGESET_BYTE_LIMIT',409);
@@ -51,6 +55,6 @@ export function changeDigest(base:string,files:ChangedFile[]) {
 }
 export function verifiedChanges(binding:OfficeBinding,value:ChangeSet) {
   check(value?.version===1&&gitSha(value.base)&&gitSha(value.sha),'INVALID_CHANGESET',409);
-  const files=changeFiles(binding,value.files);
+  const files=changeFiles(binding,value.files,true);
   check(canonical(files)===canonical(value.files)&&changeDigest(value.base,files)===value.digest,'CHANGESET_DIGEST_MISMATCH',409);return value;
 }

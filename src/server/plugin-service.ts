@@ -22,7 +22,7 @@ function directory() {
 export async function pluginImageTag(source: string) {
   const digest = createHash('sha256');
   for (const file of (await readdir(source, { recursive: true })).sort()) {
-    if (file === 'Dockerfile' || file.endsWith('.mjs') || file.startsWith('skills/')) {
+    if (file === 'Dockerfile' || file.endsWith('.mjs') || file.startsWith('skills/') || file.startsWith('validators/')) {
       const full = path.join(source, file);
       const st = await lstat(full);
       if (st.isDirectory()) continue;

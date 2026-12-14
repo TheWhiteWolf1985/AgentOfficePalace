@@ -29,6 +29,42 @@ class TargetTests(unittest.TestCase):
         if args[:3]==['fetch','--no-tags','origin']:args=['fetch','--no-tags',str(self.remote),*args[3:]]
         return module['git'](repo,args,env,limit)
     def receiver(self):return Receiver(self.cfg,self.runner)
+    def test_only_derived_registry_backlinks_can_be_published(self):
+        registry = module['REGISTRY']
+        name = 'pages/old.md'
+        data = {'sources': [{'id':'src','pages':[],'history':[1]}]}
+        encode = lambda: (json.dumps(data,ensure_ascii=False,indent=2)+'\n').encode()
+        before = encode()
+        path = self.seed/registry
+        path.parent.mkdir(parents=True)
+        path.write_bytes(before)
+        self.commit()
+        self.git('-C',str(self.checkout),'fetch',str(self.remote),'main')
+        self.git('-C',str(self.checkout),'merge','--ff-only','FETCH_HEAD')
+        self.base = self.merge
+        page = b'---\ntipo: "registro"\nfonti: ["src"]\n---\n'
+        (self.seed/name).write_bytes(page)
+        data['sources'][0]['pages'] = [name]
+        def prepare():
+            path.write_bytes(encode())
+            self.commit()
+            files = [dict(path=p,operation='update',before=digest(old),after=digest(new),bytes=len(new))
+                     for p,old,new in [(registry,before,encode()), (name,b'# New\n',page)]]
+            self.job.update(merge=self.merge,base=self.base,files=files,changeSet=digest(dict(version=1,base=self.base,files=files)))
+        prepare()
+        with self.assertRaises(Closed):
+            self.receiver().apply('publish',self.job)
+        self.cfg['wikiBacklinks']=True
+        data['sources'][0]['history'] = []
+        prepare()
+        with self.assertRaisesRegex(Closed,'INVALID_SOURCE_BACKLINKS'):
+            self.receiver().apply('publish',self.job)
+        self.assertEqual((self.checkout/registry).read_bytes(),before)
+        data['sources'][0]['history'] = [1]
+        prepare()
+        receipt=self.receiver().apply('publish',self.job)
+        self.assertEqual(receipt,self.receiver().apply('verify',self.job))
+        self.assertEqual((self.checkout/registry).read_bytes(),encode())
     def test_receipt_replay_verify_and_remote_advancement(self):
         r=self.receiver();receipt=r.apply('publish',self.job);self.assertEqual(receipt['merge'],self.merge);self.assertEqual(receipt['digest'],digest({k:v for k,v in receipt.items()if k!='digest'}));self.assertEqual(receipt,r.apply('publish',self.job));self.assertEqual(receipt,r.apply('verify',self.job))
         (self.seed/'pages/later.md').write_text('# Later\n');self.commit()

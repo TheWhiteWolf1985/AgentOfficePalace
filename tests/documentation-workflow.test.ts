@@ -145,6 +145,12 @@ test('changed multi-file SHA invalidates all reviews and clarification recovers 
   const close=f.providerV2.closePr.bind(f.providerV2);let lose=true;f.providerV2.closePr=async(...args)=>{await close(...args);if(lose){lose=false;throw Error('CLOSE_RESPONSE_LOST');}};
   await assert.rejects(f.flow.revise(id,f.store.get(id)!.sequence,f.actor('chief')),/CLOSE_RESPONSE_LOST/);await f.flow.recover(id,who=>f.actor(who));
   r=f.store.get(id)!;assert.equal(r.revision,2);assert.equal(r.attempt,2);assert.equal(r.execution,'working');assert.equal(r.changes,undefined);assert.equal(r.pr,undefined);assert.equal(r.approvals.length,0);assert.equal(f.provider.prs[0].state,'closed');assert.equal(f.provider.issues.length,1);
+  const proof=JSON.parse((f.store.db.prepare("SELECT payload FROM events WHERE kind='revised-document-proof'").get() as any).payload);
+  f.providerV2.git.read=async()=>Buffer.from('# Second\n');
+  await assert.rejects(f.flow.restage(id,r.sequence,f.actor('editor-1'),proof.changes.sha,'retry'),/FORBIDDEN/);
+  await assert.rejects(f.flow.restage(id,r.sequence,f.actor('chief'),old,'retry'),/NO_PREVIOUS_CHANGESET/);
+  const staged=await f.flow.restage(id,r.sequence,f.actor('chief'),proof.changes.sha,'retry');
+  assert.deepEqual(staged.approvals,[]);assert.equal(staged.pr,undefined);assert.equal(staged.attempt,2);
 });
 
 test('a definitive provider merge-not-ready response is retried as the same durable intent',async t=>{
@@ -343,4 +349,59 @@ test('ten synthetic identities in the fixture, delegated workers and exact SHA r
   await f.flow.publish(id,()=>{});assert.equal((await status()).phase,'awaiting-delivery');
   await run('chief','deliver',{evidence:{'valid Markdown':'verified'}});assert.equal((await status()).phase,'awaiting-closure');
   await run('chief','complete');assert.equal((await status()).phase,'completed');
+});
+
+import {OfficeValidators} from '../src/server/requests/validators.js';
+import {saveSettings, settingsDigest, settings} from '../src/server/requests/validator-settings.js';
+import {backlinks, REGISTRY} from '../src/server/requests/wiki-metadata.js';
+import {validSettings} from '../src/shared/validators.js';
+
+test('wiki registry derivation is bounded, deterministic and only updates pages of the supplied Markdown',()=>{
+  const original=Buffer.from(JSON.stringify({sources:[{id:'one',pages:['keep.md','a.md'],history:[1]},{id:'two',pages:[]}]},null,2)+'\n');
+  const pages=new Map([['a.md',Buffer.from('---\ntipo: "registro"\nfonti: ["two"]\n---\n')]]);
+  const result=backlinks(original,pages);
+  assert.deepEqual(JSON.parse(result.toString()).sources,[{id:'one',pages:['keep.md'],history:[1]},{id:'two',pages:['a.md']}]);
+  assert.deepEqual(backlinks(result,pages),result);
+  assert.throws(()=>backlinks(Buffer.from('{}'),pages));
+  pages.set('a.md',Buffer.from('---\ntipo: "registro"\nfonti: ["absent"]\n---\n'));
+  assert.throws(()=>backlinks(original,pages),/WIKI_UNKNOWN_SOURCE/);
+});
+
+test('controlled validation gates use the current SHA, fail closed and store sanitized proof per revision',async t=>{
+  const f=fixture(t),office=f.binding.id;
+  const config={version:1,backlinks:false,checks:{wiki:{required:true,phase:'analysis'}}};
+  assert(!validSettings({...config,version:2}));assert(!validSettings({...config,checks:{},backlinks:true}));
+  assert(!validSettings({...config,command:'arbitrary'}));
+  saveSettings(f.dir,office,config,settingsDigest());
+  assert.deepEqual(settings(f.dir,office),config);
+  assert.throws(()=>saveSettings(f.dir,office,config,settingsDigest()),/VALIDATORS_CHANGED/);
+  let calls=0;
+  const validators=new OfficeValidators(f.dir,f.store,f.providerV2.git,async()=>{
+    calls++;if(calls===1)throw Error('private test details');
+    const ok=calls>=3;
+    return [{id:'wiki',status:ok?'PASSED':'FAILED',errors:ok?0:1,warnings:0,issues:[]}];
+  });
+  const flow=new DocumentWorkflow(f.store,f.providerV2,f.binding,f.instance,f.blobs,f.flow.publisher,Date.now,validators);
+  const {request:id}=await f.submit({policyHash:policyHash(f.binding.policy)});
+  await flow.register(id,()=>{});await flow.take(id,f.store.get(id)!.sequence,f.actor('chief'));
+  const current=()=>f.store.get(id)!;
+  const entry=async(value:string)=>{
+    const digest=fingerprint(value);
+    flow.upload(id,current().sequence,f.actor('writer-1'),{digest,bytes:value.length,offset:0,base64:Buffer.from(value).toString('base64')});
+    return {path:'pages/one.md',operation:'create' as const,before:null,after:digest,bytes:value.length};
+  };
+  const draft=await entry('First');
+  await assert.rejects(flow.stageChanges(id,current().sequence,f.actor('writer-1'),[{...draft,path:REGISTRY}]),/DOCUMENT_PATH_FORBIDDEN/);
+  await flow.stageChanges(id,current().sequence,f.actor('writer-1'),[draft]);
+  const attest=(actor:string)=>flow.attest(id,current().sequence,f.actor(actor),'Individual review');
+  const write=async()=>{await attest('writer-1');await attest('writer-2');};
+  await write();
+  await assert.rejects(attest('analyst-1'),/VALIDATOR_WIKI_ERROR/);
+  await assert.rejects(attest('analyst-1'),/VALIDATOR_WIKI_FAILED/);
+  await assert.rejects(validators.evaluate(current(),'chief','manual','other'),/VALIDATOR_DISABLED/);
+  assert.equal(current().approvals.length,2);
+  await flow.stageChanges(id,current().sequence,f.actor('writer-1'),[await entry('Next')],'Repair');
+  await write();await attest('analyst-1');await attest('analyst-2');
+  assert.equal(calls,3);
+  assert.equal((f.store.db.prepare("SELECT count(*) n FROM events WHERE kind='wiki-validation'").get() as any).n,4);
 });

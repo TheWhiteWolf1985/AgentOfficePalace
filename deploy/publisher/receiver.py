@@ -33,6 +33,36 @@ def require(value, code):
         raise Closed(code)
 
 
+REGISTRY = '99_Controllo/evidenze/fonti.json'
+
+
+def verify_backlinks(original, candidate, pages):
+    """Independently reproduce the only allowed metadata transformation."""
+    data = json.loads(original)
+    def encode():
+        return (json.dumps(data, ensure_ascii=False, indent=2) + '\n').encode()
+    require(encode() == original, 'INVALID_SOURCE_REGISTRY')
+    sources = {s['id']: s['pages'] for s in data['sources']}
+    require(len(sources) == len(data['sources']), 'INVALID_SOURCE_REGISTRY')
+    for name, raw in pages:
+        header = re.match(r'^---\n([\s\S]*?)\n---(?:\n|$)', raw.decode().replace('\r\n', '\n'))
+        require(header, 'INVALID_PAGE_METADATA')
+        def value(key):
+            entries = [s for s in header[1].split('\n') if s.startswith(key + ':')]
+            require(len(entries) == 1, 'INVALID_PAGE_METADATA')
+            return json.loads(entries[0].split(':', 1)[1])
+        ids = value('fonti')
+        require(type(ids) is list and set(ids) <= sources.keys(), 'INVALID_PAGE_SOURCE')
+        refs = set() if value('tipo') in ('fonte', 'estratto') else set(ids)
+        for sid, paths in sources.items():
+            require(type(paths) is list and len(set(paths)) == len(paths), 'INVALID_SOURCE_REGISTRY')
+            if sid in refs and name not in paths:
+                paths.append(name)
+            elif sid not in refs and name in paths:
+                paths.remove(name)
+    require(candidate == encode(), 'INVALID_SOURCE_BACKLINKS')
+
+
 def canonical(value):
     return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(',', ':'))
 
@@ -300,12 +330,13 @@ class Receiver:
         for f in files:
             require(set(f) == {'path', 'operation', 'before', 'after', 'bytes'}, 'INVALID_CHANGED_FILE')
             safe_path(f['path'])
-            require(f['path'].lower().endswith('.md') and matching(f['path'], self.cfg['allowed']) and
+            registry = f['path'] == REGISTRY and f['operation'] == 'update' and len(files) > 1 and self.cfg.get('wikiBacklinks') is True
+            require(registry or f['path'].lower().endswith('.md') and matching(f['path'], self.cfg['allowed']) and
                     not matching(f['path'], self.cfg['protected']) and f['path'].split('/')[-1].lower() not in ['agents.md', 'office_rules.md', 'second_brain.md'], 'DOCUMENT_PATH_FORBIDDEN')
             require(f['path'].lower() not in names, 'DUPLICATE_DOCUMENT_PATH')
             names.add(f['path'].lower())
             require((f['operation'] == 'create' and f['before'] is None or f['operation'] == 'update' and isinstance(f['before'], str) and re.fullmatch(r'[a-f0-9]{64}', f['before'])) and
-                    re.fullmatch(r'[a-f0-9]{64}', f['after']) and type(f['bytes']) is int and 0 <= f['bytes'] <= self.cfg['maxFileBytes'], 'INVALID_CHANGED_FILE')
+                    re.fullmatch(r'[a-f0-9]{64}', f['after']) and type(f['bytes']) is int and 0 <= f['bytes'] <= (4194304 if registry else self.cfg['maxFileBytes']), 'INVALID_CHANGED_FILE')
         require(sum(f['bytes'] for f in files) <= self.cfg['maxTotalBytes'], 'CHANGESET_BYTE_LIMIT')
         require(files == sorted(files, key=lambda x: x['path'].encode('utf-8')) and digest({'version': 1, 'base': job['base'], 'files': files}) == job['changeSet'], 'CHANGESET_DIGEST_MISMATCH')
 
@@ -315,7 +346,7 @@ class Receiver:
             self.pending()
             return {'version': 1, 'target': self.cfg['id'], 'instance': self.cfg['instance'], 'office': self.cfg['office'],
                     'repositoryId': self.cfg['repositoryId'], 'remote': self.cfg['remote'], 'branch': self.cfg['branch'],
-                    'scopeDigest': digest(self.scope), 'head': self.head(), 'exclusive': 'dedicated-owner'}
+                    'wikiBacklinks': self.cfg.get('wikiBacklinks') is True, 'scopeDigest': digest(self.scope), 'head': self.head(), 'exclusive': 'dedicated-owner'}
         require(operation in ['publish', 'verify'], 'UNSUPPORTED_PUBLISHER_OPERATION')
         self.validate(job)
         key = job['request'] + ':' + str(job['revision']) + ':' + str(job['attempt']) + ':' + job['merge']
@@ -356,12 +387,17 @@ class Receiver:
                 name = raw[i + 1].decode('utf-8', errors='strict')
                 actual.append((name, 'create' if fields[4] == 'A' else 'update'))
             require(sorted(actual, key=lambda x: x[0].encode('utf-8')) == [(f['path'], f['operation']) for f in job['files']], 'TARGET_CHANGESET_MISMATCH')
+            if any(f['path'] == REGISTRY for f in job['files']):
+                verify_backlinks(self.command('show', job['base'] + ':' + REGISTRY, limit=4194304),
+                                 self.command('show', job['merge'] + ':' + REGISTRY, limit=4194304),
+                                 [(f['path'], self.command('show', job['merge'] + ':' + f['path'], limit=4194304 if f['path'] == REGISTRY else self.cfg['maxFileBytes']))
+                                  for f in job['files'] if f['path'] != REGISTRY])
             for f in job['files']:
-                after = self.command('show', job['merge'] + ':' + f['path'], limit=self.cfg['maxFileBytes'])
+                after = self.command('show', job['merge'] + ':' + f['path'], limit=4194304 if f['path'] == REGISTRY else self.cfg['maxFileBytes'])
                 require(len(after) == f['bytes'] and digest(after) == f['after'], 'TARGET_CHANGESET_MISMATCH')
                 after.decode('utf-8', errors='strict')
                 if f['operation'] == 'update':
-                    require(digest(self.command('show', job['base'] + ':' + f['path'], limit=self.cfg['maxFileBytes'])) == f['before'], 'TARGET_BASE_MISMATCH')
+                    require(digest(self.command('show', job['base'] + ':' + f['path'], limit=4194304 if f['path'] == REGISTRY else self.cfg['maxFileBytes'])) == f['before'], 'TARGET_BASE_MISMATCH')
                 if current == job['base']:
                     local = self.repo / f['path']
                     require(not local.is_symlink(), 'TARGET_SYMLINK')

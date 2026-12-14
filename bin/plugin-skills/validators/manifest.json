@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "profile": "llm-wiki",
+  "validators": [
+    {
+      "id": "wiki",
+      "script": "wiki.py",
+      "mode": "validate"
+    },
+    {
+      "id": "method",
+      "script": "verifica_metodo.py",
+      "mode": "check"
+    },
+    {
+      "id": "documents",
+      "script": "verifica_documenti.py",
+      "mode": "changed"
+    }
+  ]
+}

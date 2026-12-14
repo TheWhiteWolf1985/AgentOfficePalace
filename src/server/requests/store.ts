@@ -139,6 +139,14 @@ export class RequestStore {
     }).immediate();
   }
   effectState(id: string, state: Effect['state']) { this.db.prepare('UPDATE effects SET state=? WHERE id=?').run(state,id); }
+  validationSummary(row:RequestRow) {
+    if(!row.changes)return undefined;
+    const event=this.db.prepare("SELECT payload,at FROM events WHERE request_id=? AND kind='wiki-validation' AND json_extract(payload,'$.phase')='pr' ORDER BY seq DESC LIMIT 1").get(row.id) as {payload:string;at:number}|undefined;
+    if(!event)return undefined;
+    const proof=JSON.parse(event.payload);
+    if(proof.attempt!==row.attempt||proof.policy!==row.policyHash||!proof.results.every((r:{sha:string;revision:number})=>r.sha===row.changes!.sha&&r.revision===row.revision))return undefined;
+    return {sha:row.changes.sha,at:event.at,checks:proof.results.map((r:Record<string,unknown>)=>({id:r.id,version:r.version,status:r.status,errors:r.errors,warnings:r.warnings,required:r.required}))};
+  }
   event(id: string, kind: string, payload: object) {
     this.db.prepare('INSERT INTO events(request_id,kind,at,payload) VALUES(?,?,?,?)').run(id,kind,this.now(),JSON.stringify(payload));
   }

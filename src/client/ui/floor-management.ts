@@ -1,3 +1,4 @@
+import { validators, validatorIds, type ValidatorSettings, type ValidatorPhase } from '../../shared/validators';
 import './connections.css';
 import { t } from '../../shared/i18n';
 import { officeRepoName, type FloorManagementView } from '../../shared/floor-management';
@@ -11,8 +12,8 @@ export function floorManagementPanel(initial = '') {
   const body = h('div.connections');
   const element = h('section.connections', {}, message, body);
   let selected = initial, busy = false, dirty = false, closed = false, loaded = false;
-  let readVersion = 0;
-  const canDismiss = () => !busy && (!dirty || window.confirm(t('Discard unapplied changes?')));
+  let readVersion = 0, needsSave = false;
+  const canDismiss = () => !busy && (!(dirty || needsSave) || window.confirm(t('Discard unapplied changes?')));
   async function load(notice = '') {
     if (closed) return;
     const version = ++readVersion;
@@ -24,7 +25,7 @@ export function floorManagementPanel(initial = '') {
     } catch (e) { if (current()) message.textContent = (e as Error).message; }
   }
   function render(state: FloorManagementView) {
-    dirty = false;
+    dirty = false; needsSave = false;
     const floor = state.floors.find(f => f.id === selected);
     selected = floor?.id ?? '';
     const picker = select(t('Office floor'), [{ id: '', name: t('New office floor') }, ...state.floors], selected);
@@ -51,6 +52,47 @@ export function floorManagementPanel(initial = '') {
       field(t('Workspace on the VM'), workspace), h('p.setting-note', {}, t('Choose a new folder under the workspace root. Its previous copy is kept.')),
       h('p.setting-note', {}, state.root), save);
     if (!floor) return;
+    const panel = h('details', {}, h('summary', {}, 'Validatori LLM Wiki'));
+    body.append(panel);
+    let controlsLoaded=false;
+    panel.ontoggle=async()=>{
+      if(!panel.open||controlsLoaded)return;
+      controlsLoaded=true;
+      const call=async(input:object)=>{
+        const res=await fetch('/api/office-packages/validators',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({office:floor.id,...input})});
+        const data=await res.json();
+        if(!res.ok)throw Error(data.error);
+        return data;
+      };
+      try{
+        const data=await call({});
+        const config:ValidatorSettings=data.value??data.proposal??{version:1,backlinks:false,checks:{}};
+        if(data.proposal)panel.append(h('p.setting-note',{},'Proposta importata, ancora inattiva.'));
+        panel.append(h('p.setting-note',{},'Solo per richieste documentali controllate. I controlli obbligatori bloccano anche PR e merge.'));
+        const rows=validatorIds.map(id=>{
+          const item=config.checks[id];
+          const mode=select(validators[id],[{id:'off',name:'Disattivato'},{id:'optional',name:'Consultivo'},{id:'required',name:'Obbligatorio'}],!item?'off':item.required?'required':'optional');
+          const phase=select('Fase',[{id:'analysis',name:'Analisi'},{id:'editing',name:'Editing'},{id:'pr',name:'Prima della PR'}],item?.phase??(id==='documents'?'editing':'analysis'));
+          panel.append(field(validators[id],mode),field('Fase',phase));
+          return {id,mode,phase};
+        });
+        const backlinks=h('input',{type:'checkbox'}) as HTMLInputElement;
+        backlinks.checked=config.backlinks;
+        const apply=button('Applica validatori',async()=>{
+          if(busy)return;
+          const value:ValidatorSettings={version:1,backlinks:backlinks.checked,checks:{}};
+          for(const row of rows)if(row.mode.value!=='off')value.checks[row.id]={required:row.mode.value==='required',phase:row.phase.value as ValidatorPhase};
+          if(value.backlinks&&!value.checks.wiki?.required){message.textContent='Rendi obbligatorio il controllo di integrità per aggiornare il registro.';return;}
+          busy=true;apply.disabled=true;
+          try{const saved=await call({value,expected:data.expected});data.expected=saved.expected;needsSave=false;message.textContent='Validatori salvati.';}
+          catch(e){message.textContent=(e as Error).message;apply.disabled=false;}
+          finally{busy=false;}
+        });
+        apply.disabled=!data.proposal;
+        panel.onchange=()=>{needsSave=true;apply.disabled=false;};
+        panel.append(h('label',{},backlinks,' Aggiorna i riferimenti delle fonti per le sole pagine modificate (richiede publisher compatibile)'),apply);
+      }catch(e){controlsLoaded=false;message.textContent=(e as Error).message;}
+    };
     const keep = select(t('When removing this floor'), [{ id: 'keep', name: t('Keep remote repository') },
       ...(floor.canDeleteRepo ? [{ id: 'delete', name: t('Also delete remote repository') }] : [])]);
     const confirmation = h('input', { placeholder: floor.repo, autocomplete: 'off' }) as HTMLInputElement;

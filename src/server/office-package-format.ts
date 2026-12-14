@@ -122,6 +122,7 @@ export function validateOfficePackage(zip: Buffer): { office: PortableOffice; re
   }
   const office = validatePortableOffice(value), warnings: string[] = [];
   packageCheck(office.formatVersion===(manifest.formatVersion??1),'INCOMPATIBLE','Versione interna non coerente con il manifest');
+  if(office.profile?.validators)warnings.push('Validatori LLM Wiki v1 importati come proposta. Confermare in Gestione piani prima di usarli.');
   if(!office.profile)warnings.push('Pacchetto storico senza policy. Verificare le istruzioni prima di avviare gli agenti.');
   for(const a of office.agents)if(/\bVM\s*\d+\b|\boffice_repository\b|https?:\/\/|\b(?:\d{1,3}\.){3}\d{1,3}\b/i.test(a.initialInstructions??''))
     warnings.push(a.name+' — riferimenti locali nelle istruzioni. Adattarli prima di avviare.');

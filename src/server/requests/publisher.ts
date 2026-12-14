@@ -57,7 +57,7 @@ export class SshPublisher {
     check(result?.version===1&&result.target===policy.target&&result.target===this.target.id&&result.instance===instance&&result.office===b.id&&
       result.repositoryId===b.repositoryId&&result.remote===this.target.remote&&result.branch===this.target.branch&&result.exclusive==='dedicated-owner'&&
       result.scopeDigest===fingerprint(canonical({allowed:policy.allowed,protected:policy.protected,maxFiles:policy.maxFiles,maxFileBytes:policy.maxFileBytes,maxTotalBytes:policy.maxTotalBytes})),
-      'PUBLISHER_BINDING_MISMATCH',409);return result as {head:string};
+      'PUBLISHER_BINDING_MISMATCH',409);return result as {head:string;wikiBacklinks?:boolean};
   }
   job(b:OfficeBinding,instance:string,row:RequestRow):PublicationJob{
     const p=documentation(b);check(row.changes&&row.publication&&row.pr?.state==='merged'&&row.office===b.id&&row.publication.target===p.target,'PUBLICATION_NOT_READY',409);

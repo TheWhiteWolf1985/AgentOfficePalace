@@ -14,6 +14,7 @@ export interface PortableAgent {
 }
 /** Declarative preferences only. Local trust, bindings and approval are never portable. */
 export interface PortableProfile {
+  validators?:import('./validators.js').ValidatorSettings;
   mode: 'unmanaged'|'read-only'|'controlled';
   runtime:'codex-docker';
   contract:1;

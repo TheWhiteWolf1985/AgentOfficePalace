@@ -76,12 +76,14 @@ export class RequestExecutors {
     const a=object(input);fields(a,['operation','request','sequence','arguments']);
     let actor=this.actor(worker,office);const binding=this.bindings.find(b=>b.id===office);check(binding,'NOT_FOUND',404);
     if(a.operation==='policy'){fields(a,['operation']);const documents=binding.policy.publication==='verified-git-target';return {office,policy:approvedPolicy(binding),...(documents?{team:this.identities().filter(i=>i.office===office&&!i.revoked&&this.currentWorker(i.id,office)).map(({id,role})=>({id,role})),
+      validation:'list_validators(request) lists checks and automatic source backlinks. run_validator(request,id,sha) checks the immutable proposed SHA. Never submit the derived registry or try to read it. Its hash is included in the manifest and receipt. Review only the Markdown and individual findings. A failure requires a corrected proposal and fresh reviews.',
       coordination:'Use this office and its live policy only. Delegate the team by role and exact ID. Notify actual workers with tell_worker and wait for replies. Each reviewer must read and attest the same proposed SHA individually. Never substitute internal subagents or other repositories.'}:{}),operations:documents?{
       list:{arguments:{after:'optional request cursor'}},read:{arguments:{clarificationAfter:'optional cursor'}},take:{role:'chief',arguments:{sources:'Optional additional [{file,required}] for sources identified in the request. Read sourceChecks, stop on missing required sources and request integration. Report optional gaps at delivery.'}},delegate:{role:'chief',arguments:{worker:'Office worker ID'}},
       'source-list':{arguments:{prefix:'optional authorized path prefix',after:'optional path cursor'}},'source-read':{arguments:{file:'authorized Markdown path',offset:'UTF-8 byte cursor, default 0; follow returned next until null',diff:'true to read paginated Git diff of rework.previous vs current for this file only',previous:'true for the previously staged version of a file in rework.files, compare to proposed=true',proposed:'boolean, false=accepted base; true=current proposed SHA'},result:'content is the literal Markdown chunk, at most 16000 bytes, never splits a Unicode character. Hash and bytes describe the whole file. No base64 decoding or shell is required.'},
       'write-document':{role:'writer or chief',arguments:{file:'authorized Markdown path',key:'stable draft key; choose a NEW key for revised text',offset:'0 for first chunk, then exact received byte cursor returned by Office',content:'literal UTF-8 Markdown chunk, <=16000 bytes; no base64 or client-side hash calculation',final:'true on final chunk'},result:'Office returns computed entry with path/operation/before/after/bytes when complete. Collect all entries then stage-changes. No shell or filesystem capability is needed.'},
       upload:{role:'writer or chief',purpose:'Binary transport for programmatic clients. Agents should use write-document with literal Markdown.',arguments:{digest:'full UTF-8 SHA256',bytes:'total file bytes <= configured maximum',offset:'byte offset',base64:'chunk <=24576 decoded bytes'}},
-      'stage-changes':{role:'writer or chief',arguments:{reason:'Required on replacement or after rejection. Summarize the correction in <=400 characters, no prompt or credentials.',files:'complete cumulative create/update manifest with path,operation,before SHA256 or null,after SHA256,bytes; all contents uploaded first'}},
+      'restage-previous':{role:'writer or chief after revise',arguments:{sha:'exact previous changeset SHA',reason:'why the same Markdown should be staged again'},result:'Creates a fresh proposal with regenerated server metadata. All reviews must be repeated.'},
+      'stage-changes':{role:'writer or chief',arguments:{reason:'Required on replacement or after rejection. Summarize the correction in <=400 characters, no prompt or credentials.',files:'Markdown only; never supply fonti.json. Complete cumulative create/update manifest with path,operation,before SHA256 or null,after SHA256,bytes; all contents uploaded first'}},
       attest:{role:'writer/analyst/editor',arguments:{evidence:'review of current immutable changes SHA'}},'final-pr':{role:'editor',arguments:{}},approve:{role:'chief',arguments:{}},
       reject:{role:'chief',arguments:{}},revise:{role:'chief',arguments:{}},'refresh-base':{role:'chief',arguments:{}},merge:{role:'chief',arguments:{}},deliver:{role:'chief',arguments:{evidence:'every exact success criterion -> verified artifact/publication evidence'}},complete:{role:'chief',arguments:{}}
     }:{
@@ -121,10 +123,25 @@ export class RequestExecutors {
     }
     const identity=actor;actor={...identity,authorized:()=>{try{this.requestAuthorization(row);return identity.authorized();}catch{return false;}}};
     check(actor.authorized(),'FORBIDDEN',403);
+    if(['list_validators','describe_validator','run_validator'].includes(String(a.operation))){
+      const flow=this.workflow(office);check(flow instanceof DocumentWorkflow&&flow.validators,'DOCUMENTATION_PROFILE_REQUIRED',409);
+      check(a.sequence===undefined&&typeof a.operation==='string','INVALID_ARGUMENT');
+      const args=object(a.arguments??{});
+      const available=flow.validators.list(row);
+      if(a.operation==='list_validators'){fields(args,[]);return {validators:available,backlinks:!!flow.validators.config(row)?.backlinks};}
+      fields(args,a.operation==='describe_validator'?['id']:['id','sha']);
+      const item=available.find(x=>x.id===args.id);check(item,'VALIDATOR_DISABLED',403);
+      if(a.operation==='describe_validator')return {...item,scope:'Current staged SHA only. Issue document index follows changed Markdown paths, starting at zero.'};
+      check(!row.anomaly&&['working','review'].includes(row.execution)&&row.changes&&args.sha===row.changes.sha,'NO_CURRENT_CHANGESET',409);
+      const results=await flow.validators.evaluate(row,worker,'manual',args.id);
+      check(actor.authorized(),'FORBIDDEN',403);
+      return results[0];
+    }
     check(Number.isSafeInteger(a.sequence)&&a.sequence===row.sequence,'REVISION_CONFLICT',409);
     const args=object(a.arguments??{}),flow=this.workflow(office),sequence=a.sequence as number;
     if(a.operation==='upload'){fields(args,['digest','bytes','offset','base64']);check(flow instanceof DocumentWorkflow,'DOCUMENTATION_PROFILE_REQUIRED',409);return flow.upload(id,sequence,actor,args as any);}
     if(a.operation==='write-document'){fields(args,['file','key','offset','content','final']);check(flow instanceof DocumentWorkflow,'DOCUMENTATION_PROFILE_REQUIRED',409);return flow.writeDocument(id,sequence,actor,args as any);}
+    if(a.operation==='restage-previous'){fields(args,['sha','reason']);check(flow instanceof DocumentWorkflow,'DOCUMENTATION_PROFILE_REQUIRED',409);return flow.restage(id,sequence,actor,text(args.sha,64),text(args.reason,400));}
     if(a.operation==='stage-changes'){fields(args,['files','reason']);check(flow instanceof DocumentWorkflow&&Array.isArray(args.files),'DOCUMENTATION_PROFILE_REQUIRED',409);return flow.stageChanges(id,sequence,actor,args.files as ChangedFile[],args.reason===undefined?undefined:text(args.reason,400));}
     if(a.operation==='approve'){fields(args,[]);check(flow instanceof DocumentWorkflow,'DOCUMENTATION_PROFILE_REQUIRED',409);return flow.approve(id,sequence,actor);}
     if(a.operation==='refresh-base'){fields(args,[]);check(flow instanceof DocumentWorkflow,'DOCUMENTATION_PROFILE_REQUIRED',409);return flow.refreshBase(id,sequence,actor);}

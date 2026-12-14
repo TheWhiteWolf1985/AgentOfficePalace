@@ -167,6 +167,13 @@ test('HTTP admin/origin/type gates; real export to validator and aborted request
   const before = readFileSync(f.database), exported = await send('export?floor=docs'); assert.equal(exported.status, 200);
   const zip = new Uint8Array(await exported.arrayBuffer()); assert.equal((await send('validate', zip)).status, 200);
   const snapshot=validateOfficePackage(Buffer.from(zip)).office;
+  const configured=structuredClone(snapshot);
+  configured.profile!.validators={version:1,backlinks:true,checks:{wiki:{phase:'analysis',required:true}}};
+  assert.deepEqual(validateOfficePackage(createOfficePackage(configured,source)).office.profile!.validators,configured.profile!.validators);
+  for(const field of [{version:2},{command:'custom'},{checks:{unknown:{phase:'analysis',required:true}}},{checks:{}}]){
+    const bad=structuredClone(configured);Object.assign(bad.profile!.validators!,field);
+    assert.throws(()=>createOfficePackage(bad,source));
+  }
   assert.deepEqual(snapshot.profile!.instance,{model:null,effort:null,templates:{'issue.work':'Scrivi {{title}}'}});
   for(const key of ['token','origin','login','server','target']){
     const bad=structuredClone(snapshot);Object.assign(bad.profile!.instance!,{[key]:'test'});

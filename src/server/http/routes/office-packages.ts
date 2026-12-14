@@ -1,3 +1,6 @@
+import { readImports } from '../../office-import-journal.js';
+import { settings, saveSettings, settingsDigest } from '../../requests/validator-settings.js';
+import { RequestError } from '../../requests/contract.js';
 import { OFFICE_PACKAGE_MAX_BYTES } from '../../../shared/office-package.js';
 import { exportOfficePackage } from '../../office-package-export.js';
 import { validateOfficePackage } from '../../office-package-format.js';
@@ -7,7 +10,7 @@ import { readBody, readBytes, sameOrigin, send } from '../util.js';
 import { officeImporter } from '../../office-package-import.js';
 
 export const officePackagesRoute: Route = {
-  path: ['/api/office-packages/export', '/api/office-packages/validate', '/api/office-packages/preview', '/api/office-packages/import',
+  path: ['/api/office-packages/validators', '/api/office-packages/export', '/api/office-packages/validate', '/api/office-packages/preview', '/api/office-packages/import',
     '/api/office-packages/operations', '/api/office-packages/cancel', '/api/office-packages/recover'], auth: 'session',
   async handle(ctx, { req, res, session, url, path }) {
     res.setHeader('Cache-Control', 'no-store');
@@ -23,6 +26,15 @@ export const officePackagesRoute: Route = {
         const body=JSON.parse(await readBody(req,limit));
         if(req.aborted || res.destroyed) return;
         packageCheck(body && typeof body==='object' && !Array.isArray(body),'IMPORT_INVALID','Richiesta non valida');
+        if(path.endsWith('/validators')){
+          if(typeof body.office!=='string'||!ctx.floors.has(body.office))return send(res,404,{error:'Ufficio non disponibile'});
+          try{
+            if(Object.hasOwn(body,'value'))saveSettings(ctx.cfg.dataDir,body.office,body.value,body.expected);
+            const value=settings(ctx.cfg.dataDir,body.office);
+            const proposal=body.office.startsWith('import-')&&!value?readImports(ctx.cfg.dataDir).find(j=>j.floor.id===body.office&&j.state==='completed')?.definition.profile?.validators:undefined;
+            return send(res,200,{value,proposal,expected:settingsDigest(value)});
+          }catch(e){if(e instanceof RequestError)return send(res,409,{error:e.code});throw e;}
+        }
         const importer=officeImporter(ctx);
         if(path.endsWith('/operations')) return send(res,200,body.settings===true?importer.importedSettings(body.id):body.id?importer.status(body.id):importer.list());
         if(path.endsWith('/cancel')) return send(res,200,importer.cancel(body.id));
