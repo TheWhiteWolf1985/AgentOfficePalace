@@ -47,6 +47,28 @@ async function open(t, existing = true, managed = true) {
   return { page, name, apply, api };
 }
 
+test('wiki validator proposals are inactive until applied and source backlinks require a mandatory check', async t=>{
+  const {page,api}=await open(t);
+  const writes=[];
+  const proposal={version:1,backlinks:false,checks:{wiki:{required:false,phase:'analysis'}}};
+  await page.route('**/api/office-packages/validators',async route=>{
+    const body=route.request().postDataJSON();
+    if(body.value)writes.push(body);
+    await route.fulfill({json:{proposal,expected:'first'}});
+  });
+  await page.locator('summary',{hasText:'Validatori LLM Wiki'}).click();
+  const mode=page.getByLabel('Integrità e dipendenze');
+  assert.equal(await mode.inputValue(),'optional');
+  await page.getByLabel('Aggiorna i riferimenti').check();
+  const save=page.getByRole('button',{name:'Applica validatori'});
+  await save.click();await page.getByText('Rendi obbligatorio',{exact:false}).waitFor();
+  assert.equal(writes.length,0);
+  await mode.selectOption('required');await save.click();
+  await page.getByText('Validatori salvati.').waitFor();
+  assert.deepEqual(writes,[{office:'test',expected:'first',value:{version:1,backlinks:true,checks:{wiki:{required:true,phase:'analysis'}}}}]);
+  assert.deepEqual(api.posts,[]);
+});
+
 test('editing is explicit, cancellation keeps the draft and a failed Apply can be retried', async t => {
   const { page, name, apply, api } = await open(t);
   assert.ok(await apply.isDisabled());
@@ -79,7 +101,7 @@ test('a new floor defaults to private creation and sends only when Apply is pres
 
 test('deletion defaults to keep, needs an exact full name to delete, and respects cancel', async t => {
   const { page, api } = await open(t);
-  await page.locator('summary').click();
+  await page.locator('summary',{hasText:'Remove floor'}).click();
   const mode = page.getByLabel('When removing this floor'), remove = page.getByRole('button', { name: 'Remove floor', exact: true });
   assert.equal(await mode.inputValue(), 'keep');
   page.once('dialog', dialog => dialog.dismiss()); await remove.click();
@@ -95,7 +117,7 @@ test('deletion defaults to keep, needs an exact full name to delete, and respect
 
 test('an imported remote only offers keep and sends an explicit keep request', async t => {
   const { page, api } = await open(t, true, false);
-  await page.locator('summary').click();
+  await page.locator('summary',{hasText:'Remove floor'}).click();
   const choices = page.getByLabel('When removing this floor').locator('option');
   assert.deepEqual(await choices.evaluateAll(options => options.map(o => o.value)), ['keep']);
   page.once('dialog', dialog => dialog.accept()); await page.getByRole('button', { name: 'Remove floor', exact: true }).click();
