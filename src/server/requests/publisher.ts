@@ -56,7 +56,8 @@ export class SshPublisher {
     const policy=documentation(b),result=await this.run({operation:'inspect'}) as any;
     check(result?.version===1&&result.target===policy.target&&result.target===this.target.id&&result.instance===instance&&result.office===b.id&&
       result.repositoryId===b.repositoryId&&result.remote===this.target.remote&&result.branch===this.target.branch&&result.exclusive==='dedicated-owner'&&
-      result.scopeDigest===fingerprint(canonical({allowed:policy.allowed,protected:policy.protected,maxFiles:policy.maxFiles,maxFileBytes:policy.maxFileBytes,maxTotalBytes:policy.maxTotalBytes})),
+      result.scopeDigest===fingerprint(canonical({allowed:policy.allowed,protected:policy.protected,maxFiles:policy.maxFiles,maxFileBytes:policy.maxFileBytes,
+        maxTotalBytes:policy.maxTotalBytes,...(policy.sourceRegistry?{sourceRegistry:policy.sourceRegistry}:{})})),
       'PUBLISHER_BINDING_MISMATCH',409);return result as {head:string;wikiBacklinks?:boolean};
   }
   job(b:OfficeBinding,instance:string,row:RequestRow):PublicationJob{

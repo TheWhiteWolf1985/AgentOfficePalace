@@ -32,6 +32,16 @@ test('controlled queue and read-only terminal show real updates without sending 
   assert.match(await page.locator('body').innerText(),/1\/2 attestazioni · Ada/);
   assert.equal(await page.locator('form:visible').count(),0);
   await page.keyboard.press('Escape');
+  await page.evaluate(async()=>{
+    const {store}=await import('/src/client/state/index.ts');
+    const {openQueue}=await import('/src/client/ui/queue.ts');
+    Object.assign(store.queue.controlled[0],{phase:'blocked',waitingFor:'DOCUMENT_REGISTRY_METADATA',
+      recovery:'Verificare il frontmatter e ripetere stage-changes.'});
+    openQueue({send:m=>sent.push(m.t)},{});
+  });
+  assert.match(await page.locator('body').innerText(),/DOCUMENT_REGISTRY_METADATA/);
+  assert.match(await page.locator('body').innerText(),/ripetere stage-changes/);
+  await page.keyboard.press('Escape');
   for(let i=0;i<2;i++){
     await page.evaluate(()=>window.observe());
     await page.getByText('Sola lettura',{exact:true}).waitFor();

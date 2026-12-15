@@ -2,6 +2,9 @@ import { createHash } from 'node:crypto';
 import { check,LIMITS,RequestError,type OfficeBinding, type Provider, type RequestRow, type TrackerFacts } from './contract.js';
 import { authorizeRequestEffect } from './effects.js';
 import type { RequestStore } from './store.js';
+import { PHASE_KEYS, expectedPhaseLabels } from './phase-labels.js';
+
+interface TrackerLabel { id: number; name: string }
 
 /** Pinned destination, redirects forbidden. Read token belongs to this backend, never to the adapter. */
 export class RequestForgejo implements Provider {
@@ -61,7 +64,54 @@ export class RequestForgejo implements Provider {
   async createIssue(b:OfficeBinding,marker:string,title:string,details?:{criteria:string[];policyHash:string}) {
     await this.assertOwner(b,b.owner.instance);
     const body='<!-- aop-request:'+marker+' -->'+(details?'\n\nPolicy: `'+details.policyHash+'`\n\nSuccess criteria:\n'+details.criteria.map(c=>'- '+c).join('\n'):'');
-    return this.facts(b,await this.api(b,'/issues','POST',{title,body}));
+    const labels=b.policy.issueLabels?[(await this.phaseLabelIds(b)).get(b.policy.issueLabels.intake)!]:undefined;
+    return this.facts(b,await this.api(b,'/issues','POST',{title,body,...(labels?{labels}:{})}));
+  }
+  private parseLabels(value: unknown):TrackerLabel[] {
+    check(Array.isArray(value)&&value.every(label=>label&&Number.isSafeInteger(label.id)&&label.id>0&&typeof label.name==='string'),
+      'TRACKER_PHASE_RESPONSE_INVALID',503);
+    check(new Set(value.map(label=>label.id)).size===value.length,'TRACKER_PHASE_RESPONSE_INVALID',503);
+    return value;
+  }
+  async phaseLabelIds(b:OfficeBinding) {
+    const policy=b.policy.issueLabels;check(policy,'INVALID_TRACKER_PHASE_POLICY',409);
+    const required=new Set([...PHASE_KEYS.map(key=>policy[key]),policy.blocked]),result=new Map<string,number>();
+    for(let page=1;page<=4;page++){
+      const labels=this.parseLabels(await this.api(b,'/labels?limit=50&page='+page));
+      for(const label of labels)if(required.has(label.name)){
+        check(!result.has(label.name),'TRACKER_PHASE_LABEL_DUPLICATE',409);result.set(label.name,label.id);
+      }
+      if(labels.length<50){
+        check(result.size===required.size,'TRACKER_PHASE_LABELS_MISSING',409);return result;
+      }
+    }
+    throw new RequestError('TRACKER_PHASE_LABEL_LIMIT',409);
+  }
+  async syncIssuePhase(b:OfficeBinding,row:RequestRow) {
+    const desired=expectedPhaseLabels(b,row),policy=b.policy.issueLabels;
+    if(!policy||!desired.length||!row.issue)return false;
+    check(row.office===b.id&&row.issue.repositoryId===b.repositoryId&&row.issue.server===b.server&&
+      Number.isSafeInteger(row.issue.number)&&row.issue.number>0,'TRACKER_BINDING_MISMATCH',409);
+    const endpoint='/issues/'+row.issue.number;
+    const managed=(x:TrackerLabel)=>x.name.startsWith(policy.prefix)||x.name===policy.blocked;
+    const labelNamesMatch=(labels:TrackerLabel[])=>JSON.stringify(labels.filter(managed).map(x=>x.name).sort())===JSON.stringify([...desired].sort());
+    const load=async()=>{
+      const data=await this.api(b,endpoint),facts=this.facts(b,data);
+      check(!data.pull_request&&facts.issueId===row.issue!.issueId&&facts.number===row.issue!.number&&
+        facts.state==='open'&&facts.contentHash===row.issue!.contentHash&&
+        (row.linkedIssue!==undefined||facts.marker===row.id),'TRACKER_BINDING_MISMATCH',409);
+      return this.parseLabels(data.labels);
+    };
+    if(labelNamesMatch(await load()))return false;
+    const ids=await this.phaseLabelIds(b);
+    await this.assertOwner(b,b.owner.instance);
+    const before=await load();
+    if(labelNamesMatch(before))return false;
+    const keep=before.filter(x=>!managed(x)).map(x=>x.id);
+    await this.api(b,endpoint+'/labels','PUT',{labels:[...keep,...desired.map(name=>ids.get(name)!)]});
+    const observed=await load();
+    check(labelNamesMatch(observed)&&keep.every(id=>observed.some(x=>x.id===id)),'TRACKER_PHASE_NOT_VERIFIED',409);
+    return true;
   }
   async openPr(b:OfficeBinding,sha:string,marker:string):Promise<{id:number;sha:string;state:'open'}> {
     await this.assertOwner(b,b.owner.instance);
@@ -125,7 +175,7 @@ export class RequestForgejo implements Provider {
     await this.api(b,'/issues/'+issue.number,'PATCH',{state:'closed'});const after=await this.issue(b,issue.number);
     check(!issue.contentHash||issue.contentHash===after.contentHash,'TRACKER_CONTENT_CHANGED',409);return after;
   }
-  async recordNote(b:OfficeBinding,number:number,marker:string,note:string,mayCreate:boolean,kind:'clarification'|'link'|'delivery'='clarification') {
+  async recordNote(b:OfficeBinding,number:number,marker:string,note:string,mayCreate:boolean,kind:'clarification'|'link'|'delivery'|'rejection'='clarification') {
     check(/^[a-f0-9-]{36}$/.test(marker)&&note.length<=20_000,'INVALID_NOTE');
     const prefix='<!-- aop-'+kind+':'+marker+' -->\n',body=prefix+note;
     const found:{body:string}[]=[];
@@ -166,6 +216,8 @@ export class RequestForgejo implements Provider {
       for(const note of notes) {
         const marker=/^<!-- aop-clarification:([a-f0-9-]{36}) -->/.exec(String(note.body??''))?.[1];
         if(marker)check(item.effects.some(e=>e.id===marker&&e.operation==='clarify'),'RESTORE_WOULD_FORGET_CLARIFICATION',409);
+        const rejection=/^<!-- aop-rejection:([a-f0-9-]{36}) -->/.exec(String(note.body??''))?.[1];
+        if(rejection)check(item.effects.some(e=>e.id===rejection&&e.operation==='document-reject'),'RESTORE_WOULD_FORGET_REJECTION',409);
       }
     }
     for(const item of known)if(item.row.issue)check(remote.has(item.row.id),'TRACKER_REQUEST_MISSING',409);

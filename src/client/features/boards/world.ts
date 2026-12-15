@@ -296,7 +296,7 @@ export class QueueBoardTexture {
     const done = state.tasks.filter((t) => t.status === 'done').slice(-3).reverse();
     const rows = [
       ...(state.controlled??[]).map(t=>({icon:'📄',text:[t.number?'#'+t.number:'MCP',t.title??'Incarico', '· rev. '+t.revision].join(' '),
-        side:phaseLabel(t.phase),color:t.phase==='blocked'?'#ad3621':'#214e83'})),
+        side:t.recovery?'Blocco registro':phaseLabel(t.phase),color:t.phase==='blocked'?'#ad3621':'#214e83'})),
       ...running.map((t) => {
         const w = t.workerId ? workers.get(t.workerId) : undefined;
         const st = { starting: 'starting', idle: 'ready', working: 'working', needs_input: uiText('needs input ✋'), done: 'done', exited: 'stopped', offline: 'asleep' }[w?.status ?? 'working'];

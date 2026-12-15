@@ -21,6 +21,7 @@ export function progress(store:RequestStore,b:OfficeBinding,r:RequestRow,complet
     !sha?(r.attempt>1?'rework':'writing'):pending?.stage??'awaiting-pr';
   return {phase,lastEvent:event?.kind??'received',at:event?.at??r.receivedAt,attempt:r.attempt,sha:sha??null,
     chief:r.acceptedBy??null,assigned:(r.delegates??[]).filter(current).map(({id,role})=>({id,role})),
+    ...(r.blocked?.action&&!r.anomaly?{recovery:r.blocked.action}:{}),
     reviews,waitingFor:blocked??(pending&&phase===pending.stage?pending.required-pending.actors.length:null),
     pr:r.pr?.id??null};
 }

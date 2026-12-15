@@ -3,7 +3,7 @@ import { existsSync, lstatSync, mkdirSync, realpathSync, unlinkSync } from 'node
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { check, RequestError, type ChangeSet, type ChangedFile, type OfficeBinding } from './contract.js';
-import { changeDigest, changeFiles, documentAllowed, documentation, gitSha } from './changes.js';
+import { changeDigest, changeFiles, documentAllowed, documentation, gitSha, SOURCE_REGISTRY, SOURCE_REGISTRY_LIMIT } from './changes.js';
 import { privateGitEnvironment, type GitIdentity } from './fence.js';
 import { authorizeRequestEffect } from './effects.js';
 import { REGISTRY, REGISTRY_LIMIT } from './wiki-metadata.js';
@@ -55,15 +55,19 @@ export class DocumentGit {
       '--no-color',previous,current,'--',file]);
   }
   async read(binding:OfficeBinding,sha:string,file:string){
-    documentAllowed(documentation(binding),file,false);check(gitSha(sha),'INVALID_BASE_COMMIT');
+    documentAllowed(documentation(binding),file,false);
+    return this.readObject(sha,file,documentation(binding).maxFileBytes);
+  }
+  private async readObject(sha:string,file:string,limit:number){
+    check(gitSha(sha),'INVALID_BASE_COMMIT');
     const tree=(await this.run(['--literal-pathspecs','ls-tree','-z',sha,'--',file])).toString();check(tree,'SOURCE_MISSING',404);check(tree.startsWith('100644 blob ')&&tree.endsWith('\t'+file+'\0')&&tree.split('\0').length===2,'SOURCE_NOT_REGULAR',409);
-    const bytes=await this.run(['show',sha+':'+file],undefined,undefined,documentation(binding).maxFileBytes);
+    const bytes=await this.run(['show',sha+':'+file],undefined,undefined,limit);
     try{new TextDecoder('utf-8',{fatal:true}).decode(bytes);}catch{throw new RequestError('DOCUMENT_NOT_UTF8',409);}return bytes;
   }
   async previous(binding:OfficeBinding,sha:string,file:string){
     documentAllowed(documentation(binding),file);check(gitSha(sha),'INVALID_BASE_COMMIT');
     const tree=(await this.run(['--literal-pathspecs','ls-tree','-z',sha,'--',file])).toString();
-    if(!tree)return null;check(tree.startsWith('100644 blob ')&&tree.endsWith('\t'+file+'\0')&&tree.split('\0').length===2,'SOURCE_NOT_REGULAR',409);
+    if(!tree)return null;check(tree,'SOURCE_MISSING',404);check(tree.startsWith('100644 blob ')&&tree.endsWith('\t'+file+'\0')&&tree.split('\0').length===2,'SOURCE_NOT_REGULAR',409);
     return fingerprint((await this.read(binding,sha,file)).toString('utf8'));
   }
   stage(binding:OfficeBinding,request:string,attempt:number,base:string,branch:string,files:ChangedFile[],content:(digest:string)=>Buffer,actor:string,previous?:ChangeSet){
@@ -83,8 +87,9 @@ export class DocumentGit {
         const bytes=content(f.after);check(bytes.length===f.bytes&&fingerprint(bytes.toString('utf8'))===f.after&&Buffer.from(bytes.toString('utf8')).equals(bytes),'DOCUMENT_BLOB_MISMATCH',409);
         const old=(await this.run(['ls-tree',base,'--',f.path])).toString();
         if(f.operation==='create')check(!old,'DOCUMENT_ALREADY_EXISTS',409);
-        else if(f.path===REGISTRY)check(old.startsWith('100644 blob ')&&fingerprint((await this.run(['show',base+':'+REGISTRY])).toString('utf8'))===f.before,'DOCUMENT_BASE_CHANGED',409);
-        else check(old.startsWith('100644 blob ')&&fingerprint((await this.read(binding,base,f.path)).toString('utf8'))===f.before,'DOCUMENT_BASE_CHANGED',409);
+        else check(old.startsWith('100644 blob ')&&fingerprint((await (f.path===SOURCE_REGISTRY?
+          this.readObject(base,f.path,SOURCE_REGISTRY_LIMIT):this.read(binding,base,f.path))).toString('utf8'))===f.before,
+          'DOCUMENT_BASE_CHANGED',409);
       }
       const index=path.join(this.directory,'index-'+randomUUID());
       try{
@@ -107,7 +112,8 @@ export class DocumentGit {
       actual.push({path:raw[i+1],operation:h[4]==='A'?'create':'update'});}
     actual.sort((a,b)=>Buffer.compare(Buffer.from(a.path),Buffer.from(b.path)));
     check(JSON.stringify(actual)===JSON.stringify(files.map(f=>({path:f.path,operation:f.operation}))),'CHANGESET_COVERAGE_MISMATCH',409);
-    for(const f of files){const bytes=await this.run(['show',sha+':'+f.path],undefined,undefined,f.path===REGISTRY?REGISTRY_LIMIT:CHANGE_FILE_LIMIT);
+    for(const f of files){const bytes=await this.run(['show',sha+':'+f.path],undefined,undefined,
+      f.path===SOURCE_REGISTRY?SOURCE_REGISTRY_LIMIT:CHANGE_FILE_LIMIT);
       check(bytes.length===f.bytes&&fingerprint(bytes.toString('utf8'))===f.after&&Buffer.from(bytes.toString('utf8')).equals(bytes),'CHANGESET_CONTENT_MISMATCH',409);}
   }
 }

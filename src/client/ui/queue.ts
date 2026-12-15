@@ -170,7 +170,8 @@ export function openQueue(net: Net, actions: QueueActions) {
         h('p',{},['Rev. '+t.revision,'Tentativo '+t.attempt,t.pr?'PR #'+t.pr:'',t.sha?.slice(0,12),new Date(t.at).toLocaleString(),t.lastEvent].filter(Boolean).join(' · ')),
         h('p',{},'Capo: '+(t.chief?name(t.chief):'in attesa')+' · Delegati: '+(t.assigned.map(d=>name(d.id)).join(', ')||'—')),
         ...t.reviews.map(s=>h('div',{},phaseLabel(s.stage)+' · '+s.actors.length+'/'+s.required+' attestazioni · '+(s.actors.map(name).join(', ')||'—'))),
-        t.waitingFor?h('p.note',{},typeof t.waitingFor==='number'?'Attestazioni mancanti: '+t.waitingFor:t.waitingFor):null
+        t.waitingFor?h('p.note',{},typeof t.waitingFor==='number'?'Attestazioni mancanti: '+t.waitingFor:t.waitingFor):null,
+        t.recovery?h('p.note',{},t.recovery):null
       )));
       if(!rows.length)list.textContent='Nessun incarico visibile per questo accesso.';
       return;

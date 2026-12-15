@@ -10,6 +10,8 @@ FILES = {
         'office-forgejo.py', 'register-reader.mjs', 'office-mcp-access.py',
         'request-adapter.py', 'request-state.py')},
     'publisher/receiver.py': 'deploy/publisher/receiver.py',
+    'publisher/validate-wiki.py': 'deploy/publisher/validate-wiki.py',
+    'forgejo-audit/server.py': 'deploy/forgejo-audit/server.py',
 }
 EXECUTABLE = {'agent-office-release.py', 'agent-office-proxy.py'}
 LAUNCHER_MODES = {

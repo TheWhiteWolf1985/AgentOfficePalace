@@ -1,9 +1,9 @@
+import { privateFile, requestConfiguration } from './preflight.js';
 import { OfficeValidators } from './validators.js';
-import { existsSync, lstatSync, readFileSync, mkdirSync, chmodSync } from 'node:fs';
+import { existsSync, mkdirSync, chmodSync } from 'node:fs';
 import path from 'node:path';
 import type { OfficeBinding } from './contract.js';
 import { check, CLOSED_GATES,LIMITS,RequestError } from './contract.js';
-import { approvedPolicy } from './policy.js';
 import { RequestAuthority, grantFile } from './security.js';
 import { RequestStore } from './store.js';
 import { RequestForgejo } from './forgejo.js';
@@ -11,11 +11,11 @@ import { OfficeRequests } from './service.js';
 import { listenRequests } from './http.js';
 import { officePackageSource } from '../office-package-export.js';
 import { guardOffice } from './guards.js';
-import { CONTROLLED_BUILD_QUALIFIED,DOCUMENTATION_BUILD_QUALIFIED } from './qualification.js';
+import { CONTROLLED_BUILD_QUALIFIED } from './qualification.js';
 import { ForgejoFence } from './fence.js';
 import { ForgejoProtection } from './protection.js';
 import { RequestExecutors, type ExecutionIdentity } from './executors.js';
-import { RequestNotifications,type ChiefNotification } from './notifications.js';
+import { RequestNotifications,queueChiefReview,queueChiefRework,type ChiefNotification } from './notifications.js';
 import { DocumentProvider,type ForgejoActor } from './document-provider.js';
 import { DocumentGit } from './document-git.js';
 import { DocumentBlobs } from './document-blobs.js';
@@ -39,26 +39,13 @@ export function prepareRequestGuards(dataDir:string,floors:{id:string;dir:string
   return ()=>{for(const release of releases)release();prepared.delete(dataDir);};
 }
 
-function privateFile(file:string) {
-  check(path.isAbsolute(file),'INVALID_PRIVATE_FILE');const s=lstatSync(file);
-  check(s.isFile()&&!s.isSymbolicLink()&&s.size<=262_144,'INVALID_PRIVATE_FILE');
-  if(process.platform!=='win32')check((s.mode&0o077)===0,'INVALID_PRIVATE_FILE');
-  return readFileSync(file,'utf8');
-}
 /** Opt-in only. Production mutations cannot be enabled by editing configuration booleans. */
 export async function startRequestRuntime(dataDir:string, officeExists:(b:OfficeBinding)=>boolean,currentWorker?:(id:string,office:string)=>boolean,isolation?:()=>boolean,notification?:ChiefNotification) {
   const file=process.env.AGENT_OFFICE_REQUESTS_CONFIG;if(!file)return;
-  const config=JSON.parse(privateFile(file));
-  check(config.version===1&&['read-only','controlled'].includes(config.mode)&&typeof config.instance==='string'&&
-    /^[a-f0-9-]{36}$/.test(config.instance)&&Array.isArray(config.offices),'INVALID_REQUEST_CONFIGURATION');
-  const bindings=config.offices as OfficeBinding[];
+  const {config,bindings,controlled,binding,documents,auditSocket,validator,historicalPolicies,adoptions}=requestConfiguration(file);
   check(bindings.every(b=>officeExists(b)),'OFFICE_BINDING_NOT_CURRENT',409);
-  const authority=new RequestAuthority(config.instance,()=>grantFile(config.grantsFile));
-  const controlled=config.mode==='controlled';
-  if(controlled){check(CONTROLLED_BUILD_QUALIFIED&&prepared.has(dataDir)&&currentWorker&&isolation?.()&&notification,'CONTROLLED_RUNTIME_NOT_QUALIFIED',409);bindings.forEach(approvedPolicy);}
-  const binding=bindings[0];
-  const documents=controlled&&binding.policy.publication==='verified-git-target';
-  if(documents)check(DOCUMENTATION_BUILD_QUALIFIED,'DOCUMENTATION_RUNTIME_NOT_QUALIFIED',409);
+  const authority=new RequestAuthority(config.instance,()=>grantFile(config.grantsFile),Date.now,config.permanentMachineGrants ?? (auditSocket ? false : undefined));
+  if(controlled){check(CONTROLLED_BUILD_QUALIFIED&&prepared.has(dataDir)&&currentWorker&&isolation?.()&&notification,'CONTROLLED_RUNTIME_NOT_QUALIFIED',409);}
   let actorBindings:string|undefined;
   const actors=():ForgejoActor[]=>{
     const entries=JSON.parse(privateFile(config.documentActorsFile));check(Array.isArray(entries)&&entries.length>=2&&entries.length<=10,'INVALID_DOCUMENT_ACTORS');
@@ -74,7 +61,7 @@ export async function startRequestRuntime(dataDir:string, officeExists:(b:Office
     server:config.server,repository:binding.repository,login:config.controllerLogin,token:()=>privateFile(config.trackerTokenFile).trim(),ca:config.caFile
   },config.instance,binding.repositoryId,binding.owner.generation):undefined;
   const protection=controlled?new ForgejoProtection(config.server,()=>privateFile(config.auditTokenFile).trim(),config.controllerLogin,config.administrativeOwner,undefined,config.organizationAudit,
-    initialActors?{chief:initialActors.find(a=>a.role==='chief')!.login,editors:initialActors.filter(a=>a.role==='editor').map(a=>a.login)}:undefined):undefined;
+    initialActors?{chief:initialActors.find(a=>a.role==='chief')!.login,editors:initialActors.filter(a=>a.role==='editor').map(a=>a.login)}:undefined,auditSocket):undefined;
   const ownership=fence?async(b:OfficeBinding)=>{
     await protection!.assert(b);await fence.assert();
   }:undefined;
@@ -96,12 +83,14 @@ export async function startRequestRuntime(dataDir:string, officeExists:(b:Office
     };
     if(controlled)identities();
     const gates=controlled?{providerFence:true,providerGuards:true,allIngresses:true,recovery:true,policyMapping:true,distribution:true}:CLOSED_GATES;
-    const documentFlow=documents?new DocumentWorkflow(store!,provider as DocumentProvider,binding,config.instance,blobs!,publisher!,Date.now,new OfficeValidators(dataDir,store!,documentGit!)):undefined;
-    const service=new OfficeRequests(config.instance,authority,bindings,provider,store,gates,Date.now,officePackageSource(),documentFlow?()=>documentFlow:undefined);
+    const documentFlow=documents?new DocumentWorkflow(store!,provider as DocumentProvider,binding,config.instance,blobs!,publisher!,Date.now,validator,adoptions,new OfficeValidators(dataDir,store!,documentGit!)):undefined;
+    const service=new OfficeRequests(config.instance,authority,bindings,provider,store,gates,Date.now,officePackageSource(),documentFlow?()=>documentFlow:undefined,
+      (office,hash)=>office===binding?.id?historicalPolicies.get(hash):undefined);
     const executors=controlled?new RequestExecutors(store!,bindings,id=>service.workflow(id),identities,currentWorker!,row=>authority.receipt(row)):undefined;
     if(fence){
       await protection!.assert(binding);
       if(documentFlow){
+        if(binding.policy.issueLabels)await (provider as DocumentProvider).phaseLabelIds(binding);
         // No listener or agent capability is exposed until recovery and the remote
         // inventory pass. A crashed holder still requires explicit provider fencing.
         await fence.claim();claimed=true;
@@ -133,9 +122,33 @@ export async function startRequestRuntime(dataDir:string, officeExists:(b:Office
         if(current&&current.blocked?.code!==code)store!.update(id,current.sequence,'operation-blocked',row=>{row.blocked={code,at:Date.now()};});
       }catch{service.failClosed();console.warn('Office request persistence unavailable; mutations suspended.');}
     };
+    const reconcilePhase=async(id:string)=>{
+      if(!documentFlow||!binding.policy.issueLabels)return true;
+      const current=store!.get(id)!;
+      const authorize=()=>{check(!stopped,'STOPPING',503);authority.receipt(current);};
+      try{
+        await documentFlow.reconcilePhase(current,authorize);
+        if(current.blocked?.code==='TRACKER_PHASE_UNAVAILABLE'){
+          const next=store!.update(id,current.sequence,'tracker-phase-restored',r=>{delete r.blocked;});
+          await documentFlow.reconcilePhase(next,authorize);
+        }
+        return true;
+      }catch(error){
+        if(error instanceof RequestError&&error.code==='REVISION_CONFLICT')return false;
+        if(!current.blocked||current.blocked.code==='TRACKER_PHASE_UNAVAILABLE')
+          failed(id,new RequestError('TRACKER_PHASE_UNAVAILABLE',503));
+        return false;
+      }
+    };
     const pump=async()=>{
       if(running||stopped||!controlled||!service.healthy())return;running=true;
-      try{for(const b of bindings)for(const row of store!.pending(b.id)) {
+      try{for(const b of bindings){
+        if(documentFlow)for(const row of store!.openForPhaseLabels(b.id)){
+          if(row.execution==='review'&&row.pr?.state==='open'&&!row.chiefApproval)queueChiefReview(store!,b,row.id);
+          if(row.execution==='working'&&row.pr?.state==='closed'&&!row.changes)queueChiefRework(store!,b,row.id);
+        }
+        const pending=store!.pending(b.id),handled=new Set(pending.map(row=>row.id));
+        for(const row of pending) {
         if(stopped)break;
         const processRequest=async()=>{
         if(store!.effects(row.id).some(e=>e.operation==='register'&&e.state!=='done'))
@@ -146,8 +159,10 @@ export async function startRequestRuntime(dataDir:string, officeExists:(b:Office
         }
         if(documentFlow&&store!.effects(row.id).some(e=>e.operation.startsWith('document-')&&e.state!=='done'))
           await documentFlow.recover(row.id,(id,r)=>executors!.recoveryActor(id,r.office,r)).catch(error=>failed(row.id,error));
+        if(!await reconcilePhase(row.id))return;
         if(documentFlow&&store!.effects(row.id).some(e=>e.operation==='publish'&&e.state!=='done'))
           await documentFlow.publish(row.id,()=>{check(!stopped,'STOPPING',503);authority.receipt(store!.get(row.id)!);}).catch(error=>failed(row.id,error));
+        if(!await reconcilePhase(row.id))return;
         for(const effect of store!.effects(row.id).filter(e=>e.operation==='notify-chief'&&e.state==='prepared')) {
           const current=store!.get(row.id)!,payload=JSON.parse(effect.payload);
           try{new RequestNotifications(store!,b,notification!).deliver(current,effect,()=>{
@@ -156,6 +171,11 @@ export async function startRequestRuntime(dataDir:string, officeExists:(b:Office
         }
         };
         if(executors)await executors.recover(row.id,processRequest);else await processRequest();
+        }
+        if(documentFlow&&b.policy.issueLabels)for(const row of store!.openForPhaseLabels(b.id)){
+          if(stopped)break;
+          if(!handled.has(row.id))await executors!.recover(row.id,async()=>{await reconcilePhase(row.id);});
+        }
       }if(!stopped)await resumeDeliveries();}catch{service.failClosed();console.warn('Office request recovery unavailable; mutations suspended.');}finally{running=false;}
     };
     const socket=process.platform==='win32'?'\\\\.\\pipe\\aop-requests-'+config.instance:path.join(directory,'requests.sock');

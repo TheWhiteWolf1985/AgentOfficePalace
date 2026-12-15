@@ -1,3 +1,5 @@
+import type { IssuePhaseLabels } from './phase-labels.js';
+
 export const CONTRACT = '1';
 export const OPERATIONS = ['identity', 'offices', 'policy', 'status', 'delivery', 'submit', 'link', 'clarify'] as const;
 export type Operation = typeof OPERATIONS[number];
@@ -45,11 +47,14 @@ export interface Policy {
   id: string; revision: number; guidance: string; approved: boolean;
   required: readonly ['analysis', 'editing']; publication: 'tracker-default-branch' | 'verified-git-target';
   documentation?: DocumentationPolicy;
+  issueLabels?: IssuePhaseLabels;
 }
 export interface DocumentationPolicy {
   version: 1; target: string; allowed: string[]; protected: string[]; sources: string[];
   reviewers: { writing: number; analysis: number; editing: number };
   maxFiles: number; maxFileBytes: number; maxTotalBytes: number;
+  validation?:{id:string;digest:string};
+  sourceRegistry?:{format:'wiki-source-pages-v1';path:string;sourceIds?:string[]};
 }
 export interface ChangedFile {
   path: string; operation: 'create'|'update'; before: string|null; after: string; bytes: number;
@@ -67,8 +72,7 @@ export interface OfficeBinding {
 }
 export type Action = 'discover' | 'read' | 'submit' | 'clarify' | 'execute';
 export interface Grant {
-  /** null explicitly denotes an operator-provisioned non-expiring machine grant. Missing/invalid values never do. */
-  id: string; hash: string; subject: string; instance: string; expires: number | null; revoked: boolean;
+  id: string; hash: string; subject: string; instance: string; expires: number|null; lifetime?: 'permanent'; revoked: boolean;
   offices: string[]; actions: Action[]; assignedRequests: string[];
   linkableIssues?: Record<string, number[]>;
   browserAccount?: string;
@@ -111,7 +115,7 @@ export interface RequestRow {
   anomaly?: string;
   delegates?: {id:string;role:'writer'|'analyst'|'editor';revision:number;policyHash:string}[];
   authorization?:string;
-  blocked?:{code:string;at:number};
+  blocked?:{code:string;at:number;action?:string};
   linkedIssue?:number;
   changes?:ChangeSet;
   documentBase?:string;
@@ -130,5 +134,5 @@ export interface Provider {
   readArtifact?(binding:OfficeBinding,artifact:NonNullable<RequestRow['artifact']>):Promise<string>;
   mergePr?(binding:OfficeBinding,pr:NonNullable<RequestRow['pr']>):Promise<void>;
   closeIssue?(binding:OfficeBinding,issue:TrackerFacts):Promise<TrackerFacts>;
-  recordNote?(binding:OfficeBinding,number:number,marker:string,note:string,mayCreate:boolean,kind?:'clarification'|'link'|'delivery'):Promise<void>;
+  recordNote?(binding:OfficeBinding,number:number,marker:string,note:string,mayCreate:boolean,kind?:'clarification'|'link'|'delivery'|'rejection'):Promise<void>;
 }

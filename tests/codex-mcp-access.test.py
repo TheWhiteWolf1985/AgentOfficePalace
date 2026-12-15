@@ -25,6 +25,31 @@ class Grants(unittest.TestCase):
             self.assertNotIn(secret['token'],json.dumps(result));self.assertNotIn(secret['token'],json.dumps(access.apply(config,'list')))
             access.apply(config,'revoke',grant_id=result['id']);self.assertTrue(json.loads(grants.read_text())[0]['revoked'])
 
+    def test_explicit_production_lifetime_and_in_place_migration(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory); grants = root / 'grants.json'; config = root / 'config.json'
+            grants.write_text('[]'); grants.chmod(0o600)
+            settings = {'version': 1, 'mode': 'controlled', 'instance': 'test', 'offices': [{'id': 'office'}],
+                        'grantsFile': str(grants)}
+            config.write_text(json.dumps(settings)); config.chmod(0o600)
+            issued = access.apply(config, 'grant', 'one-pc', ['office'], True, root / 'temporary.json')
+            with self.assertRaises(ValueError):
+                access.apply(config, 'grant', 'pc', ['office'], False, root / 'permanent.json', permanent=True)
+            with self.assertRaises(ValueError):
+                access.apply(config, 'make-permanent', grant_id=issued['id'])
+            settings['permanentMachineGrants'] = True
+            config.write_text(json.dumps(settings))
+            before, = json.loads(grants.read_text())
+            access.apply(config, 'make-permanent', grant_id=issued['id'])
+            after, = json.loads(grants.read_text())
+            self.assertEqual(after, {**before, 'lifetime': 'permanent', 'expires': None})
+            access.apply(config, 'grant', 'another-pc', ['office'], False, root / 'permanent.json', permanent=True)
+            exported = json.loads((root / 'permanent.json').read_text())
+            self.assertEqual(exported['lifetime'], 'permanent'); self.assertIsNone(exported['expires'])
+            access.apply(config, 'revoke', grant_id=issued['id'])
+            with self.assertRaises(ValueError):
+                access.apply(config, 'make-permanent', grant_id=issued['id'])
+
     def test_create_scope_hash_and_revoke_without_returning_secrets(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory); grants = root / 'grants.json'; config = root / 'config.json'

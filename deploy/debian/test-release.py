@@ -28,6 +28,30 @@ gui_spec.loader.exec_module(gui)
 
 
 class GraphicalUpdateTest(unittest.TestCase):
+    def test_candidate_rejects_bad_policy_before_hooks_or_stop(self):
+        with patch.object(gui.release, 'requests_config', return_value=Path('/private/request.json')), \
+                patch.object(gui.release, 'run', side_effect=ValueError('UNKNOWN_FIELD')) as run:
+            with self.assertRaisesRegex(ValueError, 'UNKNOWN_FIELD'):
+                gui.install()
+            app = Path(gui.__file__).resolve().parents[1]
+            run.assert_called_once_with('runuser', '-u', gui.release.USER, '--', app/'bin/node',
+                                        app/'dist/server/server/requests/preflight.js',
+                                        Path('/private/request.json'), timeout=30)
+
+    def test_failed_probe_does_not_arm_rollback_or_stop_the_service(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            probe = root / 'new/dist/server/server/requests/preflight.js'
+            probe.parent.mkdir(parents=True)
+            probe.touch()
+            with patch.object(manager, 'current', return_value=root/'old'), patch.object(manager, 'ROOT', root), \
+                    patch.object(manager, 'preflight_requests', side_effect=ValueError('UNKNOWN_FIELD')), \
+                    patch.object(manager, 'start') as start:
+                with self.assertRaisesRegex(ValueError, 'UNKNOWN_FIELD'):
+                    manager.activate(root/'new')
+                start.assert_not_called()
+                self.assertFalse((root/'pending').exists())
+
     def test_candidate_install_prepares_identities_only_for_managed_forgejo(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
