@@ -24,11 +24,24 @@ export function privateGitEnvironment(identity: GitIdentity): NodeJS.ProcessEnv 
 export async function privateGit(directory:string,identity:GitIdentity,args:string[],input=''):Promise<string> {
   return new Promise((resolve,reject)=>{
     const child=spawn('git',['--git-dir',directory,...args],{env:privateGitEnvironment(identity),stdio:['pipe','pipe','pipe'],windowsHide:true});
-    let output='',size=0;const timer=setTimeout(()=>child.kill('SIGKILL'),10_000);
-    child.stdout.on('data',chunk=>{size+=chunk.length;if(size>65_536)child.kill('SIGKILL');else output+=chunk.toString('utf8');});
+    // 'exit' may arrive before the last Git stdout events. A partial lease or
+    // ref is indistinguishable from an ownership change, so wait for 'close'.
+    const chunks:Buffer[]=[];let size=0;
+    const timer=setTimeout(()=>{
+      child.kill('SIGKILL');child.stdout.destroy();child.stderr.destroy();
+      reject(new RequestError('PROVIDER_GIT_REJECTED',409));
+    },10_000);
+    child.stdout.on('data',(chunk:Buffer)=>{
+      size+=chunk.length;
+      if(size>65_536)child.kill('SIGKILL');else chunks.push(chunk);
+    });
     child.stderr.resume();child.stdin.on('error',()=>{});
     child.once('error',()=>{clearTimeout(timer);reject(new RequestError('PROVIDER_GIT_UNAVAILABLE',503));});
-    child.once('exit',code=>{clearTimeout(timer);if(code===0&&size<=65_536)resolve(output.trim());else reject(new RequestError('PROVIDER_GIT_REJECTED',409));});
+    child.once('close',code=>{
+      clearTimeout(timer);
+      if(code===0&&size<=65_536)resolve(Buffer.concat(chunks).toString('utf8').trim());
+      else reject(new RequestError('PROVIDER_GIT_REJECTED',409));
+    });
     child.stdin.end(input);
   });
 }
