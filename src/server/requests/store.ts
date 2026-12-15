@@ -66,6 +66,10 @@ export class RequestStore {
   pending(office:string):RequestRow[] {
     return (this.db.prepare("SELECT payload FROM requests WHERE office=? AND EXISTS (SELECT 1 FROM effects WHERE request_id=requests.id AND state!='done') ORDER BY rowid LIMIT 100").all(office) as {payload:string}[]).map(r=>JSON.parse(r.payload));
   }
+  openForPhaseLabels(office:string):RequestRow[] {
+    return (this.db.prepare("SELECT payload FROM requests WHERE office=? AND json_extract(payload,'$.issue.state')='open' ORDER BY rowid LIMIT 100")
+      .all(office) as {payload:string}[]).map(r=>JSON.parse(r.payload));
+  }
   delegated(office:string,actor:string,role:string,after=''):RequestRow[] {
     const sql=`SELECT payload FROM requests WHERE office=? AND id>? AND EXISTS (
       SELECT 1 FROM json_each(json_extract(requests.payload,'$.delegates')) d

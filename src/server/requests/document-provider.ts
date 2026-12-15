@@ -1,3 +1,4 @@
+import { setTimeout as delay } from 'node:timers/promises';
 import { check, type OfficeBinding, type RequestRow } from './contract.js';
 import { RequestForgejo } from './forgejo.js';
 import { DocumentGit } from './document-git.js';
@@ -27,15 +28,21 @@ export class DocumentProvider extends RequestForgejo {
   async branch(b:OfficeBinding){const repo=await this.api(b,'');check(repo.id===b.repositoryId,'TRACKER_BINDING_MISMATCH',409);return repo.default_branch as string;}
   async head(b:OfficeBinding){return this.git.head(await this.branch(b));}
   async prState(b:OfficeBinding,number:number){return this.api(b,'/pulls/'+number);}
-  async openBy(b:OfficeBinding,worker:string,sha:string,marker:string,mayCreate:boolean){
+  async openBy(b:OfficeBinding,worker:string,sha:string,marker:string,mayCreate:boolean,
+    proof?:{issue:number;policy:string;reviewDigest:string}){
     const actor=await this.verifiedIdentity(b,worker,'editor');await this.assertOwner(b,b.owner.instance);
     check(/^[a-f0-9-]{36}\/attempt\/[1-9][0-9]*$/.test(marker),'INVALID_PR_MARKER');
     const head='aop/'+marker,branch=await this.api(b,'/branches/'+encodeURIComponent(head));check(branch.commit?.id===sha,'ARTIFACT_CHANGED',409);
     const existing=await this.api(b,'/pulls?state=all&limit=50');check(Array.isArray(existing)&&existing.length<50,'RECONCILIATION_LIMIT',409);
     const matches=existing.filter(p=>p.head?.ref===head);check(matches.length<=1,'REMOTE_OUTCOME_UNCERTAIN',409);
+    if(b.policy.issueLabels)check(proof&&Number.isSafeInteger(proof.issue)&&proof.issue>0&&
+      /^[a-f0-9]{64}$/.test(proof.policy)&&/^[a-f0-9]{64}$/.test(proof.reviewDigest),'INVALID_PR_REVIEW_LINK',409);
+    const body='<!-- aop-pr:'+marker+' -->'+(proof?'\n\nIssue #'+proof.issue+'\n\nReviewed commit: `'+sha+
+      '`\n\nPolicy SHA256: `'+proof.policy+'`\n\nReview evidence SHA256 (Office ledger): `'+proof.reviewDigest+'`':'');
     let p=matches[0];
-    if(!p){check(mayCreate,'REMOTE_OUTCOME_UNCERTAIN',409);p=await this.api(b,'/pulls','POST',{head,base:await this.branch(b),title:'Office request '+marker,body:'<!-- aop-pr:'+marker+' -->'},false,this.authorization(actor));}
-    check(p.state==='open'&&!p.merged&&p.head?.sha===sha&&p.user?.login===actor.login,'PR_IDENTITY_OR_SHA_MISMATCH',409);
+    if(!p){check(mayCreate,'REMOTE_OUTCOME_UNCERTAIN',409);p=await this.api(b,'/pulls','POST',{head,base:await this.branch(b),title:'Office request '+marker,body},false,this.authorization(actor));}
+    check(p.state==='open'&&!p.merged&&p.head?.sha===sha&&p.user?.login===actor.login&&(!proof||p.body===body),
+      'PR_IDENTITY_OR_SHA_MISMATCH',409);
     return {id:p.number as number,sha,state:'open' as const,openedBy:worker,creator:actor.login};
   }
   async approveBy(b:OfficeBinding,row:RequestRow,worker:string,mayCreate:boolean){
@@ -60,13 +67,20 @@ export class DocumentProvider extends RequestForgejo {
   async mergeBy(b:OfficeBinding,row:RequestRow,worker:string,mayMerge:boolean){
     const actor=await this.verifiedIdentity(b,worker,'chief');check(row.pr&&row.changes,'NO_OPEN_PR',409);await this.assertOwner(b,b.owner.instance);await this.verifyApproval(b,row);
     let p=await this.prState(b,row.pr.id);check(p.head?.sha===row.changes.sha&&p.user?.login===row.pr.creator,'ARTIFACT_CHANGED',409);
-    if(!p.merged){
-      check(mayMerge&&p.state==='open','REMOTE_OUTCOME_UNCERTAIN',409);
+    if(!p.merged&&mayMerge){
+      check(p.state==='open','REMOTE_OUTCOME_UNCERTAIN',409);
       check(await this.head(b)===row.changes.base,'DEFAULT_BRANCH_ADVANCED',409);
       authorizeRequestEffect(b);await this.api(b,'/pulls/'+row.pr.id+'/merge','POST',{Do:'merge',head_commit_id:row.changes.sha},false,this.authorization(actor));
-      p=await this.prState(b,row.pr.id);
     }
-    check(p.merged&&/^[a-f0-9]{40,64}$/.test(p.merge_commit_sha),'MERGE_NOT_VERIFIED',409);
+    // A successful POST can precede Forgejo's read model. Recovery only observes;
+    // it must not submit another merge after a lost response.
+    for(const pause of [0,150,300,600,1200,2400]){
+      if(p.merged&&/^[a-f0-9]{40,64}$/.test(p.merge_commit_sha)&&p.merged_by?.login)break;
+      if(pause)await delay(pause);
+      p=await this.prState(b,row.pr.id);
+      check(p.head?.sha===row.changes.sha&&p.user?.login===row.pr.creator,'ARTIFACT_CHANGED',409);
+    }
+    check(p.merged&&/^[a-f0-9]{40,64}$/.test(p.merge_commit_sha)&&p.merged_by?.login===actor.login,'MERGE_NOT_VERIFIED',409);
     const head=await this.head(b);check(head===p.merge_commit_sha,'DEFAULT_BRANCH_ADVANCED',409);
     await this.git.verify(row.changes.base,head,row.changes.files);return head as string;
   }

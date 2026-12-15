@@ -22,6 +22,7 @@ MAX_TOTAL = 4194304
 MAX_PENDING_FILES = 10000
 MAX_PENDING_BYTES = 64 * 1024 * 1024
 MAX_PENDING_HISTORY = 256 * 1024 * 1024
+REGISTRY_LIMIT = 4194304
 
 
 class Closed(Exception):
@@ -98,6 +99,27 @@ def matching(value, rules):
     return any(value.startswith(r) if r.endswith('/') else value == r for r in rules)
 
 
+def registry_change(before, after, pages, sources_scope=None):
+    def strict(items):
+        require(len(items) == len(dict(items)), 'REGISTRY_DUPLICATE_FIELD')
+        return dict(items)
+    original = json.loads(before.decode('utf-8-sig'), object_pairs_hook=strict)
+    next_value = json.loads(after.decode('utf-8-sig'), object_pairs_hook=strict)
+    sources, next_sources = original.pop('sources'), next_value.pop('sources')
+    require(original == next_value and isinstance(sources, list) and isinstance(next_sources, list)
+            and len(sources) == len(next_sources), 'REGISTRY_PROTECTED_METADATA_CHANGED')
+    for left, right in zip(sources, next_sources):
+        a = left.pop('pages')
+        b = right.pop('pages')
+        require(left == right, 'REGISTRY_PROTECTED_METADATA_CHANGED')
+        if a != b:
+            require(sources_scope is None or left.get('id') in sources_scope, 'REGISTRY_FOREIGN_SOURCE_CHANGED')
+            require(isinstance(a, list) and isinstance(b, list) and all(isinstance(s, str) for s in a + b)
+                    and len(b) == len(set(b)) and set(a).symmetric_difference(b) <= pages
+                    and [p for p in a if p not in pages] == [p for p in b if p not in pages],
+                    'REGISTRY_FOREIGN_PAGE_CHANGED')
+
+
 def git(repo, args, env, limit=4194304):
     child = subprocess.Popen(['git', '-C', str(repo), *args], stdin=subprocess.DEVNULL,
                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
@@ -140,6 +162,17 @@ class Receiver:
         require(re.fullmatch(r'https://[^/@\s?#]+/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\.git', config['remote']) is not None, 'INVALID_TARGET_REMOTE')
         require(re.fullmatch(r'[A-Za-z0-9_-][A-Za-z0-9_./-]{0,150}', config['branch']) is not None and '..' not in config['branch'], 'INVALID_TARGET_BRANCH')
         self.scope = {k: config[k] for k in ['allowed', 'protected', 'maxFiles', 'maxFileBytes', 'maxTotalBytes']}
+        self.registry = config.get('sourceRegistry')
+        require(self.registry is None or config.get('wikiBacklinks') is not True, 'CONFLICTING_REGISTRY_AUTHORITIES')
+        if self.registry is not None:
+            require(isinstance(self.registry, dict) and set(self.registry) in ({'path','format'}, {'path','format','sourceIds'})
+                    and self.registry['path'] == REGISTRY and self.registry['format'] == 'wiki-source-pages-v1', 'INVALID_REGISTRY_SCOPE')
+            if 'sourceIds' in self.registry:
+                ids = self.registry['sourceIds']
+                require(isinstance(ids, list) and 1 <= len(ids) <= 64
+                        and all(isinstance(s, str) and re.fullmatch(r'[A-Za-z0-9._-]{1,80}', s) for s in ids)
+                        and len(set(ids)) == len(ids), 'INVALID_REGISTRY_SCOPE')
+            self.scope['sourceRegistry'] = self.registry
         require(0 < config['maxFiles'] <= MAX_FILES and 0 < config['maxFileBytes'] <= MAX_FILE and 0 < config['maxTotalBytes'] <= MAX_TOTAL, 'INVALID_TARGET_LIMIT')
         require(config['allowed'] and len(config['allowed']) <= 128 and len(config['protected']) <= 128, 'INVALID_TARGET_SCOPE')
         for rule in config['allowed'] + config['protected']:
@@ -325,18 +358,25 @@ class Receiver:
         require(re.fullmatch(r'[a-f0-9-]{36}', job['request']) and all(type(job[k]) is int and job[k] > 0 for k in ['revision', 'attempt']), 'INVALID_PUBLICATION_JOB')
         require(all(re.fullmatch(r'(?:[a-f0-9]{40}|[a-f0-9]{64})', job[k]) for k in ['base', 'merge']) and re.fullmatch(r'[a-f0-9]{64}', job['changeSet']), 'INVALID_PUBLICATION_JOB')
         files = job['files']
-        require(type(files) is list and 0 < len(files) <= self.cfg['maxFiles'], 'CHANGESET_FILE_LIMIT')
+        require(type(files) is list and 0 < len(files) <= self.cfg['maxFiles'] + bool(self.registry), 'CHANGESET_FILE_LIMIT')
         names = set()
+        pages = 0
         for f in files:
             require(set(f) == {'path', 'operation', 'before', 'after', 'bytes'}, 'INVALID_CHANGED_FILE')
             safe_path(f['path'])
-            registry = f['path'] == REGISTRY and f['operation'] == 'update' and len(files) > 1 and self.cfg.get('wikiBacklinks') is True
-            require(registry or f['path'].lower().endswith('.md') and matching(f['path'], self.cfg['allowed']) and
-                    not matching(f['path'], self.cfg['protected']) and f['path'].split('/')[-1].lower() not in ['agents.md', 'office_rules.md', 'second_brain.md'], 'DOCUMENT_PATH_FORBIDDEN')
+            registry = (self.registry is not None or self.cfg.get('wikiBacklinks') is True) and f['path'] == REGISTRY
+            if registry:
+                require(f['operation'] == 'update', 'INVALID_REGISTRY_CHANGE')
+            else:
+                pages += 1
+                require(f['path'].lower().endswith('.md') and matching(f['path'], self.cfg['allowed']) and
+                        not matching(f['path'], self.cfg['protected']) and f['path'].split('/')[-1].lower() not in ['agents.md', 'office_rules.md', 'second_brain.md'], 'DOCUMENT_PATH_FORBIDDEN')
             require(f['path'].lower() not in names, 'DUPLICATE_DOCUMENT_PATH')
             names.add(f['path'].lower())
             require((f['operation'] == 'create' and f['before'] is None or f['operation'] == 'update' and isinstance(f['before'], str) and re.fullmatch(r'[a-f0-9]{64}', f['before'])) and
-                    re.fullmatch(r'[a-f0-9]{64}', f['after']) and type(f['bytes']) is int and 0 <= f['bytes'] <= (4194304 if registry else self.cfg['maxFileBytes']), 'INVALID_CHANGED_FILE')
+                    re.fullmatch(r'[a-f0-9]{64}', f['after']) and type(f['bytes']) is int and
+                    0 <= f['bytes'] <= (REGISTRY_LIMIT if registry else self.cfg['maxFileBytes']), 'INVALID_CHANGED_FILE')
+        require(0 < pages <= self.cfg['maxFiles'], 'CHANGESET_FILE_LIMIT')
         require(sum(f['bytes'] for f in files) <= self.cfg['maxTotalBytes'], 'CHANGESET_BYTE_LIMIT')
         require(files == sorted(files, key=lambda x: x['path'].encode('utf-8')) and digest({'version': 1, 'base': job['base'], 'files': files}) == job['changeSet'], 'CHANGESET_DIGEST_MISMATCH')
 
@@ -387,17 +427,23 @@ class Receiver:
                 name = raw[i + 1].decode('utf-8', errors='strict')
                 actual.append((name, 'create' if fields[4] == 'A' else 'update'))
             require(sorted(actual, key=lambda x: x[0].encode('utf-8')) == [(f['path'], f['operation']) for f in job['files']], 'TARGET_CHANGESET_MISMATCH')
-            if any(f['path'] == REGISTRY for f in job['files']):
+            if self.cfg.get('wikiBacklinks') is True and any(f['path'] == REGISTRY for f in job['files']):
                 verify_backlinks(self.command('show', job['base'] + ':' + REGISTRY, limit=4194304),
                                  self.command('show', job['merge'] + ':' + REGISTRY, limit=4194304),
                                  [(f['path'], self.command('show', job['merge'] + ':' + f['path'], limit=4194304 if f['path'] == REGISTRY else self.cfg['maxFileBytes']))
                                   for f in job['files'] if f['path'] != REGISTRY])
             for f in job['files']:
-                after = self.command('show', job['merge'] + ':' + f['path'], limit=4194304 if f['path'] == REGISTRY else self.cfg['maxFileBytes'])
+                managed = self.registry is not None and f['path'] == REGISTRY
+                limit = REGISTRY_LIMIT if f['path'] == REGISTRY else self.cfg['maxFileBytes']
+                after = self.command('show', job['merge'] + ':' + f['path'], limit=limit)
                 require(len(after) == f['bytes'] and digest(after) == f['after'], 'TARGET_CHANGESET_MISMATCH')
                 after.decode('utf-8', errors='strict')
                 if f['operation'] == 'update':
-                    require(digest(self.command('show', job['base'] + ':' + f['path'], limit=4194304 if f['path'] == REGISTRY else self.cfg['maxFileBytes'])) == f['before'], 'TARGET_BASE_MISMATCH')
+                    before = self.command('show', job['base'] + ':' + f['path'], limit=limit)
+                    require(digest(before) == f['before'], 'TARGET_BASE_MISMATCH')
+                    if managed:
+                        registry_change(before, after, {entry['path'] for entry in job['files'] if entry['path'] != REGISTRY},
+                                        self.registry.get('sourceIds'))
                 if current == job['base']:
                     local = self.repo / f['path']
                     require(not local.is_symlink(), 'TARGET_SYMLINK')

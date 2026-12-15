@@ -1,11 +1,12 @@
 import { progress } from './progress.js';
 import { randomUUID } from 'node:crypto';
-import { CONTRACT, CLOSED_GATES, LIMITS, sourceSpecs, successCriteria, check, fields, object, text, type Gates, type OfficeBinding, type Operation, type Principal, type Provider, type RequestRow } from './contract.js';
+import { CONTRACT, CLOSED_GATES, LIMITS, sourceSpecs, successCriteria, check, fields, object, text, type Gates, type OfficeBinding, type Operation, type Policy, type Principal, type Provider, type RequestRow } from './contract.js';
 import { approvedPolicy, policyHash } from './policy.js';
 import { RequestAuthority, RequestLimits, canonical } from './security.js';
 import { RequestStore } from './store.js';
 import { RequestWorkflow } from './workflow.js';
 import { COMPLETION_CONTRACT, observeRequestTracker, requestCompletion } from './completion.js';
+import { SOURCE_REGISTRY } from './changes.js';
 
 export interface Caller { token: string; instance: string; contract: string; signal?: AbortSignal }
 export class OfficeRequests {
@@ -18,7 +19,8 @@ export class OfficeRequests {
   constructor(readonly instance: string, private authority: RequestAuthority, private bindings: OfficeBinding[],
     private provider: Provider, private store?: RequestStore, private gates: Gates = CLOSED_GATES, private now = Date.now,
     private software: {version:string;commit:string|null} = {version:'development-unqualified',commit:null},
-    private workflowFactory?:(binding:OfficeBinding)=>RequestWorkflow) {
+    private workflowFactory?:(binding:OfficeBinding)=>RequestWorkflow,
+    private historicalPolicy?:(office:string,hash:string)=>Policy|undefined) {
     check(new Set(bindings.map(b=>b.id)).size===bindings.length,'DUPLICATE_OFFICE');
     for(const b of bindings){
       check(/^[a-z0-9][a-z0-9_-]{0,99}$/.test(b.id),'INVALID_OFFICE');text(b.name,100);text(b.chief,100);
@@ -46,6 +48,19 @@ export class OfficeRequests {
     });
   }
   private mutable() { check(!this.stopped&&!this.failure&&this.store && Object.values(this.gates).every(v=>v===true),'MUTATIONS_DISABLED',409); }
+  private completionBinding(b:OfficeBinding,row:RequestRow):OfficeBinding {
+    if(row.policyHash===policyHash(b.policy)||row.issue?.state!=='closed'||row.execution!=='stopped'||
+      !row.delivery||row.publication?.state!=='verified')return b;
+    const policy=this.historicalPolicy?.(b.id,row.policyHash);
+    if(!policy||policy.publication!=='verified-git-target'||policyHash(policy)!==row.policyHash)return b;
+    const matches=this.store?.db.prepare("SELECT payload FROM events WHERE request_id=? AND kind='completed-document-proof' LIMIT 2")
+      .all(row.id) as {payload:string}[]|undefined;
+    if(matches?.length!==1)return b;
+    const evidence=JSON.parse(matches[0].payload);
+    const exact={revision:row.revision,attempt:row.attempt,policyHash:row.policyHash,criteria:row.criteria,changes:row.changes,
+      approvals:row.approvals,pr:row.pr,chiefApproval:row.chiefApproval,delivery:row.delivery,publication:row.publication};
+    return canonical(evidence)===canonical(exact)?{...b,policy}:b;
+  }
   async stop(){this.stopped=true;await Promise.allSettled([...this.active]);}
   async browser(operation:Operation,input:unknown,account:string,sessionActive:()=>boolean) {
     const auth=()=>{check(!this.stopped,'STOPPING',503);check(sessionActive(),'UNAUTHORIZED',401);return this.authority.browser(account);},p=auth(),release=this.limits.enter(p);
@@ -94,14 +109,16 @@ export class OfficeRequests {
       let anomaly=freshness==='unavailable'?'TRACKER_UNAVAILABLE':r.anomaly;
       if(facts?.state==='closed'&&!r.delivery)anomaly='CLOSED_WITHOUT_ATTESTED_DELIVERY';
       if(r.issue?.contentHash&&facts?.contentHash!==r.issue.contentHash)anomaly='TRACKER_CONTENT_CHANGED';
-      if(r.policyHash!==policyHash(b.policy))anomaly='POLICY_REVISION_CHANGED';
-      const completion=requestCompletion(r,b,observation,this.failure);
+      const completionBinding=this.completionBinding(b,r);
+      if(r.policyHash!==policyHash(completionBinding.policy))anomaly='POLICY_REVISION_CHANGED';
+      const completion=requestCompletion(r,completionBinding,observation,this.failure);
       return {request:r.id,office:b.id,revision:r.revision,sequence:r.sequence,receipt:{receivedAt:r.receivedAt},
         intake:r.acceptedBy?'taken':'awaiting',tracker:facts?{issueId:facts.issueId,number:facts.number,state:facts.state,observedAt:facts.observedAt,freshness}:null,
         sourceChecks:r.sourceChecks?{base:r.sourceChecks.base,results:r.sourceChecks.status.map((status,index)=>({index,status,required:r.sources?.[index]?.required}))}:null,
         validation:this.store!.validationSummary(r),rework:r.rework??null,technical:r.execution,progress:progress(this.store!,b,r,completion.state==='completed'),completion,conformity:anomaly||r.blocked||this.failure||completion.state==='uncertain'?'uncertain':r.delivery?'attested-as-of':'not-attested',anomaly:anomaly??null,blocked:r.blocked??null,runtimeFailure:this.failure??null,
         publication:r.publication?{target:r.publication.target,state:r.publication.state,merge:r.publication.merge,error:r.publication.error??null}:null,
-        delivery:op==='delivery'&&r.delivery?{...r.delivery,...(r.changes?{changes:r.changes,publication:r.publication}:{} )}:null};
+        delivery:op==='delivery'&&r.delivery?{...r.delivery,...(r.changes?{changes:r.changes,publication:r.publication,
+          metadataOnlyFiles:r.changes.files.filter(f=>f.path===SOURCE_REGISTRY).map(f=>f.path)}:{})}:null};
     }
     if(op==='submit'||op==='link') {
       fields(a,['office','title','criteria','sources','key','policyHash',...(op==='link'?['issue']:[])]);

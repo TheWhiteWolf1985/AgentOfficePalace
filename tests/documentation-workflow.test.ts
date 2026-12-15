@@ -16,7 +16,7 @@ import {readdirSync} from 'node:fs';
 import {OfficeRequests} from '../src/server/requests/service.js';
 import {OPEN_TEST_GATES} from './support/request-fixture.js';
 import {RequestExecutors} from '../src/server/requests/executors.js';
-import {RequestNotifications} from '../src/server/requests/notifications.js';
+import {RequestNotifications,queueChiefReview} from '../src/server/requests/notifications.js';
 import {RequestStore} from '../src/server/requests/store.js';
 import {deliveryEvidence,deliveryContract} from '../src/server/requests/delivery-contract.js';
 import {refusal} from '../bin/office-workers.js';
@@ -41,8 +41,38 @@ function fixture(t:any){
   });
   const blobs=new DocumentBlobs(path.join(f.dir,'blobs')),flow=new DocumentWorkflow(f.store,provider,f.binding,f.instance,blobs,publisher);
   const actor=(id:string)=>f.actor(id,id==='chief'?'chief':id.startsWith('writer')?'writer':id.startsWith('analyst')?'analyst':'editor');
-  return {...f,base,sha,merge,flow,actor,blobs,setBroken:(v:boolean)=>broken=v,providerV2:provider};
+  return {...f,base,sha,merge,flow,actor,blobs,publisher,setBroken:(v:boolean)=>broken=v,providerV2:provider};
 }
+
+test('a policy change needs the requester clarification and chief adoption; preserves the same issue',async t=>{
+  const f=fixture(t),prior=policyHash(f.binding.policy);
+  const receipt=await f.submit({policyHash:prior}),id=receipt.request;
+  await f.flow.register(id,()=>{});
+  await f.flow.take(id,f.store.get(id)!.sequence,f.actor('chief'));
+  const original=f.store.get(id)!;
+  const clarification='Authorize the derived registry backlink only.';
+  f.binding.policy.revision++;
+  const target=policyHash(f.binding.policy);
+  const service=new OfficeRequests(f.instance,f.authority,[f.binding],f.providerV2,f.store,OPEN_TEST_GATES,()=>100,undefined,()=>f.flow);
+  await service.call('clarify',{office:f.binding.id,request:id,text:clarification,sequence:original.sequence,key:'one-scope-change'},f.caller);
+  const effect=f.store.effects(id).find(e=>e.operation==='clarify')!;
+  await f.flow.syncClarification(id,effect.id,()=>{});
+  const current=f.store.get(id)!;
+  assert.equal(current.policyHash,prior);
+  await assert.rejects(f.flow.revise(id,current.sequence,f.actor('chief')),/POLICY_REVIEW_REQUIRED/);
+  const criteria=['valid Markdown and the authorized backlink'];
+  const next=new DocumentWorkflow(f.store,f.providerV2,f.binding,f.instance,f.blobs,f.publisher,()=>100,undefined,
+    ()=>[{request:id,previous:prior,target,revision:current.revision,clarification,criteria}]);
+  await assert.rejects(next.revise(id,current.sequence,f.actor('analyst-1')),/FORBIDDEN/);
+  const adopted=await next.revise(id,current.sequence,f.actor('chief'));
+  assert.equal(adopted.issue?.issueId,original.issue?.issueId);
+  assert.equal(adopted.issue?.state,'open');
+  assert.equal(adopted.policyHash,target);
+  assert.deepEqual(adopted.criteria,criteria);
+  assert.deepEqual(adopted.approvals,[]);
+  assert.equal(adopted.pr,undefined);
+  assert.equal(adopted.execution,'working');
+});
 test('multi-file ten-person review, editor PR, rejection same issue and automatic publication before chief completion',async t=>{
   const f=fixture(t),receipt=await f.submit({sources:[{file:'pages/private/hidden.md',required:false}],policyHash:policyHash(f.binding.policy)}),id=receipt.request;
   const run=async(operation:string,who='chief',args?:any)=>{
@@ -58,10 +88,30 @@ test('multi-file ten-person review, editor PR, rejection same issue and automati
     return run('stage','writer-1',[{path:'pages/one.md',operation:'create',before:null,after:digest,bytes:Buffer.byteLength(content)}]);};
   await stage();await assert.rejects(run('final-pr','chief'),/FORBIDDEN/);await assert.rejects(run('final-pr','editor-1'),/REVIEWS_REQUIRED/);
   const review=async()=>{for(const role of ['writer','analyst','editor'])for(let n=1;n<=2;n++)await run('attest',role+'-'+n);};
-  await review();await run('final-pr','editor-1');const issue=f.store.get(id)!.issue!.issueId;await run('reject');
+  await review();await run('final-pr','editor-1');const open=f.store.get(id)!,issue=open.issue!.issueId;
+  const reviewEffects=()=>f.store.effects(id).filter(e=>e.operation==='notify-chief'&&JSON.parse(e.payload).action==='review');
+  assert.equal(reviewEffects().length,1);assert.equal(queueChiefReview(f.store,f.binding,id),false);
+  f.store.db.prepare('DELETE FROM effects WHERE id=?').run(reviewEffects()[0].id);
+  assert.equal(queueChiefReview(f.store,f.binding,id),true,'An existing PR must receive the previously missing handoff');
+  assert.equal(queueChiefReview(f.store,f.binding,id),false);
+  let wakeups=0;
+  new RequestNotifications(f.store,f.binding,{ready:()=>false,deliver:()=>{throw Error('chief is busy');}})
+    .deliver(open,reviewEffects()[0],()=>{});
+  assert.equal(reviewEffects()[0].state,'prepared');
+  new RequestNotifications(f.store,f.binding,{ready:()=>true,deliver:(_b,prompt)=>{
+    assert.match(prompt,new RegExp('PR #'+open.pr!.id+' for SHA '+open.pr!.sha));wakeups++;return true;
+  }}).deliver(open,reviewEffects()[0],()=>{});
+  assert.equal(reviewEffects()[0].state,'done');assert.equal(wakeups,1);
+  assert.equal(f.store.get(id)!.pr!.state,'open');assert.equal(f.store.get(id)!.chiefApproval,undefined);
+  await run('reject');
   assert.equal(f.store.get(id)!.issue!.issueId,issue);assert.equal(f.store.get(id)!.attempt,2);assert.equal(f.store.get(id)!.changes,undefined);
   await stage();await assert.rejects(run('final-pr','editor-1'),/REVIEWS_REQUIRED/);await review();await run('final-pr','editor-1');await assert.rejects(run('merge'),/CHIEF_APPROVAL_REQUIRED/);
-  await run('approve');await run('merge');let r=f.store.get(id)!;assert.equal(r.publication!.state,'pending');assert.equal(r.issue!.state,'open');
+  await run('approve');
+  const handoff=reviewEffects().at(-1)!;
+  new RequestNotifications(f.store,f.binding,{ready:()=>true,deliver:()=>{throw Error('stale handoff');}})
+    .deliver(f.store.get(id)!,handoff,()=>{});
+  assert.equal(reviewEffects().at(-1)!.state,'done','An already approved PR cannot send a stale notification');
+  await run('merge');let r=f.store.get(id)!;assert.equal(r.publication!.state,'pending');assert.equal(r.issue!.state,'open');
   assert.equal(f.store.effects(id).filter(e=>e.operation==='publish'&&e.state==='prepared').length,1);
   await assert.rejects(f.flow.complete(id,r.sequence,f.actor('chief')),/DELIVERY_NOT_ATTESTED/);
   f.setBroken(true);await assert.rejects(f.flow.publish(id,()=>{}),/TARGET_UNAVAILABLE/);r=f.store.get(id)!;assert.equal(r.issue!.state,'open');assert.equal(r.publication!.state,'blocked');
@@ -76,6 +126,21 @@ test('multi-file ten-person review, editor PR, rejection same issue and automati
   assert.equal(proofs.filter(e=>e.kind==='document-review-proof').length,12);assert.ok(proofs.some(e=>e.kind==='rejected-document-proof'&&JSON.parse(e.payload).changes.sha));assert.ok(proofs.some(e=>e.kind==='completed-document-proof'&&JSON.parse(e.payload).publication.receipt.digest));
   const service=new OfficeRequests(f.instance,f.authority,[f.binding],f.providerV2,f.store,OPEN_TEST_GATES,()=>100,undefined,()=>f.flow);
   const identity=await service.call('identity',{},f.caller) as any;assert.equal(identity.artifact.format,'per-office-policy');assert.equal(identity.artifact.path,undefined);assert.equal(identity.artifactsByProfile['tracker-documentation-v2'].publication,'verified-git-target');
+  const saved=structuredClone(f.binding.policy);
+  const next={...f.binding,policy:{...saved,revision:saved.revision+1}};
+  const query=(target:OfficeRequests)=>target.call('status',{office:next.id,request:id},f.caller) as Promise<any>;
+  const inspect=(archive:boolean)=>new OfficeRequests(f.instance,f.authority,[next],f.providerV2,f.store,OPEN_TEST_GATES,()=>100,undefined,()=>f.flow,
+    (office,hash)=>archive&&office===next.id&&hash===policyHash(saved)?saved:undefined);
+  assert.equal((await query(inspect(false))).completion.reason,'POLICY_REVISION_CHANGED');
+  const archived=inspect(true);
+  assert.equal((await query(archived)).completion.state,'completed');
+  f.provider.issues.find(i=>i.number===r.issue!.number)!.state='open';
+  assert.equal((await query(archived)).completion.reason,'TRACKER_REOPENED');
+  f.provider.issues.find(i=>i.number===r.issue!.number)!.state='closed';
+  const proof=proofs.find(e=>e.kind==='completed-document-proof')!.payload;
+  f.store.db.prepare("UPDATE events SET payload='{}' WHERE request_id=? AND kind='completed-document-proof'").run(id);
+  assert.equal((await query(archived)).completion.reason,'POLICY_REVISION_CHANGED');
+  f.store.db.prepare("UPDATE events SET payload=? WHERE request_id=? AND kind='completed-document-proof'").run(proof,id);
   f.providerV2.git.read=async()=>Buffer.from('# Synthetic page\n');
   const read=(file='pages/one.md',offset=0,caller=f.caller)=>service.call('delivery',{office:f.binding.id,request:id,file,offset},caller) as Promise<any>;
   assert.equal(Buffer.from((await read()).file.base64,'base64').toString(),'# Synthetic page\n');
@@ -381,7 +446,7 @@ test('controlled validation gates use the current SHA, fail closed and store san
     const ok=calls>=3;
     return [{id:'wiki',status:ok?'PASSED':'FAILED',errors:ok?0:1,warnings:0,issues:[]}];
   });
-  const flow=new DocumentWorkflow(f.store,f.providerV2,f.binding,f.instance,f.blobs,f.flow.publisher,Date.now,validators);
+  const flow=new DocumentWorkflow(f.store,f.providerV2,f.binding,f.instance,f.blobs,f.flow.publisher,Date.now,undefined,undefined,validators);
   const {request:id}=await f.submit({policyHash:policyHash(f.binding.policy)});
   await flow.register(id,()=>{});await flow.take(id,f.store.get(id)!.sequence,f.actor('chief'));
   const current=()=>f.store.get(id)!;

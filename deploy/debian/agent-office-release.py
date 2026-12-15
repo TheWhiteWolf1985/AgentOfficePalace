@@ -385,6 +385,28 @@ def healthy():
     return False
 
 
+def requests_config():
+    environment = Path('/etc/agent-office-palace.env')
+    config = None
+    for line in environment.read_text().splitlines() if environment.exists() else []:
+        if line.startswith('AGENT_OFFICE_REQUESTS_CONFIG='):
+            values = shlex.split(line.split('=', 1)[1])
+            if len(values) != 1 or not Path(values[0]).is_absolute() or config is not None:
+                raise ValueError('Configurazione incarichi non valida')
+            config = Path(values[0])
+    return config
+
+
+def preflight_requests(target):
+    config = requests_config()
+    if config is None:
+        return
+    probe = target / 'dist/server/server/requests/preflight.js'
+    # The same entry point runs at Office startup. No service stop, recovery
+    # marker, database write, network request or provider ownership claim.
+    run('runuser', '-u', USER, '--', target / 'bin/node', probe, config, timeout=30)
+
+
 def prepare_dashboard(target):
     helper = target / 'distribution/office-updates.py'
     if helper.is_file():
@@ -418,13 +440,9 @@ def prepare_configuration(target):
         if not request_state.is_file():
             raise ValueError('La release non supporta gli incarichi: downgrade bloccato')
         controlled = False
-        environment = Path('/etc/agent-office-palace.env')
-        for line in environment.read_text().splitlines() if environment.exists() else []:
-            if line.startswith('AGENT_OFFICE_REQUESTS_CONFIG='):
-                values = shlex.split(line.split('=', 1)[1])
-                if len(values) != 1 or not Path(values[0]).is_absolute():
-                    raise ValueError('Configurazione incarichi non valida')
-                controlled = json.loads(Path(values[0]).read_text()).get('mode') == 'controlled'
+        config = requests_config()
+        if config is not None:
+            controlled = json.loads(config.read_text()).get('mode') == 'controlled'
         check_args = ['runuser', '-u', USER, '--', sys.executable, '-I', request_state, data, target, *(['--controlled'] if controlled else [])]
         run(*check_args, '--check-only')
         run('systemctl', 'stop', SERVICE)
@@ -464,6 +482,8 @@ def activate(target):
         if not healthy():
             start(target)
         return
+    if (target / 'dist/server/server/requests/preflight.js').is_file():
+        preflight_requests(target)
     # A persistent journal makes an interrupted switch recoverable by the next invocation.
     atomic(ROOT / 'pending', old.name if old else '-')
     try:

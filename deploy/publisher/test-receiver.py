@@ -4,6 +4,29 @@ import hashlib,io,json,os,runpy,sqlite3,subprocess,tempfile,unittest,uuid
 module=runpy.run_path(str(Path(__file__).with_name('receiver.py')))
 Receiver,Closed,canonical,digest=module['Receiver'],module['Closed'],module['canonical'],module['digest']
 
+
+class RegistryTests(unittest.TestCase):
+    def test_only_approved_document_backlinks_may_change(self):
+        registry_change = module['registry_change']
+        scope = {'pages/approved.md'}
+        before = b'{"revision":1,"sources":[{"id":"S1","path":"source/S1.md","pages":["pages/a.md","pages/b.md"]}]}'
+        accepted = before.replace(b'"pages/b.md"]', b'"pages/b.md","pages/approved.md"]')
+        registry_change(before, accepted, scope)
+        registry_change(before, accepted, scope, {'S1'})
+        with self.assertRaisesRegex(Closed, 'REGISTRY_FOREIGN_SOURCE_CHANGED'):
+            registry_change(before, accepted, scope, {'S2'})
+        registry_change(accepted, before, scope)
+        for after in [
+            accepted.replace(b'"revision":1', b'"revision":2'),
+            accepted.replace(b'source/S1.md', b'source/other.md'),
+            accepted.replace(b'pages/approved.md', b'pages/other.md'),
+            accepted.replace(b'"pages/a.md","pages/b.md"', b'"pages/b.md","pages/a.md"'),
+            accepted.replace(b'"id":"S1"', b'"id":"S1","id":"S1"'),
+        ]:
+            with self.subTest(after=after), self.assertRaises(Closed):
+                registry_change(before, after, scope)
+
+
 @unittest.skipIf(os.getuid()==0,'receiver deliberately rejects root; run as dedicated QA UID')
 class TargetTests(unittest.TestCase):
     def setUp(self):

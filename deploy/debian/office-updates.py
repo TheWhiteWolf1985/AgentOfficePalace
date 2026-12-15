@@ -32,6 +32,8 @@ def save(name, value):
 
 
 def install():
+    # Earlier release managers invoke this candidate hook before stopping Office.
+    release.preflight_requests(Path(__file__).resolve().parents[1])
     # Older GUI updaters run this candidate-side hook before activating the new Office.
     if (ETC / 'forgejo/ready').is_file():
         release.run(sys.executable, '-I', Path(__file__).with_name('office-forgejo.py'), 'agent-admin', '127.0.0.1')

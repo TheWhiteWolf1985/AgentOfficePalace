@@ -21,8 +21,12 @@ export function renew(configFile,id,endpoint,output,now=Date.now()){
   requireValue(grant.expires===null||typeof grant.expires==='number'&&Number.isFinite(grant.expires),'Invalid grant expiry');
   requireValue(path.isAbsolute(output)&&!existsSync(output)&&realpathSync(path.dirname(output))===path.dirname(output),'Use a new absolute output file');
   const parent=lstatSync(path.dirname(output));requireValue(parent.isDirectory()&&(process.platform==='win32'||!(parent.mode&0o077)),'Private output directory required');
+  const permanent=grant.lifetime==='permanent';
+  requireValue(permanent?grant.expires===null&&config.mode==='controlled'&&config.permanentMachineGrants===true:
+    grant.lifetime===undefined&&(Number.isFinite(grant.expires)||grant.expires===null&&config.permanentMachineGrants===undefined&&config.auditSocket===undefined),'Invalid or disabled grant lifetime');
   const token=randomBytes(32).toString('base64url'),expires=grant.expires===null?null:now+86400000;
-  const access={version:1,endpoint:url.href,instance:grant.instance,token,expires:expires===null?null:new Date(expires).toISOString(),offices:grant.offices,actions:grant.actions};
+  const access={version:1,endpoint:url.href,instance:grant.instance,token,expires:expires===null?null:new Date(expires).toISOString(),
+    ...(permanent?{lifetime:'permanent'}:{}),offices:grant.offices,actions:grant.actions};
   // Persist the recovery credential privately before replacing the hash. If the
   // registry update fails, no success is reported; the operator renews again.
   const out=openSync(output,'wx',0o600);try{writeFileSync(out,JSON.stringify(access)+'\n');fsyncSync(out);}finally{closeSync(out);}
