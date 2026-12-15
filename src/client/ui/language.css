@@ -1,4 +1,7 @@
-.language-settings { width: min(460px, calc(100vw - 32px)); }
+.modal.language-settings { width: min(1380px, 100%, calc(100vw - 32px)); height: min(760px, calc(100vh - 32px)); height: min(760px, calc(100dvh - 32px)); }
+.language-settings > .connection-tabs { flex: none; flex-wrap: nowrap; overflow-x: auto; }
+.language-settings > .connection-tabs .btn { flex: none; }
+.language-settings > .body { flex: 1; min-height: 0; overflow: auto; }
 .language-settings .settings-apply[hidden] { display: none; }
 .language-settings label { display: grid; gap: 8px; font-weight: 800; }
 .language-select { font: inherit; padding: 8px 12px; border: 2px solid var(--ink); border-radius: 10px; background: var(--paper); color: var(--ink); }

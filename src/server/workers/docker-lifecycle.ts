@@ -1,7 +1,8 @@
 import { retireForge, serializeForge } from '../forgejo-agents.js';
 import { codexMcpArgs } from '../office-workers.js';
 import { codexModelArgs } from '../codex.js';
-import { prepareContainer, serialWorker, stopContainer, retireContainer } from './docker.js';
+import { containerSnapshot, eligible, occupied, type ContainerOperation, type ContainerResult } from '../../shared/container-control.js';
+import { loginPending, prepareContainer, serialWorker, stopContainer, retireContainer } from './docker.js';
 import type { Worker, WorkerContext } from './types.js';
 import { setWorkerPaused } from './persist.js';
 import { managedDirectory } from '../requests/guards.js';
@@ -56,6 +57,27 @@ export class DockerWorkers {
       const error = this.ctx.resume(info.id);
       if (error) throw Error(error);
     }).catch(() => this.ctx.events.toast(info.name + ': impostazioni salvate. Riavvia il container per attivarle.', 'warn'));
+  }
+
+  /** One explicitly selected agent. Never accept a Docker name or a wildcard from the client. */
+  async control(id: string, operation: ContainerOperation, snapshot: string, interrupt: boolean): Promise<ContainerResult> {
+    const w = this.ctx.workers.get(id);
+    if (!w || w.info.runtime !== 'docker' || w.info.kind !== 'agent') return 'changed';
+    if (this.ctx.closing || this.busy(id) || loginPending(id)) return 'busy';
+    if (containerSnapshot(w.info) !== snapshot) return 'changed';
+    if (!eligible(w.info, operation, interrupt)) {
+      return occupied(w.info) || w.info.status === 'starting' ? 'busy' : 'unchanged';
+    }
+    if (operation !== 'start') {
+      await this.pause(id);
+      if (operation === 'stop') return 'stopped';
+      if (this.ctx.closing || this.ctx.workers.get(id) !== w || !w.info.paused) return 'changed';
+    }
+    if (this.ctx.resume(id)) return 'failed';
+    // resume schedules launch. Wait behind provisioning before processing another selection.
+    await serialWorker(id, async () => {});
+    if (this.ctx.workers.get(id) !== w || !w.pty || w.info.paused) return 'failed';
+    return operation === 'restart' ? 'restarted' : 'started';
   }
 
   async pause(id: string, reconfigure = false) {

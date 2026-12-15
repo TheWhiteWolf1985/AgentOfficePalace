@@ -1,3 +1,4 @@
+import { containerOperations } from '../../../shared/container-control.js';
 import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import { mkdtemp, mkdir, rmdir } from 'node:fs/promises';
@@ -121,6 +122,19 @@ export const connectionsRoute: Route = {
             return floor.workers.assignRole(id,floor.def,assignment);
           });
           return send(res,200,{access, worker:ctx.floors.get(floorId)?.workers.get(id)});
+        }
+        case 'container-control': {
+          const floor = ctx.floors.get(checkedId(body.floorId)), id = checkedId(body.workerId);
+          if (!containerOperations.includes(body.operation) || typeof body.interrupt !== 'boolean'
+              || typeof body.snapshot !== 'string' || !body.snapshot) throw Error('Operazione non valida');
+          if (!floor) return send(res, 200, { result: 'changed' });
+          try {
+            const result = await floor.workers.controlContainer(id, body.operation, body.snapshot, body.interrupt);
+            return send(res, 200, { result });
+          } catch {
+            // An individual Docker failure must not leak process output or mask the other results.
+            return send(res, 200, { result: 'failed' });
+          }
         }
         case 'container': {
           const floor = ctx.floors.get(checkedId(body.floorId)), id = checkedId(body.workerId);

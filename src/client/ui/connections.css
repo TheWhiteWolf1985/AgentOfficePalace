@@ -1,6 +1,14 @@
 .connections, .agent-management { display: grid; gap: 12px; min-width: 0; }
 .connections [hidden], .agent-management [hidden] { display: none !important; }
-.modal.settings.settings-wide { width: min(1380px, calc(100vw - 32px)); }
+.container-management .connection-card { display: grid; gap: 12px; }
+.container-management .connection-actions select { width: auto; max-width: 100%; }
+.container-management label { display: inline-flex; gap: 8px; align-items: center; cursor: pointer; }
+.container-management input[type=checkbox] { width: 18px; height: 18px; flex: none; }
+.container-management .connection-actions .btn { margin: 0; }
+.container-management .connection-status { font-weight: 800; }
+.container-management table { min-width: 560px; }
+.container-management td { overflow-wrap: anywhere; }
+.container-management .btn:disabled { opacity: .5; cursor: default; }
 .connection-tabs, .connection-actions, .connection-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .connection-toolbar { justify-content: space-between; }
 .connection-content { display: grid; gap: 14px; }

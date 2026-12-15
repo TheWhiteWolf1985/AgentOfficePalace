@@ -655,6 +655,7 @@ export class WorkerManager {
 
   // ---------------------------------------------------------------------------
 
+  controlContainer(...args: Parameters<DockerWorkers['control']>) { return this.containers.control(...args); }
   pauseContainer(id: string) { return this.containers.pause(id); }
 
   private launch(w: Worker, prompt: string | undefined, resumeSessionId: string | undefined) {

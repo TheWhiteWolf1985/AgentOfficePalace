@@ -212,6 +212,7 @@ export async function retireContainer(id: string) {
 
 type DeviceLogin = { state: 'waiting'|'ready'|'failed'; code?: string; url?: string; owner: string };
 const devices = new Map<string, DeviceLogin>();
+export function loginPending(id: string) { return devices.get(id)?.state === 'waiting'; }
 export function deviceState(id: string, owner: string) {
   const v = devices.get(id);
   return v?.owner === owner ? { state: v.state, code: v.code, url: v.url } : { state: 'none' };

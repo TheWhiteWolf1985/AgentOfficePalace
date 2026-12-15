@@ -21,6 +21,7 @@ import { PANES, type SettingsPane } from './settings-panes';
 import { updatesPanel, updatesTitle } from './software-updates';
 import { pluginsPanel } from './plugins';
 import { receptionSignPanel } from '../features/reception-sign/ui';
+import { containerManagementPanel } from './container-management';
 import { agentManagementPanel } from './agent-management';
 import { loadGraphics, saveGraphics, type GraphicsQuality, type RenderRate } from '../graphics-settings';
 
@@ -472,6 +473,7 @@ export function openSettings(net: Net, settings: Settings, onChange: (s: Setting
   const floors = store.me.admin ? floorManagementPanel() : undefined;
   const officeTransfer = store.me.admin ? officePackagePanel() : undefined;
   const requests=store.me.account?officeRequestsPanel():undefined;
+  const containers = store.me.admin ? containerManagementPanel() : undefined;
   const managementActions = h('div.agent-management-actions');
   const management = store.me.admin ? agentManagementPanel(managementActions, true) : undefined;
   const receptionSign = receptionSignPanel();
@@ -486,6 +488,7 @@ export function openSettings(net: Net, settings: Settings, onChange: (s: Setting
     connections: [connections?.element ?? h('p', {}, uiText('Administrator access required'))],
     updates: updates ? [updates.element] : [],
     plugins: [plugins?.element ?? h('p', {}, uiText('Administrator access required'))],
+    containers: containers ? [containers.element] : [],
     management: [management?.element ?? h('p', {}, uiText('Administrator access required'))],
     'atrium-logo': [receptionSign.element],
     language: [setting(uiText('Language'), 'you',
@@ -522,7 +525,7 @@ export function openSettings(net: Net, settings: Settings, onChange: (s: Setting
   const nav = h('nav.settings-nav', { role: 'tablist', 'aria-orientation': 'vertical', 'aria-label': uiText('Settings') });
   const tabs = new Map<SettingsPane, HTMLButtonElement>();
   const bodies = new Map<SettingsPane, HTMLElement>();
-  const availablePanes=PANES.filter(p=>p.id!=='requests'||!!requests);
+  const availablePanes=PANES.filter(p => (p.id !== 'requests' || !!requests) && (p.id !== 'containers' || !!containers));
   const visiblePanes = updates ? [...availablePanes, { id: 'updates' as const, icon: '⬇️', label: updatesTitle(), blurb: '' }] : availablePanes;
   for (const p of visiblePanes) {
     const tab = h('button.settings-tab', { type: 'button', role: 'tab', onclick: () => show(p.id) }, h('span.icon', { 'aria-hidden': 'true' }, p.icon), h('span', {}, p.label)) as HTMLButtonElement;
@@ -531,8 +534,9 @@ export function openSettings(net: Net, settings: Settings, onChange: (s: Setting
     bodies.set(p.id, h('section.settings-pane', { role: 'tabpanel', 'aria-label': p.label }, h('div.settings-head', {}, h('h3', {}, `${p.icon} ${p.label}`), h('p', {}, p.blurb)), ...panes[p.id]));
   }
   const show = (id: SettingsPane) => {
+    if (containers && !containers.canDismiss()) return;
     lastPane = id;
-    apply.element.hidden = ['atrium-logo', 'connections', 'management', 'floors', 'office-transfer', 'plugins', 'updates', 'requests'].includes(id);
+    apply.element.hidden = ['atrium-logo', 'connections', 'management', 'containers', 'floors', 'office-transfer', 'plugins', 'updates', 'requests'].includes(id);
     managementActions.hidden = id !== 'management';
     if (id === 'floors') floors?.load();
     if (id === 'office-transfer') officeTransfer?.load();
@@ -541,7 +545,7 @@ export function openSettings(net: Net, settings: Settings, onChange: (s: Setting
     if (id === 'plugins') void plugins?.load();
     if (id === 'management') management?.load();
     if (id === 'atrium-logo') receptionSign.load();
-    el.classList.toggle('settings-wide', ['floors', 'office-transfer', 'connections', 'management', 'plugins'].includes(id));
+    if (id === 'containers') void containers?.load();
     for (const [t, tab] of tabs) {
       tab.classList.toggle('on', t === id);
       tab.setAttribute('aria-selected', String(t === id));
@@ -571,12 +575,12 @@ export function openSettings(net: Net, settings: Settings, onChange: (s: Setting
   const offLimit = [store.on('machine', paintLimit), store.on('me', paintLimit)];
   const offDir = [store.on('projectsDir', paintDir), store.on('me', paintDir)];
   const offPrompts = [store.on('prompts', paintAgent), store.on('prompts', paintPrompts), store.on('me', paintAgent), store.on('me', paintPrompts)];
-  const canDismiss = () => (floors?.canDismiss() ?? true) && (officeTransfer?.canDismiss() ?? true) && (management?.canDismiss() ?? true) && apply.canDismiss();
+  const canDismiss = () => (containers?.canDismiss() ?? true) && (floors?.canDismiss() ?? true) && (officeTransfer?.canDismiss() ?? true) && (management?.canDismiss() ?? true) && apply.canDismiss();
   const modal = openModal(el, {
     canDismiss,
     doing: uiText('⚙️ in settings'),
     onClose: () => {
-      connections?.dispose(); management?.dispose(); floors?.dispose(); officeTransfer?.dispose(); plugins?.dispose();
+      connections?.dispose(); containers?.dispose(); management?.dispose(); floors?.dispose(); officeTransfer?.dispose(); plugins?.dispose();
       updates?.dispose();
       receptionSign.dispose();
       offNotify();

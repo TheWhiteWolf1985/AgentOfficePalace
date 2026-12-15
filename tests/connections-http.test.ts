@@ -9,6 +9,40 @@ import { connectionsRoute, managedProviders } from '../src/server/http/routes/co
 import { connections } from '../src/server/connections/store.js';
 import { testOffice } from './support/managed-floor-office.js';
 
+
+test('container controls require the same admin and origin checks and never forward arbitrary commands', async t => {
+  const calls: unknown[][] = [];
+  let admin = false;
+  const controlContainer = async (...args: unknown[]) => {
+    calls.push(args);
+    if (args[0] === 'broken') throw Error('private Docker output');
+    return 'stopped';
+  };
+  const ctx = { cfg: { trustProxy: false }, meOf: () => ({ admin }),
+    floors: new Map([['one', { workers: { controlContainer } }]]) } as unknown as Ctx;
+  const server = http.createServer((req, res) => {
+    const url = new URL(req.url!, 'http://localhost');
+    void connectionsRoute.handle(ctx, { req, res, url, path: url.pathname, session: {} as any });
+  });
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise<void>(resolve => { server.closeAllConnections(); server.close(() => resolve()); }));
+  const origin = 'http://127.0.0.1:' + (server.address() as { port: number }).port;
+  const post = (patch = {}, from = origin) => fetch(origin + '/api/connections', { method:'POST',
+    headers: { Origin: from, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action:'container-control', floorId:'one', workerId:'alpha', operation:'stop',
+      snapshot:'snapshot', interrupt:false, ...patch }) });
+  assert.equal((await post()).status,403);
+  admin = true;
+  assert.equal((await post({},'https://elsewhere.invalid')).status,403);
+  for(const patch of [{operation:'remove'},{operation:'exec'},{workerId:'*'},{interrupt:'yes'},{snapshot:null}])
+    assert.equal((await post(patch)).status,400);
+  assert.deepEqual(await (await post({floorId:'other'})).json(),{result:'changed'});
+  assert.equal(calls.length,0);
+  assert.deepEqual(await (await post()).json(),{result:'stopped'});
+  assert.deepEqual(calls,[['alpha','stop','snapshot',false]]);
+  assert.deepEqual(await (await post({workerId:'broken'})).json(),{result:'failed'});
+});
+
 test('central management offers only engines supported by the deployed runner', () => {
   const previous = process.env.AGENT_OFFICE_MANAGED_PROVIDERS;
   try {
