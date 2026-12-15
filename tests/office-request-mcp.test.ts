@@ -100,6 +100,31 @@ test('backend response reader preserves UTF-8 split inside a multibyte character
   oversized=true;await assert.rejects(backend(socket,headers,'policy',{}),/RESPONSE_LIMIT/);
 });
 
+test('office_status exposes registry failure and recovery to the authorized requester',async t=>{
+  const f=requestFixture(t),socket=process.platform==='win32'?'\\\\.\\pipe\\aop-test-'+randomUUID():path.join(f.dir,'backend.sock');
+  const {request}=await f.submit(),office=f.binding.id;
+  const {registryError}=await import('../src/server/requests/registry-failure.js');
+  const reason=registryError('TIMEOUT');
+  f.store.update(request,f.store.get(request)!.sequence,'document-registry-blocked',row=>{
+    row.execution='working';row.blocked={code:reason.code,action:reason.hint,at:100};
+  });
+  const privateServer=await listenRequests(f.service,socket);t.after(()=>privateServer.close());
+  const server=startAdapter({socket,port:0});await new Promise<void>(r=>server.once('listening',r));t.after(()=>server.close());
+  for(const [who,allowed] of [[f.alice,true],[f.bob,false]] as const){
+    const headers={Authorization:'Bearer '+who.token,'X-AOP-Instance':f.instance,'X-AOP-Contract':'1'};
+    const client=new Client({name:'office-synthetic-client',version:'1'},{capabilities:{}});
+    const url=new URL('http://127.0.0.1:'+(server.address() as any).port+'/mcp');
+    await client.connect(new StreamableHTTPClientTransport(url,{requestInit:{headers},redirect:'error'}));t.after(()=>client.close());
+    const result=await client.callTool({name:'office_status',arguments:{office,request}});
+    if(!allowed){
+      assert.equal(result.isError,true);assert.doesNotMatch(JSON.stringify(result),/REGISTRY_TIMEOUT|stage-changes/);continue;
+    }
+    const row=result.structuredContent;
+    assert.equal(row.progress.phase,'blocked');assert.equal(row.blocked.code,'DOCUMENT_REGISTRY_TIMEOUT');
+    assert.match(row.blocked.action,/stage-changes/);assert.equal(row.delivery,null);
+  }
+});
+
 test('MCP serialized-result expansion is bounded with an explicit error',async t=>{
   const server=startAdapter({socket:'synthetic',port:0,call:async(_s:any,_h:any,operation:string)=>({status:200,data:
     operation==='identity'?{software:{version:'test'},capabilities:{mutations:false}}:{guidance:'"'.repeat(LIMITS.mcpResponseBytes)}})});

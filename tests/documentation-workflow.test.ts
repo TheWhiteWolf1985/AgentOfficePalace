@@ -416,6 +416,122 @@ test('ten synthetic identities in the fixture, delegated workers and exact SHA r
   await run('chief','complete');assert.equal((await status()).phase,'completed');
 });
 
+import {DocumentValidator} from '../src/server/requests/document-validation.js';
+import {DocumentGit} from '../src/server/requests/document-git.js';
+import {registryError,registryFailure} from '../src/server/requests/registry-failure.js';
+import {execFileSync} from 'node:child_process';
+import {mkdirSync,writeFileSync} from 'node:fs';
+
+test('registry blockage is durable, scoped and recoverable for 2+3+4 updates on one Git commit',async t=>{
+  const f=fixture(t),office=f.binding.id,p=f.binding.policy.documentation!;
+  const git=(args:string[],input?:Buffer,extra?:NodeJS.ProcessEnv)=>execFileSync('git',args,{
+    cwd:f.dir,input,env:{...process.env,GIT_CONFIG_GLOBAL:process.platform==='win32'?'NUL':'/dev/null',
+      GIT_CONFIG_NOSYSTEM:'1',GIT_AUTHOR_NAME:'Test',GIT_COMMITTER_NAME:'Test',GIT_AUTHOR_EMAIL:'t@example.invalid',
+      GIT_COMMITTER_EMAIL:'t@example.invalid',...extra},stdio:'pipe'});
+  const bare=path.join(f.dir,'remote.git'),dir=path.join(f.dir,'requests','documents.git');
+  const pages=Array.from({length:9},(_,i)=>'pages/'+i+'.md');
+  const original=JSON.stringify({sources:[{id:'safe',pages:[]},{id:'private',pages:['untouched.md']}]},null,2)+'\n';
+  git(['init','-q','-b','main']);
+  mkdirSync(path.join(f.dir,'pages'));mkdirSync(path.dirname(path.join(f.dir,REGISTRY)),{recursive:true});
+  for(const file of pages)writeFileSync(path.join(f.dir,file),'before '+file);
+  writeFileSync(path.join(f.dir,REGISTRY),original);
+  git(['add','--','pages/',REGISTRY]);git(['commit','-qm','Initial fixture']);
+  git(['clone','--bare','--no-hardlinks','.',bare]);
+  const base=git(['rev-parse','HEAD']).toString().trim();
+  const identity={server:f.binding.server,repository:f.binding.repository,login:'fixture',token:()=>{throw Error('No network');}};
+  const local=new DocumentGit(dir,identity,async(args,input,extra)=>git(['--git-dir',dir,
+    ...args.map(arg=>arg==='https://forgejo.invalid/test/documents.git'?bare:arg)],input,extra));
+  Object.assign(f.providerV2,{git:local,head:()=>local.head('main')});
+  p.validation={id:'fixture',digest:'1'.repeat(64)};
+  p.sourceRegistry={format:'wiki-source-pages-v1',path:REGISTRY,sourceIds:['safe']};
+  const policy=policyHash(f.binding.policy);
+  const scopeDigest=fingerprint(canonical({allowed:p.allowed,protected:p.protected,
+    maxFiles:p.maxFiles,maxFileBytes:p.maxFileBytes,maxTotalBytes:p.maxTotalBytes,sourceRegistry:p.sourceRegistry}));
+  const publisher=new SshPublisher(f.publisher.target,async()=>({version:1,target:p.target,instance:f.instance,office,
+    repositoryId:1,remote:f.publisher.target.remote,branch:'main',exclusive:'dedicated-owner',head:base,scopeDigest}));
+  let bad=true;
+  // Only the pinned Linux subprocess is doubled here. Its own CLI test uses real git show and --derive.
+  const validator=Object.assign(Object.create(DocumentValidator.prototype),{digest:p.validation.digest,
+    async invoke(job:any){
+      assert.deepEqual(job.sourceIds,['safe']);assert.equal(job.files.length,9);
+      assert.ok(job.files.every((x:any)=>!x.content.includes('\r')));
+      if(bad)throw new RequestError(registryError(25).code,409,'PRIVATE-DETAIL');
+      const data=backlinks(Buffer.from(original),new Map(job.files.map((x:any)=>[x.path,Buffer.from(x.content)])));
+      return {changed:true,before:fingerprint(original),after:fingerprint(data.toString()),content:data.toString('base64'),size:data.length};
+    }});
+  const team:any[]=[{id:'chief',role:'chief',office},...['lead','1','2','3'].map(n=>({id:'writer-'+n,role:'writer',office}))];
+  const {request:id}=await f.submit({policyHash:policy,sources:[{file:'pages/private/hidden.md',required:false}]});
+  function connect(store:RequestStore){
+    const flow=new DocumentWorkflow(store,f.providerV2,f.binding,f.instance,f.blobs,publisher,Date.now,validator);
+    const service=new OfficeRequests(f.instance,f.authority,[f.binding],f.providerV2,store,OPEN_TEST_GATES,()=>100,undefined,()=>flow);
+    const api=new RequestExecutors(store,[f.binding],()=>flow,()=>team,()=>true,row=>f.authority.receipt(row));
+    const run=(worker:string,operation:string,args={},sequence=store.get(id)!.sequence)=>
+      api.call(worker,office,{request:id,operation,arguments:args,sequence}) as Promise<any>;
+    return {flow,service,run,status:()=>service.call('status',{office,request:id},f.caller) as Promise<any>};
+  }
+  const first=connect(f.store);
+  await first.flow.register(id,()=>{});await first.run('chief','take');
+  for(const w of team.slice(1))await first.run('chief','delegate',{worker:w.id});
+  const files=[];
+  for(const [i,file] of pages.entries()){
+    const content=('---\ntipo: "procedura"\nfonti: ["safe"]\n---\n# Test '+i+'\n').replace(/\n/g,i===8?'\r\n':'\n');
+    const {entry}=await first.run(i<2?'writer-1':i<5?'writer-2':'writer-3','write-document',{file,key:'draft-'+i,offset:0,content,final:true});
+    assert.equal(entry.before,fingerprint('before '+file));files.push(entry);
+  }
+  const prior=f.store.get(id)!;
+  await assert.rejects(first.run('writer-lead','stage-changes',{files}),/DOCUMENT_REGISTRY_REFERENCES/);
+  const blocked=await first.status();
+  assert.equal(blocked.sequence,prior.sequence+1);assert.equal(blocked.technical,'blocked');
+  assert.equal(blocked.progress.phase,'blocked');assert.equal(blocked.progress.sha,null);
+  assert.equal(blocked.sourceChecks.results[0].status,'restricted');
+  assert.match(blocked.blocked.action,/stage-changes/);
+  const board=first.service.board(office,undefined,true)[0];
+  assert.equal(board.phase,'blocked');assert.equal(board.recovery,blocked.blocked.action);
+  assert.equal(board.waitingFor,blocked.blocked.code);
+  assert.doesNotMatch(JSON.stringify([blocked,board]),/hidden\.md|PRIVATE-DETAIL/);
+  assert.equal(f.store.effects(id).filter(e=>e.operation==='document-stage').length,0);
+  assert.equal(git(['--git-dir',bare,'branch','--list','aop/*']).length,0);
+  f.store.close();
+  const store=new RequestStore(f.file,f.instance,false,()=>100);
+  try{
+    const second=connect(store);
+    assert.deepEqual((await second.status()).blocked,blocked.blocked);
+    await assert.rejects(second.run('writer-lead','stage-changes',{files},prior.sequence),/REVISION_CONFLICT/);
+    await assert.rejects(second.run('stranger','stage-changes',{files}),/FORBIDDEN/);
+    bad=false;
+    await second.run('writer-lead','stage-changes',{files});
+    const row=store.get(id)!,candidate=row.changes!;
+    assert.equal(row.revision,prior.revision);assert.equal(row.attempt,prior.attempt);
+    assert.equal(row.issue!.number,prior.issue!.number);assert.equal(row.policyHash,policy);
+    assert.equal(row.blocked,undefined);assert.equal(row.approvals.length,0);
+    assert.equal(candidate.files.length,10);assert.equal(candidate.digest,changeDigest(base,candidate.files));
+    assert.equal(git(['--git-dir',bare,'rev-parse','refs/heads/aop/'+id+'/attempt/'+row.attempt]).toString().trim(),candidate.sha);
+    await local.verify(base,candidate.sha,candidate.files);
+    assert.match(git(['--git-dir',bare,'show',candidate.sha+':'+pages[8]]).toString(),/\r\n/);
+    assert.equal((await second.status()).progress.phase,'writing');
+    await second.run('writer-lead','attest',{evidence:'verified'});
+    assert.equal(store.get(id)!.approvals[0].sha,candidate.sha);
+    t.diagnostic('Synthetic SHA '+candidate.sha+' manifest '+candidate.digest);
+    bad=true;
+    await assert.rejects(second.run('writer-1','stage-changes',{files,reason:'replacement'}),/DOCUMENT_REGISTRY_REFERENCES/);
+    await assert.rejects(second.run('writer-1','attest',{evidence:'obsolete'}),/RESTAGE_REQUIRED/);
+    assert.equal(store.get(id)!.approvals.length,1);
+  }finally{store.close();}
+});
+
+test('registry diagnostics expose only fixed categories and never raw parser output',async()=>{
+  for(const [code,reason] of [[20,'STORE'],[21,'PARSER'],[22,'DATA'],[23,'METADATA'],[24,'REFERENCES'],
+    [25,'REFERENCES'],[26,'PROTECTED'],[27,'SIZE'],[28,'TIMEOUT'],[1,'PROCESS'],[null,'PROCESS']] as const){
+    const e=registryError(code);
+    assert.equal(e.code,'DOCUMENT_REGISTRY_'+reason);assert.match(e.hint!,/stage-changes/);
+  }
+  assert.equal(registryFailure(new Error('private')).code,'DOCUMENT_REGISTRY_PROCESS');
+  for(const result of [null,{}, {changed:false,content:'secret'},{changed:true,before:'1'.repeat(64),content:'YQ==',size:1,after:'2'.repeat(64)}]){
+    const validator=Object.assign(Object.create(DocumentValidator.prototype),{invoke:async()=>result});
+    await assert.rejects(validator.deriveRegistry('dir','base',[]),/DOCUMENT_REGISTRY_INVALID_RESULT/);
+  }
+});
+
 import {OfficeValidators} from '../src/server/requests/validators.js';
 import {saveSettings, settingsDigest, settings} from '../src/server/requests/validator-settings.js';
 import {backlinks, REGISTRY} from '../src/server/requests/wiki-metadata.js';

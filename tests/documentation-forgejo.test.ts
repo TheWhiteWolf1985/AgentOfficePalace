@@ -86,7 +86,7 @@ test('real Forgejo multi-file editor/chief identities, protected merge, response
       return flow.stageChanges(id,r.sequence,actor('writer-1'),[{path:'pages/old.md',operation:'update',before:fingerprint('# Original\n'),after:digest,bytes:Buffer.byteLength(content)},{path:'indexes/Home.md',operation:'update',before:fingerprint('# Index\n'),after:indexHash,bytes:Buffer.byteLength(index)}],r.changes?'Correct the citation':r.attempt>1?'Review after first PR':undefined);};
     const review=async()=>{for(const r of ['writer','analyst','editor'])for(let n=1;n<=2;n++)await flow.attest(id,f.store.get(id)!.sequence,actor(r+'-'+n),'Verified all current change-set files against the synthetic source');};
     if(validator){
-      await assert.rejects(stage(true,'unrelated'),/DOCUMENT_SOURCE_REGISTRY_UNAVAILABLE/);
+      await assert.rejects(stage(true,'unrelated'),/DOCUMENT_REGISTRY_REFERENCES/);
       assert.equal(f.store.get(id)!.changes,undefined);
       await stage(false);
       const proposed=f.store.get(id)!;

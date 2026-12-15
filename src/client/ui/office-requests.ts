@@ -39,6 +39,7 @@ export function officeRequestsPanel(){
     if(result.progress){
       const p=result.progress;
       outcome.append(h('p',{},[phaseLabel(p.phase),'Rev. '+result.revision,new Date(p.at).toLocaleString(),p.sha?.slice(0,12)].filter(Boolean).join(' · ')));
+      if(p.recovery)outcome.append(h('p',{},p.recovery));
       for(const check of p.reviews)outcome.append(h('div',{},phaseLabel(check.stage)+' · '+check.actors.length+'/'+check.required+' attestazioni'));
     }
     if(result.rework)outcome.append(h('p',{},'Rilavorazione · '+result.rework.previous.slice(0,10)+' → '+result.rework.current.slice(0,10)+' · '+result.rework.reason));

@@ -187,6 +187,13 @@ def md_path(name):
             and all(part not in ("", ".", "..") for part in name.split("/")))
 
 
+class DerivationFailure(ValueError):
+    """Fixed process results only. Never return paths, source IDs or parser messages."""
+    def __init__(self, status, message):
+        super().__init__(message)
+        self.status = status
+
+
 def derive(job, pins):
     if set(job) not in ({"directory", "base", "files"}, {"directory", "base", "files", "sourceIds"}):
         raise ValueError("Invalid registry derivation")
@@ -195,25 +202,42 @@ def derive(job, pins):
             or not all(isinstance(s, str) and re.fullmatch(r"[A-Za-z0-9._-]{1,80}", s) for s in restricted)
             or len(set(restricted)) != len(restricted)):
         raise ValueError("Invalid registry source scope")
-    directory, _ = checked_store(job, pins)
+    try:
+        directory, _ = checked_store(job, pins)
+    except (OSError, ValueError, TypeError, KeyError) as exc:
+        raise DerivationFailure(20, "Store or pins unavailable") from exc
     base = job["base"]
     files = job["files"]
     if not isinstance(files, list) or not 1 <= len(files) <= 32:
         raise ValueError("Invalid Markdown derivation inventory")
     parser_path = TOOLS + "wiki.py"
-    code = git("--git-dir", str(directory), "show", base + ":" + parser_path)
+    try:
+        code = git("--git-dir", str(directory), "show", base + ":" + parser_path)
+    except ValueError as exc:
+        raise DerivationFailure(21, "Parser unavailable") from exc
     if hashlib.sha256(code).hexdigest() != pins[parser_path]:
-        raise ValueError("Wiki parser does not match the approved pin")
+        raise DerivationFailure(21, "Wiki parser does not match the approved pin")
     core = types.ModuleType("pinned_wiki")
     core.__file__ = str(directory.parent / "pinned" / parser_path)
-    exec(compile(code, core.__file__, "exec"), core.__dict__)
-    original = git("--git-dir", str(directory), "show", base + ":" + REGISTRY)
-    if len(original) > REGISTRY_LIMIT:
-        raise ValueError("Source registry exceeds the configured bound")
-    registry = DECODER.decode(original.decode("utf-8-sig"))
-    records = {row["id"]: row for row in registry["sources"]}
-    if len(records) != len(registry["sources"]):
-        raise ValueError("Duplicate registry source")
+    try:
+        exec(compile(code, core.__file__, "exec"), core.__dict__)
+        parser = core.frontmatter
+    except Exception as exc:
+        raise DerivationFailure(21, "Parser unavailable") from exc
+    try:
+        original = git("--git-dir", str(directory), "show", base + ":" + REGISTRY)
+        if len(original) > REGISTRY_LIMIT:
+            raise DerivationFailure(27, "Source registry exceeds the configured bound")
+        registry = DECODER.decode(original.decode("utf-8-sig"))
+        records = {row["id"]: row for row in registry["sources"]}
+        if len(records) != len(registry["sources"]) or not all(
+                isinstance(key, str) and isinstance(row["pages"], list)
+                and all(isinstance(page, str) for page in row["pages"]) for key, row in records.items()):
+            raise ValueError("Invalid source records")
+    except DerivationFailure:
+        raise
+    except (ValueError, KeyError, TypeError) as exc:
+        raise DerivationFailure(22, "Registry unreadable") from exc
     desired = {}
     seen = set()
     for item in files:
@@ -221,12 +245,19 @@ def derive(job, pins):
             raise ValueError("Invalid proposed Markdown path")
         relative = item["path"]
         seen.add(relative)
-        metadata, _ = core.frontmatter(item["content"])
-        if metadata["tipo"] in ("fonte", "estratto"):
-            raise ValueError("A source or excerpt may not be changed by documentation intake")
-        refs = set(metadata["fonti"])
+        try:
+            # Match text-mode snapshot reads. The Git blob remains byte-for-byte unchanged.
+            metadata, _ = parser(item["content"].replace("\r\n", "\n"))
+            kind, ids = metadata["tipo"], metadata["fonti"]
+            if not isinstance(kind, str) or not isinstance(ids, list) or not all(isinstance(i, str) for i in ids):
+                raise ValueError("Invalid document metadata")
+        except Exception as exc:
+            raise DerivationFailure(23, "Invalid document metadata") from exc
+        if kind in ("fonte", "estratto"):
+            raise DerivationFailure(26, "A source or excerpt may not be changed by documentation intake")
+        refs = set(ids)
         if refs - set(records):
-            raise ValueError("Unknown source reference")
+            raise DerivationFailure(24, "Unknown source reference")
         for source, row in records.items():
             pages = desired.get(source, row["pages"])
             if source in refs and relative not in pages:
@@ -234,12 +265,15 @@ def derive(job, pins):
             elif source not in refs and relative in pages:
                 desired[source] = [page for page in pages if page != relative]
     if restricted is not None and set(desired) - set(restricted):
-        raise ValueError("Registry backlink not authorized for this source")
+        raise DerivationFailure(25, "Registry backlink not authorized for this source")
     if not desired:
         return {"changed": False}
-    result = replace_pages(original, desired)
+    try:
+        result = replace_pages(original, desired)
+    except (ValueError, KeyError, TypeError, StopIteration) as exc:
+        raise DerivationFailure(22, "Registry transformation rejected") from exc
     if len(result) > REGISTRY_LIMIT:
-        raise ValueError("Source registry exceeds the configured bound")
+        raise DerivationFailure(27, "Source registry exceeds the configured bound")
     return {"changed": True, "size": len(result), "before": hashlib.sha256(original).hexdigest(),
             "after": hashlib.sha256(result).hexdigest(), "content": base64.b64encode(result).decode("ascii")}
 
@@ -281,5 +315,9 @@ if __name__ == "__main__":
             raise ValueError("Non-root bounded input required")
         operation = derive if args.derive else verify
         print(json.dumps(operation(json.loads(payload), json.loads(args.pins.read_bytes())), ensure_ascii=True))
+    except DerivationFailure as error:
+        raise SystemExit(error.status)
+    except subprocess.TimeoutExpired:
+        raise SystemExit(28 if args.derive else 1)
     except (OSError, ValueError, TypeError, KeyError, StopIteration, subprocess.SubprocessError):
         raise SystemExit(1)

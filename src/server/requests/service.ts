@@ -115,7 +115,7 @@ export class OfficeRequests {
       return {request:r.id,office:b.id,revision:r.revision,sequence:r.sequence,receipt:{receivedAt:r.receivedAt},
         intake:r.acceptedBy?'taken':'awaiting',tracker:facts?{issueId:facts.issueId,number:facts.number,state:facts.state,observedAt:facts.observedAt,freshness}:null,
         sourceChecks:r.sourceChecks?{base:r.sourceChecks.base,results:r.sourceChecks.status.map((status,index)=>({index,status,required:r.sources?.[index]?.required}))}:null,
-        validation:this.store!.validationSummary(r),rework:r.rework??null,technical:r.execution,progress:progress(this.store!,b,r,completion.state==='completed'),completion,conformity:anomaly||r.blocked||this.failure||completion.state==='uncertain'?'uncertain':r.delivery?'attested-as-of':'not-attested',anomaly:anomaly??null,blocked:r.blocked??null,runtimeFailure:this.failure??null,
+        validation:this.store!.validationSummary(r),rework:r.rework??null,technical:r.blocked?.code.startsWith('DOCUMENT_REGISTRY_')?'blocked':r.execution,progress:progress(this.store!,b,r,completion.state==='completed'),completion,conformity:anomaly||r.blocked||this.failure||completion.state==='uncertain'?'uncertain':r.delivery?'attested-as-of':'not-attested',anomaly:anomaly??null,blocked:r.blocked??null,runtimeFailure:this.failure??null,
         publication:r.publication?{target:r.publication.target,state:r.publication.state,merge:r.publication.merge,error:r.publication.error??null}:null,
         delivery:op==='delivery'&&r.delivery?{...r.delivery,...(r.changes?{changes:r.changes,publication:r.publication,
           metadataOnlyFiles:r.changes.files.filter(f=>f.path===SOURCE_REGISTRY).map(f=>f.path)}:{})}:null};

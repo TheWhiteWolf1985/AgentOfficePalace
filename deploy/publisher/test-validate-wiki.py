@@ -15,6 +15,71 @@ spec.loader.exec_module(module)
 
 
 class WikiValidationTest(unittest.TestCase):
+    @unittest.skipIf(not hasattr(os, "getuid") or os.getuid() == 0, "Non-root Linux fixture")
+    def test_nine_updates_with_scoped_sources(self):
+        # Same LF-only frontmatter parser as the synthetic Forgejo test.
+        with tempfile.TemporaryDirectory(prefix="wiki-nine-") as name:
+            root = Path(name)
+            work = root / "writer"
+            work.mkdir(mode=0o700)
+            repo = root / "requests/documents.git"
+            repo.parent.mkdir(mode=0o700)
+            parser = """import json
+def frontmatter(text):
+    header, body = text[4:].split('\\n---\\n', 1)
+    return {key: json.loads(value) for key, value in (line.split(':', 1) for line in header.splitlines())}, body
+"""
+            (work / module.TOOLS).mkdir(parents=True)
+            pins = {}
+            for entry in module.PINS:
+                body = parser if entry.endswith('/wiki.py') else '{}'
+                (work / entry).write_bytes(body.encode())
+                pins[entry] = hashlib.sha256(body.encode()).hexdigest()
+            pinfile = root / "pins.json"
+            pinfile.write_text(json.dumps(pins))
+            registry = work / module.REGISTRY
+            registry.parent.mkdir(parents=True)
+            untouched = {"id": "restricted", "pages": ["private.md"]}
+            registry.write_text(json.dumps({"sources": [{"id": "S1", "pages": []}, untouched]}))
+            pages = []
+            for n in range(9):
+                path = f"doc-{n}.md"
+                (work / path).write_text("before\n")
+                pages.append({"operation": "update", "path": path,
+                              "content": '---\ntipo: "procedura"\nfonti: ["S1"]\n---\n# Pagina à\n'})
+            def git(*args):
+                return module.git("-C", str(work), *args).decode().strip()
+            git("init", "-q")
+            git("add", ".")
+            git("-c", "user.name=Fixture", "-c", "user.email=fixture@localhost", "commit", "-qm", "base")
+            git("clone", "--bare", "--no-hardlinks", str(work), str(repo))
+            repo.chmod(0o700)
+            job = {"directory": str(repo), "base": git("rev-parse", "HEAD"), "files": pages, "sourceIds": ["S1"]}
+            def invoke():
+                return subprocess.run(["/usr/bin/python3", "-I", "-B", module.__file__, "--derive",
+                                       "--pins", str(pinfile)], env=module.ENV, capture_output=True,
+                                      input=json.dumps(job).encode(), timeout=10)
+            valid = invoke()
+            self.assertEqual(valid.returncode, 0)
+            output = json.loads(base64.b64decode(json.loads(valid.stdout)["content"]))
+            self.assertEqual(output["sources"][0]["pages"], [p["path"] for p in pages])
+            self.assertEqual(output["sources"][1], untouched)
+            last = pages[-1]
+            original = last["content"]
+            last["content"] = original.replace("\n", "\r\n")
+            converted = invoke()
+            self.assertEqual(converted.returncode, 0)
+            self.assertEqual(converted.stdout, valid.stdout)
+            for bad, code in [(original.replace("S1", "restricted"), 25),
+                              (original.replace("S1", "unknown"), 24),
+                              (original.replace('["S1"]', '"S1"'), 23),
+                              (original.replace("tipo:", "typo:"), 23),
+                              (original.replace("procedura", "fonte"), 26)]:
+                last["content"] = bad
+                denied = invoke()
+                self.assertEqual(denied.returncode, code)
+                self.assertEqual(denied.stderr + denied.stdout, b"")
+
     def test_derivation_preserves_unrelated_fields_and_text(self):
         baseline = (b'{\r\n  "version": 1,\r\n  "sources": [\r\n'
                     b'    {"id": "safe", "excerpt": "unchanged", "pages": ["old.md"]},\r\n'

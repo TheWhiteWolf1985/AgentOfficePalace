@@ -1,3 +1,4 @@
+import { registryFailure } from './registry-failure.js';
 import { backlinks, REGISTRY } from './wiki-metadata.js';
 import type { OfficeValidators } from './validators.js';
 import { check, text, type SourceSpec, RequestError, type ChangedFile, type OfficeBinding, type RequestRow } from './contract.js';
@@ -59,6 +60,7 @@ export class DocumentWorkflow extends RequestWorkflow {
     const copy={...r};delete copy.anomaly;this.current(copy);
   }else this.current(r);return r;}
   private reviewedDocuments(r:RequestRow){
+    check(!r.blocked?.code.startsWith('DOCUMENT_REGISTRY_'),'RESTAGE_REQUIRED',409);
     check(r.changes&&r.artifact&&r.artifact.sha===r.changes.sha,'NO_CHANGESET',409);verifiedChanges(this.binding,r.changes);
     const p=documentation(this.binding);
     for(const stage of ['writing','analysis','editing'] as const){
@@ -251,11 +253,25 @@ export class DocumentWorkflow extends RequestWorkflow {
     let staged=files;
     const registryScope=documentation(this.binding).sourceRegistry;
     if(registryScope){
-      const registry=await this.validator!.deriveRegistry(this.documents.git.directory,row.documentBase,files.map(file=>({
-        path:file.path,operation:file.operation,content:contents.get(file.after)!.toString('utf8'),
-      })),registryScope.sourceIds);
       this.effectActor(id,sequence,actor);
-      if(registry){staged=changeFiles(this.binding,[...files,registry.entry],true);contents.set(registry.entry.after,registry.contents);}
+      try{
+        const registry=await this.validator!.deriveRegistry(this.documents.git.directory,row.documentBase,files.map(file=>({
+          // Existing pinned parsers also expect text-mode newlines. Never rewrite the staged bytes.
+          path:file.path,operation:file.operation,content:contents.get(file.after)!.toString('utf8').replace(/\r\n?/g,'\n'),
+        })),registryScope.sourceIds);
+        if(registry){staged=changeFiles(this.binding,[...files,registry.entry],true);contents.set(registry.entry.after,registry.contents);}
+      }catch(error){
+        this.effectActor(id,sequence,actor);
+        const failure=registryFailure(error);
+        // A retry of an existing intent must not overwrite an uncertain external effect.
+        if(!row.anomaly&&row.execution==='working'){
+          this.store.update(id,sequence,'document-registry-blocked',r=>{
+            r.blocked={code:failure.code,at:this.now(),action:failure.hint};
+          });
+        }
+        throw failure;
+      }
+      this.effectActor(id,sequence,actor);
     }
     if(maintain){
       const original=await this.documents.git.run(['show',row.documentBase+':'+REGISTRY]);
@@ -293,6 +309,7 @@ export class DocumentWorkflow extends RequestWorkflow {
   override async artifact():Promise<RequestRow>{throw new RequestError('USE_DOCUMENT_CHANGESET',409);}
   override async attest(id:string,sequence:number,actor:Executor,evidence:string){
     this.actor(actor);check(['writer','analyst','editor'].includes(actor.role),'FORBIDDEN',403);const row=this.row(id);this.current(row);
+    check(!row.blocked?.code.startsWith('DOCUMENT_REGISTRY_'),'RESTAGE_REQUIRED',409);
     check(row.changes&&row.execution==='working'&&!row.pr&&evidence.trim()&&evidence.length<=2000,'NO_CHANGESET',409);await this.prepare(row,actor);
     const stage=actor.role==='writer'?'writing':actor.role==='analyst'?'analysis':'editing';
     const policy=documentation(this.binding),prior=stage==='writing'?[]:stage==='analysis'?['writing'] as const:['writing','analysis'] as const;

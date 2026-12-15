@@ -63,6 +63,41 @@ For a narrow pilot, set identical `sourceIds` arrays in both registry
 settings. Derivation and publication then reject backlink changes outside
 that list; it does not grant agents the ability to read those sources.
 
+### Registry staging and recovery
+
+The registry derives backlinks from Markdown frontmatter. A restricted optional
+intake source is a separate observation. It neither grants backlink permissions
+nor forces a restricted file read. Text-mode line endings go to the parser only.
+The proposed Git blobs, hashes and byte counts always refer to the original bytes.
+
+A failed derivation before a Git intent marks the current request blocked.
+Read `office_status` or the queue for the reason and recovery action. The chief
+or an authorized writer must read the latest sequence and check revision, attempt
+and base. Correct affected drafts with new keys if needed and retry the **entire**
+`stage-changes` manifest. Keep unchanged uploads. Do not send a clarification
+to poll status. A failed replacement blocks review of the prior candidate.
+A successful stage clears the block and requires fresh attestations. Uncertain
+Git effects still require their existing reconciliation procedure.
+
+Only fixed codes cross the process boundary. Exit 20 identifies the Git store
+or pin inventory, 21 the parser, 22 registry data, 23 document metadata,
+24 and 25 references outside the accepted set, 26 a protected document type,
+27 size and 28 a Git timeout. Office combines 24 and 25 for callers. It never
+returns parser text, stderr, registry entries or source paths in the diagnostic.
+The backend distinguishes runner setup, timeouts, excess output and invalid
+results. A legacy helper exiting 1 maps to `DOCUMENT_REGISTRY_PROCESS`.
+A previously unrecorded failure cannot be classified retroactively.
+
+Keep the configured validator file and pins immutable. Deploying a new backend
+alone preserves old pins and does not change policy. Detailed Python exit
+categories require separate approval of the new helper digest under the normal
+policy procedure. Never overwrite an active pinned program, recompute approved
+hashes silently or transfer approvals to a new policy. Test with synthetic inputs
+before rollout. The recovery wording for the same revision assumes an unchanged
+policy, authority, base and scope.
+
+### Policy adoption
+
 A policy change never silently expands an accepted request. For a request
 without an outstanding PR or merge, the requester must clarify its scope on
 the same issue. The operator can bind that clarification in a private

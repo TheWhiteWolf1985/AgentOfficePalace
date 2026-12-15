@@ -115,7 +115,7 @@ export interface RequestRow {
   anomaly?: string;
   delegates?: {id:string;role:'writer'|'analyst'|'editor';revision:number;policyHash:string}[];
   authorization?:string;
-  blocked?:{code:string;at:number};
+  blocked?:{code:string;at:number;action?:string};
   linkedIssue?:number;
   changes?:ChangeSet;
   documentBase?:string;

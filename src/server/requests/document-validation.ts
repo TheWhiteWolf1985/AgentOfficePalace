@@ -1,3 +1,4 @@
+import { registryError } from './registry-failure.js';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { lstatSync, readFileSync, realpathSync } from 'node:fs';
@@ -33,27 +34,34 @@ export class DocumentValidator {
     check(found===this.digest,'DOCUMENT_VALIDATION_PROGRAM_CHANGED',409);
   }
   private invoke(payload:object,derive=false):Promise<unknown>{
-    this.verify();
+    try { this.verify(); } catch(error) {
+      if(derive)throw registryError('PROGRAM');
+      throw error;
+    }
     return new Promise((resolve,reject)=>{
       const child=spawn('/usr/bin/python3',['-I','-B',this.program,'--pins',this.pins,...(derive?['--derive']:[])],{
         env:{PATH:'/usr/bin:/bin',LC_ALL:'C.UTF-8',HOME:'/nonexistent'},stdio:['pipe','pipe','pipe'],detached:true,
       });
-      const fail=()=>{
+      const failure=(reason:Parameters<typeof registryError>[0])=>derive?registryError(reason):new RequestError('DOCUMENT_VALIDATION_UNAVAILABLE',503);
+      let finished=false;
+      const abort=(reason:'TIMEOUT'|'OUTPUT_LIMIT'|'PROCESS')=>{
+        if(finished)return;
+        finished=true;clearTimeout(timer);
         if(child.pid)try{process.kill(-child.pid,'SIGKILL');}catch{}
-        reject(new RequestError(derive?'DOCUMENT_SOURCE_REGISTRY_UNAVAILABLE':'DOCUMENT_VALIDATION_UNAVAILABLE',503));
+        reject(failure(reason));
       };
-      const timer=setTimeout(fail,derive?45_000:150_000);
+      const timer=setTimeout(()=>abort('TIMEOUT'),derive?45_000:150_000);
       const maximum=derive?6_000_000:24_576;
       const parts:Buffer[]=[];let size=0;
-      child.stdout.on('data',(part:Buffer)=>{size+=part.length;if(size>maximum)fail();else parts.push(part);});
+      child.stdout.on('data',(part:Buffer)=>{if(!finished){size+=part.length;if(size>maximum)abort('OUTPUT_LIMIT');else parts.push(part);}});
       child.stderr.resume();child.stdin.on('error',()=>{});
-      child.once('error',()=>{clearTimeout(timer);fail();});
+      child.once('error',()=>abort('PROCESS'));
       child.once('close',code=>{
-        clearTimeout(timer);
-        try{
-          check(code===0&&size<=maximum,derive?'DOCUMENT_SOURCE_REGISTRY_UNAVAILABLE':'DOCUMENT_VALIDATION_UNAVAILABLE',503);
-          resolve(JSON.parse(Buffer.concat(parts).toString('utf8')));
-        }catch(error){reject(error);}
+        if(finished)return;
+        finished=true;clearTimeout(timer);
+        if(code!==0){reject(failure(code));return;}
+        try{resolve(JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(parts))));}
+        catch{reject(failure('INVALID_RESULT'));}
       });
       child.stdin.end(JSON.stringify(payload));
     });
@@ -69,14 +77,17 @@ export class DocumentValidator {
   }
   async deriveRegistry(directory:string,base:string,files:{path:string;operation:ChangedFile['operation'];content:string}[],sourceIds?:string[]){
     const result=await this.invoke({directory,base,files,...(sourceIds?{sourceIds}:{})},true) as {changed:boolean;size:number;before:string;after:string;content:string};
-    check(typeof result.changed==='boolean','DOCUMENT_SOURCE_REGISTRY_UNAVAILABLE',503);
-    if(!result.changed)return;
-    check(typeof result.content==='string'&&typeof result.before==='string'&&/^[a-f0-9]{64}$/.test(result.before),
-      'DOCUMENT_SOURCE_REGISTRY_UNAVAILABLE',503);
+    if(!result||typeof result.changed!=='boolean')throw registryError('INVALID_RESULT');
+    if(!result.changed){
+      if(Object.keys(result).length!==1)throw registryError('INVALID_RESULT');
+      return;
+    }
+    if(typeof result.content!=='string'||typeof result.before!=='string'||!/^[a-f0-9]{64}$/.test(result.before))
+      throw registryError('INVALID_RESULT');
     const contents=Buffer.from(result.content,'base64');
-    check(contents.length>0&&contents.length===result.size&&contents.length<=SOURCE_REGISTRY_LIMIT&&
-      contents.toString('base64')===result.content&&sha256(contents)===result.after&&result.after!==result.before,
-      'DOCUMENT_SOURCE_REGISTRY_UNAVAILABLE',503);
+    if(!contents.length||contents.length!==result.size||contents.length>SOURCE_REGISTRY_LIMIT||
+      contents.toString('base64')!==result.content||sha256(contents)!==result.after||result.after===result.before)
+      throw registryError('INVALID_RESULT');
     const entry:ChangedFile={path:SOURCE_REGISTRY,operation:'update',before:result.before,after:result.after,bytes:contents.length};
     return {entry,contents};
   }
