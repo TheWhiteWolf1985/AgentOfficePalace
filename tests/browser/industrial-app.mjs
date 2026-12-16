@@ -26,6 +26,45 @@ before(async () => {
 });
 after(async()=>{await browser?.close();application?.shutdown();if(home)await rm(home,{recursive:true,force:true});});
 
+test('three agents can reuse the same provisional name without stale 3D labels', {timeout: 150000}, async () => {
+  const page = await browser.newPage({viewport: {width: 960, height: 600}});
+  try {
+    await page.addInitScript(() => {
+      localStorage.setItem('agent-office.profile', JSON.stringify({name:'Test',color:'#112233',look:{skin:0,hair:0,style:0,model:'male',hairstyle:'short'}}));
+      localStorage.setItem('agent-office.graphics', JSON.stringify({quality:'economy',fps:30}));
+    });
+    const login = await page.request.post(base+'/api/login', {data: {password:'graphics-local-fixture'}, headers: {origin:base}});
+    assert.equal(login.status(), 200);
+    await page.goto(base+'/?floor='+encodeURIComponent(floor)+'&name=Test&x=0&y=0&z=6', {waitUntil:'domcontentloaded'});
+    await page.waitForFunction(id => window.__office?.store.floor === id && window.__office.office.desks.size === 38, floor, {timeout:100000});
+    const names = ['Classificatore Mail', 'Analista Mail', 'Segretario Mail'];
+    const labels = await page.evaluate(names => {
+      const {store, workerViews} = window.__office;
+      const written = new WeakMap();
+      const proto = CanvasRenderingContext2D.prototype, draw = proto.fillText;
+      proto.fillText = function (text, ...args) {
+        written.set(this.canvas, text);
+        return draw.call(this, text, ...args);
+      };
+      try {
+        const tags = names.map((name, i) => {
+          const worker = {id:'test-'+i, deskId:'desk-'+(i+1), kind:'agent', provider:'codex',
+            color:'#112233', status:'idle', acked:true, name:'Byte'};
+          store.apply({t:'worker.update', worker});
+          const model = workerViews.get(worker.id).model;
+          store.apply({t:'worker.update', worker:{...worker, name}});
+          return model.nameTag;
+        });
+        store.emit('workers');
+        return tags.map(tag => tag.parent && written.get(tag.material.map.image));
+      } finally {
+        proto.fillText = draw;
+      }
+    }, names);
+    assert.deepEqual(labels, names);
+  } finally { await page.close(); }
+});
+
 test('built application visits the Industrial office, atrium and server room and shared meeting room with existing live bindings', {timeout:540000},async()=>{
   const page=await browser.newPage({viewport:{width:960,height:600}});
   await page.addInitScript(()=>{

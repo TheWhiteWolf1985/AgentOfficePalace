@@ -123,6 +123,8 @@ export function installWorkerViews(ctx: Ctx, core: CoreState, parts: WorkerViews
         if (previous && !seatedAlready) arrivals.transfer(v.model, previous, desk, world.nav, store.floorPlan.wing);
         else arrivals.sit(v.model, desk);
       }
+      // The configured name can arrive after spawn, without a desk or status change.
+      v.model.setName(w.name);
       if (v.status !== w.status || v.acked !== w.acked) {
         // It just finished or started waiting on you (not already so when this page first saw it): ding (one that needs you has an alarm of its own, see features/needsyou), and notify if you're away.
         if (waitingOnSomeone(w) && v.status !== '' && w.status !== v.status) {

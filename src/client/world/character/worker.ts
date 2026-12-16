@@ -31,6 +31,7 @@ export class Worker {
   /** Its worktree was deleted outside the office (WorkerInfo.lost): its bubble says so until it's fixed. */
   private lost = false;
   private nameTag: THREE.Sprite | null = null;
+  private displayedName?: string;
   private eyes: THREE.Mesh[] = [];
   private blinkAt = Math.random() * 4;
   status: WorkerStatus = 'starting';
@@ -183,12 +184,15 @@ export class Worker {
   }
 
   setName(name: string) {
+    if (this.nameTag && this.displayedName === name) return;
+    const height = this.nameTag?.position.y ?? 1.55;
     if (this.nameTag) {
       this.root.remove(this.nameTag);
       disposeSprite(this.nameTag);
     }
     this.nameTag = textSprite(name, { bg: '#2b2d42', color: '#fffaf3', size: 36, border: '#fffaf3' });
-    this.nameTag.position.y = 1.55;
+    this.displayedName = name;
+    this.nameTag.position.y = height;
     this.root.add(this.nameTag);
   }
 
