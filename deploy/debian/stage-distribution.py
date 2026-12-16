@@ -8,7 +8,7 @@ FILES = {
         'agent-office-release.py', 'office-updates.py', 'git-scratch.py',
         'office-tunnel.py', 'configuration-state.py', 'agent-office-proxy.py',
         'office-forgejo.py', 'register-reader.mjs', 'office-mcp-access.py',
-        'request-adapter.py', 'request-state.py')},
+        'request-adapter.py', 'request-state.py', 'office-health.py')},
     'publisher/receiver.py': 'deploy/publisher/receiver.py',
     'publisher/validate-wiki.py': 'deploy/publisher/validate-wiki.py',
     'forgejo-audit/server.py': 'deploy/forgejo-audit/server.py',

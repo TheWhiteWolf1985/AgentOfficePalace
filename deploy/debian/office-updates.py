@@ -100,6 +100,10 @@ WantedBy=multi-user.target
     release.run('systemctl', 'enable', '--now', 'agent-office-git.socket')
     release.run('systemctl', 'enable', '--now', PREFIX + '.socket')
     release.run('systemctl', 'enable', WORK)
+    # Also reached by earlier GUI managers, before activating this candidate.
+    # On a fresh install the proxy and Forgejo are provisioned after Office.
+    if (ETC / 'forgejo/ready').is_file():
+        release.run(sys.executable, '-I', Path(__file__).with_name('office-health.py'), 'install')
     release.atomic(ETC / 'gui-installed', '1\n')
 
 

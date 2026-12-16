@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { request } from 'node:http';
 import { lstat, mkdir, readFile, readdir, realpath, open } from 'node:fs/promises';
 import { constants, type ReadStream } from 'node:fs';
+import { setTimeout as delay } from 'node:timers/promises';
 import path from 'node:path';
 import { docker, dockerRoot } from './workers/docker.js';
 import { binScript } from './workers/process.js';
@@ -35,6 +36,20 @@ export async function pluginImageTag(source: string) {
 
 /** The private Unix socket and account data must never enter the directory mounted by workers. */
 async function reconcile() {
+  // Only a managed cold boot has this root-owned barrier. Office must serve
+  // its health endpoint before the separate plugin container is started.
+  const barrier = process.env.AGENT_OFFICE_PLUGIN_BARRIER;
+  if (barrier) {
+    for (let attempt = 0; ; attempt++) {
+      try { await lstat(barrier); }
+      catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') break;
+        throw error;
+      }
+      if (attempt >= 300) throw new PluginError(503, unavailable);
+      await delay(500);
+    }
+  }
   const root = directory();
   const entry = binScript('plugin-skills/service.mjs');
   if (!entry) throw Error('Missing Plugin & Skills runtime.');

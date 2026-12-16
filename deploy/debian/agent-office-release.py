@@ -413,6 +413,10 @@ def prepare_dashboard(target):
         run(sys.executable, '-I', helper, 'install')
 
 
+def install_health(target):
+    run(sys.executable, '-I', target / 'distribution/office-health.py', 'install')
+
+
 def configuration_schema(target):
     metadata = target / 'package.json'
     value = json.loads(metadata.read_text()).get('agentOfficeConfigurationSchema', 0) if metadata.is_file() else 0
@@ -474,6 +478,9 @@ def start(target):
         uid = pwd.getpwnam(USER).pw_uid
         run('runuser', '-u', USER, '--', 'env', f'DOCKER_HOST=unix:///run/user/{uid}/aop-docker.sock',
             f'XDG_RUNTIME_DIR=/run/user/{uid}', sys.executable, '-I', helper, '--sync', manifest, '--state-dir', adapter_state)
+    gate = target / 'distribution/office-health.py'
+    if gate.is_file() and (ETC / 'forgejo/ready').is_file():
+        run(sys.executable, '-I', gate, 'wait', timeout=150)
 
 
 def activate(target):
@@ -573,6 +580,8 @@ def main():
             rejected.unlink(missing_ok=True)
             if a.action == 'install':
                 install_proxy()
+                install_health(release.target)
+                run(sys.executable, '-I', release.target / 'distribution/office-health.py', 'wait', timeout=150)
                 if not active:
                     check_first_install()
                 link(TOOL, ROOT / 'current/distribution' / MANAGER)
