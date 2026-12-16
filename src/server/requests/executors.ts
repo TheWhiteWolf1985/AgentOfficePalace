@@ -1,4 +1,5 @@
 import {sourceSpecs} from './contract.js';
+import { chiefGuidance } from './chief-guidance.js';
 import { check,fields,object,text,LIMITS,type OfficeBinding, type RequestRow } from './contract.js';
 import type { RequestStore } from './store.js';
 import { RequestWorkflow, type Executor } from './workflow.js';
@@ -54,6 +55,8 @@ export class RequestExecutors {
           check(actor.authorized(),'FORBIDDEN',403);check(this.store.get(row.id)?.sequence===row.sequence,'REVISION_CONFLICT',409);
         }
         return {...rest,...(worker===binding.chief?{deliveryContract:deliveryContract(row)}:{}),
+          ...(operation==='read'&&worker===binding.chief&&this.actor(worker,office).role==='chief'?
+            {chiefGuidance:chiefGuidance(this.store,binding,row,observation)}:{}),
           ...(workflow instanceof DocumentWorkflow?{reworkDraft:workflow.reworkDraft(row)??null,
             ...(binding.policy.documentation?.validation?{documentValidation:workflow.documentValidation(row)??null}:{})}:{}),
           clarifications:clarifications.slice(after,after+1),clarificationsNext:after+1<clarifications.length?after+1:null,

@@ -20,6 +20,7 @@ import {RequestNotifications,queueChiefReview} from '../src/server/requests/noti
 import {RequestStore} from '../src/server/requests/store.js';
 import {deliveryEvidence,deliveryContract} from '../src/server/requests/delivery-contract.js';
 import {refusal} from '../bin/office-workers.js';
+import {chiefGuidance} from '../src/server/requests/chief-guidance.js';
 
 /** State-machine doubles only; live provider/protection/SSH qualification is separate. */
 function fixture(t:any){
@@ -43,6 +44,67 @@ function fixture(t:any){
   const actor=(id:string)=>f.actor(id,id==='chief'?'chief':id.startsWith('writer')?'writer':id.startsWith('analyst')?'analyst':'editor');
   return {...f,base,sha,merge,flow,actor,blobs,publisher,setBroken:(v:boolean)=>broken=v,providerV2:provider};
 }
+
+test('one clarification after intake guides the chief to revise once using a fresh read on the same issue',async t=>{
+  const f=fixture(t),office=f.binding.id,{request:id}=await f.submit({policyHash:policyHash(f.binding.policy)});
+  const team=[{id:'chief',role:'chief',office},{id:'writer-1',role:'writer',office}] as const;
+  const api=new RequestExecutors(f.store,[f.binding],()=>f.flow,()=>[...team],()=>true,r=>f.authority.receipt(r));
+  const read=(worker='chief')=>api.call(worker,office,{request:id,operation:'read'}) as Promise<any>;
+  const prompts:string[]=[];
+  const notify=new RequestNotifications(f.store,f.binding,{ready:()=>true,deliver:(_,prompt)=>{prompts.push(prompt);return true;}});
+  const before=await f.flow.register(id,()=>{});
+  assert.match((await read()).chiefGuidance,/Use take once/);
+  const command=(operation:string,sequence:number,args={})=>api.call('chief',office,{operation,request:id,sequence,arguments:args});
+  await command('take',before.sequence);
+  await command('delegate',(await read()).sequence,{worker:'writer-1'});
+  assert.equal((await read('writer-1')).chiefGuidance,undefined);
+  const current=await read();
+  assert.match(current.chiefGuidance,/Continue the current phase/);
+  await f.service.call('clarify',{office,request:id,text:'Use the three permanent colleagues.',sequence:current.sequence,key:'organization'},f.caller);
+  const note=f.store.effects(id).find(e=>e.operation==='clarify')!;
+  assert.doesNotMatch((await read()).chiefGuidance,/operation="revise"/);
+  await f.flow.syncClarification(id,note.id,()=>{});
+  const effect=f.store.effects(id).find(e=>e.operation==='notify-chief'&&e.state==='prepared')!;
+  const original=f.store.get(id)!;
+  notify.deliver(original,effect,()=>{});
+  const next=await read();
+  assert.equal(prompts.length,1);assert.ok(prompts[0].includes(next.chiefGuidance));
+  assert.match(next.chiefGuidance,/Never call take again.*operation="revise".*arguments=\{\}/);
+  assert.ok(next.sequence>original.sequence);
+  await assert.rejects(command('revise',original.sequence),/REVISION_CONFLICT/);
+  await assert.rejects(read('writer-1'),/NOT_FOUND/);
+  await command('revise',(await read()).sequence);
+  const after=await read();
+  assert.equal(after.issue.issueId,before.issue!.issueId);assert.equal(after.revision,2);
+  assert.equal(after.execution,'working');assert.equal(after.attempt,2);assert.equal(after.anomaly,undefined);
+  assert.doesNotMatch(after.chiefGuidance,/operation="revise"/);
+  await assert.rejects(command('revise',after.sequence),/REVISION_NOT_READY/);
+  assert.equal(f.store.get(id)!.attempt,2);
+});
+
+test('clarifications before acceptance supersede stale alerts and require paging before a single take',async t=>{
+  const f=fixture(t),office=f.binding.id,{request:id}=await f.submit({policyHash:policyHash(f.binding.policy)});
+  const original=await f.flow.register(id,()=>{});
+  const api=new RequestExecutors(f.store,[f.binding],()=>f.flow,()=>[{id:'chief',role:'chief',office}],()=>true,r=>f.authority.receipt(r));
+  for(const key of ['first-note','second-note']){
+    await f.service.call('clarify',{office,request:id,text:key,sequence:f.store.get(id)!.sequence,key},f.caller);
+    await f.flow.syncClarification(id,f.store.effects(id).find(e=>e.operation==='clarify'&&e.state==='prepared')!.id,()=>{});
+  }
+  const prompts:string[]=[];
+  const notify=new RequestNotifications(f.store,f.binding,{ready:()=>true,deliver:(_,s)=>{prompts.push(s);return true;}});
+  for(const e of f.store.effects(id).filter(e=>e.operation==='notify-chief'))notify.deliver(original,e,()=>{});
+  assert.equal(prompts.length,1);assert.match(prompts[0],/clarificationsNext.*Use take once/);
+  const page=(clarificationAfter:number)=>api.call('chief',office,{operation:'read',request:id,arguments:{clarificationAfter}}) as Promise<any>;
+  const one=await page(0),two=await page(one.clarificationsNext);
+  assert.equal(one.clarifications[0].text,'first-note');assert.equal(two.clarifications[0].text,'second-note');
+  assert.equal(two.clarificationsNext,null);assert.doesNotMatch(two.chiefGuidance,/operation="revise"/);
+  const row=await f.flow.take(id,two.sequence,f.actor('chief'));
+  const hint=(x:Partial<RequestRow>)=>chiefGuidance(f.store,f.binding,{...row,...x});
+  assert.match(hint({pr:{id:2,sha:f.sha,state:'closed'},attempt:2}),/Leave the rejected PR closed/);
+  assert.match(hint({execution:'uncertain'}),/Pause/);
+  assert.match(hint({execution:'publishing',pr:{id:3,sha:f.sha,state:'merged'}}),/wait for verified publication/);
+  assert.match(chiefGuidance(f.store,f.binding,row,{freshness:'unavailable'}),/Pause/);
+});
 
 test('a policy change needs the requester clarification and chief adoption; preserves the same issue',async t=>{
   const f=fixture(t),prior=policyHash(f.binding.policy);
