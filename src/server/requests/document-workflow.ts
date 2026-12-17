@@ -486,15 +486,20 @@ export class DocumentWorkflow extends RequestWorkflow {
     try{await withRequestEffect(this.binding,()=>this.effectActor(id,saved.row.sequence,actor,'chief'),()=>this.documents.closePr(this.binding,row.pr!.id,row.pr!.sha));return finish(saved.row.sequence,saved.effect);
     }catch(error){return this.fail(id,saved.effect,error);}
   }
+  validatorRefreshReady(row:RequestRow) {
+    const target=policyHash(this.binding.policy);
+    if(row.policyHash===target||row.execution!=='working'||row.issue?.state!=='open'||row.anomaly||
+      row.acceptedBy!==this.binding.chief||!row.changes||row.pr||row.delivery||row.publication||row.chiefApproval||
+      row.linkedIssue||row.clarifications.length||!this.validator||this.store.effects(row.id).some(e=>e.state!=='done'))return false;
+    const approvals=this.adoptions().filter(p=>p.request===row.id&&p.previous===row.policyHash&&p.target===target);
+    return approvals.length===1&&'mode' in approvals[0]&&approvals[0].mode==='validator-refresh'&&
+      approvals[0].sequence===row.sequence&&approvals[0].revision===row.revision;
+  }
   async refreshBase(id:string,sequence:number,actor:Executor){
     this.actor(actor,'chief');const row=this.row(id);
     const targetPolicy=policyHash(this.binding.policy),refresh=row.policyHash!==targetPolicy;
     if(refresh){
-      const approvals=this.adoptions().filter(p=>p.request===id&&p.previous===row.policyHash&&p.target===targetPolicy);
-      check(approvals.length===1&&'mode' in approvals[0]&&approvals[0].mode==='validator-refresh'&&
-        approvals[0].sequence===sequence&&sequence===row.sequence&&approvals[0].revision===row.revision&&
-        row.acceptedBy===actor.id&&row.changes&&!row.pr&&!row.delivery&&!row.chiefApproval&&!row.linkedIssue&&
-        !row.clarifications.length&&this.validator&&this.store.effects(id).every(e=>e.state==='done'),
+      check(row.acceptedBy===actor.id&&sequence===row.sequence&&this.validatorRefreshReady(row),
         'VALIDATOR_REFRESH_NOT_AUTHORIZED',409);
     }
     this.current(refresh?{...row,policyHash:targetPolicy}:row);

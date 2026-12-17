@@ -73,6 +73,12 @@ def compare(original, proposed, changed):
     checks = []
     for name, before in original.items():
         fresh = proposed[name] - before
+        if name == "verifica_documenti.py":
+            # Both snapshots use the exact manifest. A touched legacy page
+            # must meet today's contract even if it already failed on base.
+            for message, count in proposed[name].items():
+                if any(message.startswith(path + ":") for path in changed):
+                    fresh[message] = count
         # Return diagnostics on the proposed files only. Other wiki text can be sensitive.
         messages = [
             s[:300] if any(s.startswith(path + ":") or s == "Pagina orfana: " + path for path in changed)
@@ -299,7 +305,7 @@ def verify(job, pins):
         snapshot(base_tree, objects, base)
         snapshot(next_tree, objects, proposed)
         changed = [name for name in files if name != REGISTRY]
-        return compare(check_tree(base_tree, pins, []), check_tree(next_tree, pins, changed), changed)
+        return compare(check_tree(base_tree, pins, changed), check_tree(next_tree, pins, changed), changed)
 
 
 if __name__ == "__main__":

@@ -66,7 +66,10 @@ test('only an explicitly approved validator refresh can reset a blocked draft wi
   await assert.rejects(flow.refreshBase(id,old.sequence,chief),/VALIDATOR_REFRESH_NOT_AUTHORIZED/);
   selector.sequence=old.sequence;
   await assert.rejects(flow.refreshBase(id,old.sequence,f.actor('writer-1')),/FORBIDDEN/);
+  assert.equal(flow.validatorRefreshReady(old),true);
+  assert.equal(flow.validatorRefreshReady({...old,sequence:old.sequence+1}),false);
   const updated=await flow.refreshBase(id,old.sequence,chief);
+  assert.equal(flow.validatorRefreshReady(updated),false);
   assert.equal(updated.office,office);assert.equal(updated.issue!.issueId,old.issue!.issueId);
   assert.equal(updated.id,id);assert.equal(updated.acceptedBy,'chief');assert.equal(updated.policyHash,target);
   assert.deepEqual(updated.approvals,[]);assert.equal(updated.changes,undefined);assert.equal(updated.attempt,2);

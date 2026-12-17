@@ -57,7 +57,8 @@ export class RequestExecutors {
         }
         return {...rest,...(worker===binding.chief?{deliveryContract:deliveryContract(row)}:{}),
           ...(operation==='read'&&worker===binding.chief&&this.actor(worker,office).role==='chief'?
-            {chiefGuidance:chiefGuidance(this.store,binding,row,observation)}:{}),
+            {chiefGuidance:chiefGuidance(this.store,binding,row,observation,
+              workflow instanceof DocumentWorkflow&&workflow.validatorRefreshReady(row))}:{}),
           ...(workflow instanceof DocumentWorkflow?{reworkDraft:workflow.reworkDraft(row)??null,
             ...(operation==='read'&&row.execution==='working'&&workflow.declarationChoices(row).length?
               {requestSource:{criteria:workflow.declarationChoices(row).map(c=>c.index),instructions:declarationHelp}}:{}),

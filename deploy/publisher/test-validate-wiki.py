@@ -112,7 +112,9 @@ def frontmatter(text):
             git("config", "user.email", "fixture@localhost")
             (work / module.TOOLS).mkdir(parents=True)
             sample = """from pathlib import Path
-import json
+import json, sys
+if Path(__file__).name == "verifica_documenti.py" and sys.argv[-3:] != ["--changed", "--paths", "test.md"]:
+    raise SystemExit(3)
 findings=['Existing issue']
 if (Path.cwd() / 'test.md').read_text() == 'bad':
     findings.append('test.md: new error')
