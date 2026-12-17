@@ -5,6 +5,9 @@ import type {RequestStore} from './store.js';
 export const declarationHelp = 'For a fact explicitly supplied for documentation in the original intake, use the listed one-based criterion numbers. In a new note use fonti: [], sintesi: "Dichiarazione del richiedente", H1 equal to file stem, required H2 headings, and only {{office:1}} or {{office:1,2}} on a line under the relevant heading. Office inserts the exact authorized words and provenance. No inference or independent verification. Other files may only add a bare [[path/to/note]] line to existing indexes. If a draft already exists use new write keys and stage the full set with reason, then repeat all reviews.';
 const marker=/^\{\{office:([1-9]\d?(?:,[1-9]\d?)*)\}\}$/m;
 const reserved=/AOP-REQUEST-V1|\{\{office:/i;
+// In chat the instruction can follow the fact. Keep the complete criterion
+// in the signed intake, but never quote the trailing routing instruction.
+const trailingIntent=/^(.+?)\s+\((?:segnalo|annotalo|registralo|documentalo|riportalo|inseriscilo|salvalo) (?:anche )?nel second brain(?: perch[èée] è (?:un['’ ]|una )informazione (?:tecnica )?importante)?[.!]?\)$/iu;
 const disclosure=/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}<>[\]{}|\\\x60*~@#]|\b(?:secret\w*|password\w*|token\w*|credenzial\w*|private|privat[oaie]|riservat\w*|confidenzial\w*|non pubblic\w*|non divulg\w*|chiave|api[_ -]?key|bearer|auth\w*|https?|sk-|ssh-|ftp|cookie|pin|otp)\b|[\w+/=-]{30,}/iu;
 
 // Only immutable submit/link text can supply a declaration. Neither the issue
@@ -23,7 +26,7 @@ export function declarations(store:RequestStore,instance:string,row:RequestRow) 
   if(![undefined,...specs.map((_,i)=>specs.slice(0,i+1)),[]].some(sources=>
     c.fingerprint===fingerprint(canonical({...prefix,...(sources?{sources}:{})}))))return [];
   return row.criteria.flatMap((criterion,i)=>{
-    const match=/^(?:documenta(?:re)?|registra(?:re)?|annota(?:re)?|riporta(?:re)?|inserisci|inserire|salva(?:re)?|dichiarazione (?:del )?richiedente|testo da documentare|informazione da documentare|dato fornito dall.utente)(?:\s*:\s*| (?:il fatto )?che )(.+)$/iu.exec(criterion);
+    const match=trailingIntent.exec(criterion)??/^(?:documenta(?:re)?|registra(?:re)?|annota(?:re)?|riporta(?:re)?|inserisci|inserire|salva(?:re)?|dichiarazione (?:del )?richiedente|testo da documentare|informazione da documentare|dato fornito dall.utente)(?:\s*:\s*| (?:il fatto )?che )(.+)$/iu.exec(criterion);
     if(!match||disclosure.test(criterion)||/non (?:scrivere|documentare|registrare|riportare|inserire)|\b(?:verifica(?:re)?|ipotizza(?:re)?|presumi|supponi|deduci)\b/iu.test(criterion))return [];
     const quote=match[1].trim();
     if(quote.length<3||quote.length>400||quote!==quote.normalize('NFC'))return [];

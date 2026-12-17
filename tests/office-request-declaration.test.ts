@@ -29,24 +29,21 @@ test('request declaration binds the complete authorized quotation to the origina
   }
   assert.deepEqual(declarations(f.store,'another-instance',f.row),[]);
 });
-test('one project detail from chat, four variants and two links without an attachment or technical test',async t=>{
+test('the original criterion may end with the instruction to document the preceding statement',async t=>{
   const f=requestFixture(t);
-  const {request}=await f.submit({title:'Documentare la funzione e la conservazione delle superfici CAD per il calcolo di K',
-    criteria:['Documenta: La superficie CAD serve al calcolo di K.',
-      'Registrare che la superficie va conservata nei modelli.',
-      'Documenta: Ti confermo che è presente nelle quattro varianti della serie NEVE.',
-      'Creare pages/Superfici CAD.md e collegarla all’indice e al progetto.']});
-  const row={...f.store.get(request)!,issue:{issueId:1,number:16,server:f.binding.server,repositoryId:1,marker:request,state:'open' as const,observedAt:100},acceptedBy:'chief',documentBase:'a'.repeat(40)};
+  const fact='Per tua informazione la superficie del modello dimostrativo va sempre mantenuta.';
+  const instruction=' (segnalo anche nel second brain perchè è un informazione tecnica importante)';
+  const {request}=await f.submit({title:'Documentare Demo',criteria:[fact+instruction,fact,
+    fact+' (non segnalo nel second brain)',fact+' (segnalo nel second brain solo se approvato)',
+    'Nota riservata'+instruction]});
+  const row={...f.store.get(request)!,issue:{issueId:1,number:8,server:f.binding.server,repositoryId:1,marker:request,state:'open' as const,observedAt:100},acceptedBy:'chief',documentBase:'a'.repeat(40)};
   const choices=declarations(f.store,f.instance,row);
-  assert.deepEqual(choices.map(c=>c.index),[1,2,3]);
-  const body=renderDeclaration(row,f.instance,choices,meta.replace('# Demo','# Superfici CAD')+'{{office:1,2,3}}\n');
-  const check=(text:string)=>verifyDeclarations(row,f.instance,choices,new Map([
-    ['pages/Superfici CAD.md',text],[link,'Home\n[[pages/Superfici CAD]]\n'],['pages/Progetto.md','Progetto\n- [[pages/Superfici CAD]]\n']
-  ]),async path=>path===link?'Home\n':path==='pages/Progetto.md'?'Progetto\n':null);
-  await check(body);
-  assert.match(body,/quattro varianti/);assert.match(body,/senza verifica tecnica indipendente/);
-  await assert.rejects(check(body.replace('quattro varianti','cinque varianti')),/FORGED_REQUEST_SOURCE/);
-  await assert.rejects(check(body+'È presente anche nella quinta variante.\n'),/UNSUPPORTED_REQUEST_CLAIM/);
+  assert.deepEqual(choices,[{index:1,quote:fact}]);
+  assert.equal(row.criteria[0],fact+instruction);
+  const body=renderDeclaration(row,f.instance,choices,meta+'{{office:1}}\n');
+  assert.ok(body.includes(fact)&&!body.includes(instruction));
+  await verifyDeclarations(row,f.instance,choices,new Map([[note,body]]),async()=>null);
+  await assert.rejects(verifyDeclarations(row,f.instance,choices,new Map([[note,body+'Il provino pesa 37 kg.\n']]),async()=>null),/UNSUPPORTED_REQUEST_CLAIM/);
 });
 test('unverified request sources, fabricated claims, altered digests and unrelated content are rejected',async t=>{
   const f=await intake(t);
