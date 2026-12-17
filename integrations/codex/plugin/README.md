@@ -1,5 +1,15 @@
 # Agent Office Palace per Codex
 
+## Dichiarazioni dalla chat nella versione 0.1.5
+
+Con un ufficio documentale compatibile, puoi chiedere di registrare anche un singolo dettaglio scritto in chat. La skill conserva la dichiarazione autorizzata nei criteri dell'incarico. Office cita il testo nella nuova nota e lo attribuisce al richiedente. Non occorre allegare la conversazione. Le verifiche tecniche indipendenti richiedono evidenze proprie.
+
+Il server accetta criteri fino a 500 caratteri e citazioni fino a 400 caratteri ciascuna. La nota può avere fino a dieci citazioni e rimandi da pagine esistenti. Escludere dati riservati e messaggi estranei. Per gli incarichi in corso verificare che Office riconosca i criteri originali prima di riprendere la revisione.
+
+L'aggiornamento della VM non aggiorna i plugin sui PC. Installare il pacchetto generico 0.1.5 sul client mantenendo endpoint, identità dell'istanza e autorizzazioni locali.
+
+## Installazione
+
 Plugin unico: MCP remoto e skill `office-request`. Non contiene un server locale, policy degli uffici, token o account. Il server e le operazioni restano nella VM Office. Usare un grant dedicato per client, con soli uffici e azioni necessari.
 
 ## Windows

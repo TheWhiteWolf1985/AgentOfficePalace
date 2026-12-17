@@ -1,5 +1,17 @@
 # Documentation workflow candidate
 
+## RC46 — request declarations
+
+The authenticated intake can supply verbatim declarations for a new Markdown note and link-only changes. Office verifies the original command fingerprint and authorized criteria before staging. The visible attribution distinguishes the requester's statement from independent inspection. The validator checks the representation and the changed-file manifest on both snapshots.
+
+Updating the software preserves existing pins and policies. Before using this feature, check the actual pinned verifier, wiki scripts and contract in each office. An existing immutable checker may still reject a declaration. Test compatibility on an isolated copy. Never edit a pinned script in place or weaken the source requirement.
+
+For an accepted draft with no PR, no clarifications and no outstanding effects, a validator-only change requires explicit operator approval. Preserve the old policy in the configured historical policy file, increment the revision and update only the validation digest. The private adoption record uses `mode` equal to `validator-refresh`, `request`, `revision`, current `sequence`, `previous` and `target` policy hashes. Run configuration preflight. The authorized chief follows the latest read guidance for `refresh-base`, delegates again and obtains fresh reviews on the replacement commit. Stop on any mismatch. The same issue and request remain authoritative.
+
+Before upgrading, keep the previous release, pinned files, policy history and a consistent backup. Roll back the application only after checking policy and ledger compatibility. Preserve any subsequent work and reconcile external effects before recovery. Never restore an old ledger over newer requests or published changes.
+
+The following sections record earlier trials.
+
 Approved plan: https://chatgpt.com/space/page_15504f4518048191b3fe7df0639516fd
 
 ## Final candidate: 9 December 2026
@@ -46,7 +58,7 @@ The operational ledger now has schema 2 to prevent older applications from misun
 
 Local checkpoint checks: server/client typecheck pass; 81 targeted tests, 76 pass and 5 explicitly skipped live-provider cases; real local-Git create/update/recovery test passes; Chromium requester panel test passes. These are not live Forgejo, SSH, Docker or real-agent qualification. Those gates remain pending; `DOCUMENTATION_BUILD_QUALIFIED=false` prevents enabling the new runtime.
 
-VM112 identity was rechecked through the authenticated Proxmox control plane: UUID c8ef6d26-1abd-4ac6-8723-82266fb8f7e8, address 192.168.1.52, baseline RC27/0.1.357. Consistent configuration/Forgejo database backups and private configuration archive were created only on that test VM under `/var/backups/aop-doc-qa-20261209`. Isolated namespace `/var/lib/agent-office-palace/doc-qa-20261209` belongs to this task. Ordinary Office/Forgejo/Nginx remain running. No VM108/VM107 connections or changes.
+VM112 identity was rechecked through the authenticated Proxmox control plane: local identity and network address confirmed, baseline RC27/0.1.357. Consistent configuration/Forgejo database backups and private configuration archive were created only on that test VM under `/var/backups/aop-doc-qa-20261209`. Isolated namespace `/var/lib/agent-office-palace/doc-qa-20261209` belongs to this task. Ordinary Office/Forgejo/Nginx remain running. No VM108/VM107 connections or changes.
 
 ## Target adoption contract
 
