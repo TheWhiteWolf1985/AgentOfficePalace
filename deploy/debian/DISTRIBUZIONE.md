@@ -64,3 +64,31 @@ L'installazione e l'aggiornamento da Impostazioni installano anche `agent-office
 Al boot systemd attende 20 secondi prima di verificare ogni fase, riprovando ogni 5 secondi entro una finestra di 120 secondi. La sequenza è rete e disco, Docker rootless e Forgejo, Nginx e HTTPS Forgejo, Office e database, Plugin & Skills e adapter MCP. La verifica finale ripete anche le sonde precedenti. Il solo riavvio di Office riutilizza le dipendenze già pronte. Per vedere l'esito di un avvio usare `journalctl -b -u agent-office-health.service`. Per la singola fase consultare le unità agent-office-network, agent-office-infra e agent-office-proxy-ready.
 
 Allo spegnimento ordinato agent-office-containers ferma i due container tecnici identificati dalle etichette del prodotto. Office può così rilasciare il controllo su Forgejo prima dell'arresto del proxy, di Forgejo e del gestore Docker dell'utente di servizio. Il controllo non forza il rilascio, non sostituisce credenziali e non cancella socket. Dopo un'interruzione improvvisa verificare i log e seguire la procedura di recupero della proprietà prima di riattivare le scritture.
+
+## Audit Forgejo isolato
+
+L'installazione Debian gestita predispone `aop-forgejo-audit.service` prima di Office, dopo Forgejo e il proxy. Senza configurazione il servizio resta inattivo. Non vengono creati token, uffici o grant MCP. Il gestore e il passaggio di preparazione eseguito anche dalla GUI RC44 verificano il collegamento già configurato prima di fermare Office. Il controllo `Forgejo Audit` di `agent-office-health` è OFF senza MCP controllato, N/A per il vecchio proprietario dedicato e PASS solo se il socket isolato e il repository atteso rispondono.
+
+Un audit esterno già configurato conserva servizio, UID, socket e credenziali locali. Anche la configurazione manuale precedente della stessa unità resta di competenza dell'amministratore. Non ripetere il provisioning. Se un auditor diretto vede più repository il preflight blocca l'aggiornamento. Passare all'audit isolato prima di riprovare, senza eliminare repository o allargare i permessi.
+
+Per attivare il servizio predisposto su un nuovo sistema, preparare in una directory privata di root tre file ordinari 0600 di root. Usare un token di un proprietario dell'organizzazione, non amministratore del sito, con soli scope `read:user`, `read:organization`, `read:repository`. Il JSON seguente è un esempio con ID e indirizzo fittizi.
+
+```json
+{
+  "version": 1,
+  "server": "https://192.0.2.10:8443/",
+  "repository": "uffici/documenti",
+  "repositoryId": 17,
+  "ownersTeamId": 9,
+  "tokenFile": "/root/audit/input-token",
+  "caFile": "/root/audit/ca.pem"
+}
+```
+
+Eseguire come root una sola volta.
+
+```sh
+python3 -I /opt/agent-office-palace/current/distribution/forgejo-audit/provision.py --config /root/audit/config.json
+```
+
+Il comando verifica l'identità del repository privato e restituisce il blocco `auditSocket` da inserire nel profilo controlled al posto di `auditTokenFile`. Mantenere `organizationAudit` e le protezioni dei branch. Il comando non modifica il profilo MCP né attiva scritture. Conservare una copia privata per il ripristino, togliere il token diretto dalla portata di Office dopo la transizione e custodire i file di ingresso. Per i grant permanenti già autorizzati verificare `permanentMachineGrants: true`, `lifetime: "permanent"` e `expires: null`. Non estendere i grant temporanei. Controllare `agent-office-health` e l'identità MCP dopo la configurazione o un rollback. Il rollback del programma conserva configurazione, identità di servizio e dati locali.

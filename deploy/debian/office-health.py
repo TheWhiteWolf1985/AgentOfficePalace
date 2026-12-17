@@ -11,6 +11,7 @@ import re
 import socket
 import sqlite3
 import ssl
+import stat
 import subprocess
 import sys
 import tempfile
@@ -26,6 +27,10 @@ CLI = Path('/usr/local/sbin/agent-office-health')
 BOOT = Path('/run/agent-office-boot')
 BLOCK = BOOT / 'wait-plugins'
 USER = 'agentoffice'
+AUDITOR = 'aop-audit'
+AUDIT_UNIT = 'aop-forgejo-audit.service'
+AUDIT_ETC = Path('/etc/aop-forgejo-audit')
+AUDIT_SOCKET = Path('/run/aop-forgejo-audit/forgejo.sock')
 DATA = HOME / 'office/.agent-office'
 ADAPTER = HOME / '.local/state/agent-office-requests/state.json'
 PLUGINS = HOME / 'codex-runtime/plugin-skills'
@@ -126,6 +131,44 @@ def config():
     return cfg
 
 
+def audit(cfg, *, preflight=False):
+    """Run as the Office user. Never send a credential to an audit socket."""
+    if not cfg or cfg['mode'] != 'controlled':
+        return 'OFF'
+    binding, = cfg['offices']
+    if 'auditSocket' not in cfg:
+        # A dedicated legacy auditor must not see a second repository. Catch this
+        # before stopping the last healthy process, including from the RC44 GUI.
+        if preflight:
+            host = local_ip()
+            require(cfg['server'].rstrip('/') == f'https://{host}:8443')
+            tls = ssl.create_default_context(cafile=cfg['caFile'])
+            headers = {'Authorization': 'token ' + Path(cfg['auditTokenFile']).read_text().strip()}
+            repos = json.loads(get(http.client.HTTPSConnection(host, 8443, context=tls, timeout=5),
+                                   '/api/v1/user/repos?limit=2', headers))
+            require(isinstance(repos, list) and len(repos) == 1 and repos[0]['id'] == binding['repositoryId'])
+        return 'N/A'
+    require('auditTokenFile' not in cfg)
+    endpoint = cfg['auditSocket']
+    path = Path(endpoint['path'])
+    uid = endpoint['uid']
+    require(type(uid) is int and uid > 0 and uid != os.getuid())
+    require(path.is_absolute() and path.resolve(strict=True) == path)
+    for parent in path.parents:
+        info = parent.lstat()
+        require(not info.st_mode & 0o022 and
+                (info.st_uid == 0 or parent == path.parent and info.st_uid == uid))
+    info = path.lstat()
+    require(stat.S_ISSOCK(info.st_mode) and info.st_uid == uid and stat.S_IMODE(info.st_mode) == 0o660)
+    scope = json.loads(get(unix(str(path)), '/scope'))
+    require(scope['version'] == 1 and scope['mode'] == 'repository-metadata-only')
+    require(all(scope[k] == binding[k] for k in ('server', 'repository', 'repositoryId')))
+    require(re.fullmatch(r'[\w.-]+/[\w.-]+', binding['repository']))
+    repo = json.loads(get(unix(str(path)), '/api/v1/repos/' + binding['repository']))
+    require(repo['id'] == binding['repositoryId'] and repo['private'] is True)
+    return 'PASS'
+
+
 def ownership(cfg):
     binding, = cfg['offices']
     host = local_ip()
@@ -164,6 +207,8 @@ def probe(key):
         cfg = config()
         if cfg and cfg['mode'] == 'controlled':
             check_db(DATA / 'requests/operations.sqlite3')
+    elif key == 'Forgejo Audit':
+        return audit(config())
     elif key == 'MCP Backend':
         if not config():
             return 'OFF'
@@ -197,7 +242,7 @@ GROUPS = {
     'network': ['Network', 'Filesystem'],
     'infra': ['Docker', 'Forgejo'],
     'proxy': ['Nginx', 'Forgejo HTTPS'],
-    'office': ['Office', 'Office HTTPS', 'SQLite', 'MCP Backend', 'Forgejo Ownership'],
+    'office': ['Office', 'Office HTTPS', 'SQLite', 'Forgejo Audit', 'MCP Backend', 'Forgejo Ownership'],
     'extras': ['Plugin & Skills', 'MCP Adapter'],
 }
 ALL = sum(GROUPS.values(), [])
@@ -298,7 +343,8 @@ ExecStart={CLI} {action}
         proxy: oneshot('proxy', f'{infra} nginx.service'),
         SERVICE + '.d/75-office-order.conf': (
             order(proxy, True) + f'After={user} nginx.service forgejo.service\n'
-            f'[Service]\nEnvironment=AGENT_OFFICE_PLUGIN_BARRIER={BLOCK}\nTimeoutStopSec=90\n'),
+            f'[Service]\nEnvironment=AGENT_OFFICE_PLUGIN_BARRIER={BLOCK}\nTimeoutStopSec=90\n'
+            f'ExecStartPre={CLI} audit-ready\n'),
         # Kept active across ordinary Office restarts. Stop the two owned
         # containers only when the system goes down, before Office and Docker.
         containers: oneshot('arm', SERVICE, extra=f'ExecStop={CLI} stop\nTimeoutStopSec=60\n', install=enabled),
@@ -308,6 +354,69 @@ ExecStart={CLI} {action}
 
 
 HEADER = '# Managed by Agent Office Palace boot coordinator\n'
+
+
+def audit_unit():
+    return f"""[Unit]
+Description=Agent Office Palace isolated Forgejo metadata audit
+After=network.target forgejo.service agent-office-proxy-ready.service
+Before={SERVICE}
+Wants=forgejo.service
+PartOf={SERVICE}
+ConditionPathExists={AUDIT_ETC}/config.json
+[Service]
+Type=exec
+User={AUDITOR}
+Group={USER}
+SupplementaryGroups={AUDITOR}
+RuntimeDirectory={AUDIT_SOCKET.parent.name}
+RuntimeDirectoryMode=0750
+ExecStart=/usr/bin/python3 -I -B {APP}/distribution/forgejo-audit/server.py --config {AUDIT_ETC}/config.json --socket {AUDIT_SOCKET}
+ExecStartPost={CLI} audit-listener
+TimeoutStartSec=30
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+InaccessiblePaths=-{HOME} -/var/lib/forgejo /run/user
+UMask=0077
+"""
+
+
+def install_audit():
+    # Existing manually provisioned brokers, including private socket paths and
+    # UIDs, are operator-owned. Do not adopt or restart them.
+    unit = UNIT / AUDIT_UNIT
+    drop = UNIT / (SERVICE + '.d/55-audit.conf')
+    if any(p.is_symlink() or p.exists() and not p.read_text().startswith(HEADER) for p in (unit, drop)):
+        return
+    fresh = not unit.exists()
+    if fresh and (AUDIT_ETC.exists() or AUDIT_ETC.is_symlink() or
+                  cmd('systemctl', 'show', '-p', 'LoadState', '--value', AUDIT_UNIT) != 'not-found'):
+        return
+    try:
+        account = pwd.getpwnam(AUDITOR)
+    except KeyError:
+        require(fresh or not AUDIT_ETC.exists())
+        cmd('useradd', '--system', '--user-group', '--no-create-home', '--home-dir', '/nonexistent',
+            '--shell', '/usr/sbin/nologin', AUDITOR, timeout=30)
+        account = pwd.getpwnam(AUDITOR)
+    else:
+        if fresh:  # Never take over an existing service identity.
+            return
+    require(account.pw_uid > 0 and account.pw_shell == '/usr/sbin/nologin' and account.pw_dir == '/nonexistent')
+    put(unit, HEADER + audit_unit())
+    put(drop, HEADER + f'[Unit]\nWants={AUDIT_UNIT}\nAfter={AUDIT_UNIT}\n')
 
 
 def put(path, text, executable=False):
@@ -327,6 +436,7 @@ def install():
     BOOT.mkdir(exist_ok=True)
     # This installation is already up. Only cold boots wait between phases.
     require(not BLOCK.exists())
+    install_audit()
     (BOOT / 'warm').touch()
     put(CLI, '#!/usr/bin/python3 -I\n' + HEADER + Path(__file__).read_text(), True)
     for name, data in files.items():
@@ -339,6 +449,36 @@ def install():
 
 
 def main(action, args):
+    if action == 'audit-listener':
+        require(os.getuid() == pwd.getpwnam(AUDITOR).pw_uid)
+        end = time.monotonic() + 15
+        while True:
+            try:
+                scope = json.loads(get(unix(str(AUDIT_SOCKET)), '/scope'))
+                return scope['version'] == 1 and scope['mode'] == 'repository-metadata-only'
+            except (FileNotFoundError, ConnectionRefusedError):
+                if time.monotonic() >= end:
+                    raise
+                time.sleep(0.1)
+    if action in ('audit-preflight', 'audit-ready'):
+        require(os.getuid() == pwd.getpwnam(USER).pw_uid)
+        path = args[0] if action == 'audit-preflight' else os.getenv('AGENT_OFFICE_REQUESTS_CONFIG')
+        if not path:
+            return True
+        cfg = json.loads(Path(path).read_text())
+        if action == 'audit-preflight':
+            audit(cfg, preflight=True)
+            return True
+        # A Type=exec service can start before its Unix listener is bound.
+        end = time.monotonic() + 20
+        while True:
+            try:
+                audit(cfg)
+                return True
+            except (FileNotFoundError, ConnectionRefusedError, TimeoutError):
+                if time.monotonic() >= end:
+                    raise
+                time.sleep(0.25)
     if action == '_worker':
         user_action(*args[:1], args[1:])
         return True

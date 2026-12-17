@@ -102,6 +102,8 @@ jobs:
           python3 deploy/debian/test-release.py
           python3 deploy/debian/test-request-adapter.py
           python3 deploy/debian/test-office-health.py
+          python3 -B deploy/forgejo-audit/test-server.py
+          sudo python3 -B deploy/debian/test-office-audit.py
           python3 deploy/debian/test-configuration-state.py
           sudo python3 deploy/debian/test-office-tunnel.py
           python3 deploy/proxmox/test-provision.py

@@ -405,6 +405,11 @@ def preflight_requests(target):
     # The same entry point runs at Office startup. No service stop, recovery
     # marker, database write, network request or provider ownership claim.
     run('runuser', '-u', USER, '--', target / 'bin/node', probe, config, timeout=30)
+    # Separate live read-only check. The candidate GUI hook calls this method
+    # even when the running updater predates isolated Forgejo audit support.
+    audit = target / 'distribution/office-health.py'
+    if (target / 'distribution/forgejo-audit/provision.py').is_file():
+        run('runuser', '-u', USER, '--', sys.executable, '-I', audit, 'audit-preflight', config, timeout=25)
 
 
 def prepare_dashboard(target):
