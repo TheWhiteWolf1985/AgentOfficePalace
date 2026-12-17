@@ -1,4 +1,5 @@
 import {sourceSpecs} from './contract.js';
+import {declarationHelp} from './declarations.js';
 import { chiefGuidance } from './chief-guidance.js';
 import { check,fields,object,text,LIMITS,type OfficeBinding, type RequestRow } from './contract.js';
 import type { RequestStore } from './store.js';
@@ -58,6 +59,8 @@ export class RequestExecutors {
           ...(operation==='read'&&worker===binding.chief&&this.actor(worker,office).role==='chief'?
             {chiefGuidance:chiefGuidance(this.store,binding,row,observation)}:{}),
           ...(workflow instanceof DocumentWorkflow?{reworkDraft:workflow.reworkDraft(row)??null,
+            ...(operation==='read'&&row.execution==='working'&&workflow.declarationChoices(row).length?
+              {requestSource:{criteria:workflow.declarationChoices(row).map(c=>c.index),instructions:declarationHelp}}:{}),
             ...(binding.policy.documentation?.validation?{documentValidation:workflow.documentValidation(row)??null}:{})}:{}),
           clarifications:clarifications.slice(after,after+1),clarificationsNext:after+1<clarifications.length?after+1:null,
           delivery:delivery?{sha:delivery.sha,path:delivery.path,digest:delivery.digest,observedAt:delivery.observedAt}:undefined,

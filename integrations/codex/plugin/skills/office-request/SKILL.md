@@ -7,6 +7,8 @@ Use the connected `office_*` requester tools. Verify `office_identity` against t
 
 For an authorized submission, agree observable success criteria, retain the returned request ID, and use one stable idempotency key for retries of that exact command. A changed command needs an explicit new key or revision; a conflict or uncertain result is not permission to submit a duplicate. Link an existing issue only when the user selected it and Office grants that action.
 
+When the user asks to document information from chat, including one project detail, that instruction is sufficient. Include only the exact authorized words in a separate criterion prefixed with "Documenta: " (up to 400 characters per complete quotation). Keep scope, topic and links separate. Never infer facts, include the transcript or private details, request an attachment or ask for reconfirmation just because this is a user statement. Distinguish such statements from independently verified results.
+
 Use 1–20 criteria, each up to 500 Unicode code points. Validation errors identify zero-based indexes. When the tool schema lists sources and the policy supports document publication, declare up to 20 relevant Markdown references as {file,required}. Use repository-relative paths only. Never include credentials. If an indispensable reference is unavailable, report the request ID to the user for integration by the chief.
 
 For servers exposing progress, report phase, revision, commit, last significant event time, outstanding reviews, rework and source limitations. Delegation and attestation are distinct. A verified publication can still await delivery or issue closure.

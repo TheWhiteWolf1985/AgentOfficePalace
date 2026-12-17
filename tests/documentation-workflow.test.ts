@@ -45,6 +45,35 @@ function fixture(t:any){
   return {...f,base,sha,merge,flow,actor,blobs,publisher,setBroken:(v:boolean)=>broken=v,providerV2:provider};
 }
 
+test('only an explicitly approved validator refresh can reset a blocked draft without another clarification',async t=>{
+  const f=fixture(t),office=f.binding.id;
+  const previous=policyHash(f.binding.policy);
+  const {request:id}=await f.submit({policyHash:previous,criteria:['Documenta: Le pale sono di colore blu.']});
+  await f.flow.register(id,()=>{});
+  const chief=f.actor('chief');
+  const taken=await f.flow.take(id,f.store.get(id)!.sequence,chief);
+  const old=f.store.update(id,taken.sequence,'test-draft',row=>{
+    row.changes={version:1,base:f.base,sha:f.sha,digest:'2'.repeat(64),files:[],author:'writer-1'};
+    row.approvals=[{actor:'writer-1',sha:f.sha,revision:1,policyHash:previous,stage:'writing',evidence:'prior'}];
+  });
+  const digest='9'.repeat(64);
+  f.binding.policy.documentation!.validation={id:'fixture',digest};
+  f.binding.policy.revision++;
+  const target=policyHash(f.binding.policy);
+  const selector={mode:'validator-refresh' as const,request:id,previous,target,revision:1,sequence:old.sequence+1};
+  const flow=new DocumentWorkflow(f.store,f.providerV2,f.binding,f.instance,f.blobs,f.publisher,Date.now,
+    {digest} as DocumentValidator,()=>[selector]);
+  await assert.rejects(flow.refreshBase(id,old.sequence,chief),/VALIDATOR_REFRESH_NOT_AUTHORIZED/);
+  selector.sequence=old.sequence;
+  await assert.rejects(flow.refreshBase(id,old.sequence,f.actor('writer-1')),/FORBIDDEN/);
+  const updated=await flow.refreshBase(id,old.sequence,chief);
+  assert.equal(updated.office,office);assert.equal(updated.issue!.issueId,old.issue!.issueId);
+  assert.equal(updated.id,id);assert.equal(updated.acceptedBy,'chief');assert.equal(updated.policyHash,target);
+  assert.deepEqual(updated.approvals,[]);assert.equal(updated.changes,undefined);assert.equal(updated.attempt,2);
+  assert.equal(updated.clarifications.length,0);
+  assert.equal(flow.declarationChoices(updated)[0].quote,'Le pale sono di colore blu.');
+});
+
 test('one clarification after intake guides the chief to revise once using a fresh read on the same issue',async t=>{
   const f=fixture(t),office=f.binding.id,{request:id}=await f.submit({policyHash:policyHash(f.binding.policy)});
   const team=[{id:'chief',role:'chief',office},{id:'writer-1',role:'writer',office}] as const;

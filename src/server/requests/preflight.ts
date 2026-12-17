@@ -6,7 +6,8 @@ import { check, fields, RequestError, text } from './contract.js';
 import { approvedPolicy, policyHash } from './policy.js';
 import { CONTROLLED_BUILD_QUALIFIED, DOCUMENTATION_BUILD_QUALIFIED } from './qualification.js';
 import { ForgejoAuditSocket } from './audit-socket.js';
-import type { PolicyAdoption } from './document-workflow.js';
+import type { PolicyAdoption, ValidatorRefresh } from './document-workflow.js';
+import { canonical } from './security.js';
 import { DocumentValidator } from './document-validation.js';
 
 export function privateFile(file:string) {
@@ -53,11 +54,24 @@ export function requestConfiguration(file:string) {
       approvedPolicy({...binding,policy:entry.policy});historicalPolicies.set(entry.hash,entry.policy);
     }
   }
-  const adoptions=():PolicyAdoption[]=>{
+  const adoptions=():(PolicyAdoption|ValidatorRefresh)[]=>{
     if(config.policyAdoptionsFile===undefined)return [];
     const records=JSON.parse(privateFile(config.policyAdoptionsFile));
     check(Array.isArray(records)&&records.length<=32,'INVALID_POLICY_ADOPTIONS',409);
     for(const record of records){
+      if(record.mode==='validator-refresh'){
+        fields(record,['request','previous','target','revision','mode','sequence']);
+        const previous=historicalPolicies.get(record.previous);
+        const expected=structuredClone(previous);
+        check(expected?.documentation?.validation&&validation&&expected.documentation.validation.digest!==validation.digest&&
+          typeof record.request==='string'&&/^[a-f0-9-]{36}$/.test(record.request)&&
+          [record.revision,record.sequence].every(n=>Number.isSafeInteger(n)&&n>=1)&&
+          record.target===policyHash(binding.policy),'INVALID_VALIDATOR_REFRESH',409);
+        expected.documentation.validation.digest=validation.digest;
+        expected.revision=binding.policy.revision;
+        check(canonical(expected)===canonical(binding.policy),'INVALID_VALIDATOR_REFRESH',409);
+        continue;
+      }
       fields(record,['request','previous','target','revision','clarification','criteria']);
       check(typeof record.request==='string'&&/^[a-f0-9-]{36}$/.test(record.request)&&
         typeof record.previous==='string'&&typeof record.target==='string'&&/^[a-f0-9]{64}$/.test(record.previous)&&/^[a-f0-9]{64}$/.test(record.target)&&

@@ -14,7 +14,8 @@ def load(path):
     return json.loads(path.read_text(encoding="utf-8-sig"))
 
 def frontmatter(path):
-    text = path.read_text(encoding="utf-8-sig")
+    # The pinned derivation worker supplies the proposed text before there is a checkout.
+    text = path.removeprefix("\ufeff") if isinstance(path, str) else path.read_text(encoding="utf-8-sig")
     parts = text.split("---", 2)
     if not text.startswith("---\n") or len(parts) < 3:
         raise ValueError("front matter assente")

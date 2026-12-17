@@ -1,4 +1,5 @@
 import { registryFailure } from './registry-failure.js';
+import { declarations, renderDeclaration, verifyDeclarations } from './declarations.js';
 import { backlinks, REGISTRY } from './wiki-metadata.js';
 import type { OfficeValidators } from './validators.js';
 import { check, text, type SourceSpec, RequestError, type ChangedFile, type OfficeBinding, type RequestRow } from './contract.js';
@@ -20,13 +21,16 @@ import type { DocumentValidator } from './document-validation.js';
 export interface PolicyAdoption {
   request:string; previous:string; target:string; revision:number; clarification:string; criteria:string[];
 }
+export interface ValidatorRefresh {
+  mode:'validator-refresh';request:string; previous:string; target:string; revision:number; sequence:number;
+}
 
 /** Finite create/update profile. Legacy pilot stays in RequestWorkflow. */
 export class DocumentWorkflow extends RequestWorkflow {
   private readonly phaseChecks=new Map<string,{sequence:number;at:number}>();
   constructor(store:RequestStore,readonly documents:DocumentProvider,binding:OfficeBinding,instance:string,
     readonly blobs:DocumentBlobs,readonly publisher:SshPublisher,now=Date.now,private readonly validator?:DocumentValidator,
-    private readonly adoptions:()=>PolicyAdoption[]=()=>[],readonly validators?:OfficeValidators){super(store,documents,binding,instance,now);const p=documentation(binding);
+    private readonly adoptions:()=>(PolicyAdoption|ValidatorRefresh)[]=()=>[],readonly validators?:OfficeValidators){super(store,documents,binding,instance,now);const p=documentation(binding);
       check(p.target===publisher.target.id&&publisher.target.remote===new URL(binding.repository+'.git',binding.server).href,'PUBLISHER_BINDING_MISMATCH',409);
       check(p.validation?.digest===validator?.digest,'DOCUMENT_VALIDATION_NOT_CONFIGURED',409);}
   documentValidation(row:RequestRow) {
@@ -94,6 +98,16 @@ export class DocumentWorkflow extends RequestWorkflow {
       authorize();check(this.row(row.id).sequence===row.sequence,'REVISION_CONFLICT',409);
     },()=>this.documents.syncIssuePhase(this.binding,projection));
     this.phaseChecks.set(row.id,{sequence:row.sequence,at:this.now()});
+  }
+  declarationChoices(row:RequestRow){
+    return this.validator?declarations(this.store,this.instance,row):[];
+  }
+  private async checkDeclarations(row:RequestRow,pages:Map<string,string>){
+    if(!this.validator)return;
+    await verifyDeclarations(row,this.instance,this.declarationChoices(row),pages,async file=>{
+      if(await this.documents.git.previous(this.binding,row.documentBase!,file)===null)return null;
+      return (await this.documents.git.read(this.binding,row.documentBase!,file)).toString('utf8');
+    });
   }
   async checkProposal(id:string,sequence:number,actor:Executor){
     this.actor(actor);check(['chief','analyst','editor'].includes(actor.role),'FORBIDDEN',403);
@@ -200,7 +214,9 @@ export class DocumentWorkflow extends RequestWorkflow {
     this.actor(actor);check(actor.role==='writer'||actor.role==='chief','FORBIDDEN',403);const row=this.row(id);this.current(row);
     check(row.sequence===sequence&&row.execution==='working'&&row.documentBase,'NOT_WORKING',409);
     const policy=documentation(this.binding);documentAllowed(policy,args.file);
-    const result=this.blobs.writeText(id,row.revision,row.attempt,args.file,args.key,args.offset,args.content,args.final,policy.maxFileBytes);
+    const body=this.validator&&typeof args.content==='string'&&args.content.includes('{{office:')?
+      renderDeclaration(row,this.instance,this.declarationChoices(row),args.content):args.content;
+    const result=this.blobs.writeText(id,row.revision,row.attempt,args.file,args.key,args.offset,body,args.final,policy.maxFileBytes);
     if(!result.complete)return result;
     const before=await this.documents.git.previous(this.binding,row.documentBase,args.file);this.actor(actor);check(this.row(id).sequence===sequence,'REVISION_CONFLICT',409);
     return {...result,entry:{path:args.file,operation:before===null?'create':'update',before,after:result.digest!,bytes:result.bytes!}};
@@ -247,6 +263,7 @@ export class DocumentWorkflow extends RequestWorkflow {
       }
       check(bytes,'DOCUMENT_CONTENT_REQUIRED',409);check(bytes.length===file.bytes&&fingerprint(bytes.toString('utf8'))===file.after,'DOCUMENT_BLOB_MISMATCH',409);contents.set(file.after,bytes);
     }
+    await this.checkDeclarations(row,new Map(files.map(f=>[f.path,contents.get(f.after)!.toString('utf8')])));
     const maintain=this.validators?.config(row)?.backlinks;
     check(!(maintain&&documentation(this.binding).sourceRegistry),'CONFLICTING_REGISTRY_AUTHORITIES',409);
     await this.prepare(row,actor);
@@ -450,7 +467,7 @@ export class DocumentWorkflow extends RequestWorkflow {
     let adoption:PolicyAdoption|undefined;
     if(current.policyHash!==target){
       const candidates=this.adoptions().filter(p=>p.request===id&&p.previous===current.policyHash&&p.target===target&&p.revision===current.revision);
-      check(candidates.length===1&&current.issue?.state==='open'&&current.anomaly==='CLARIFICATION_REQUIRES_REVIEW'&&
+      check(candidates.length===1&&'clarification' in candidates[0]&&current.issue?.state==='open'&&current.anomaly==='CLARIFICATION_REQUIRES_REVIEW'&&
         current.pr?.state!=='open'&&current.clarifications.at(-1)?.by===current.requester&&
         current.clarifications.at(-1)?.text===candidates[0].clarification,'POLICY_REVIEW_REQUIRED',409);
       adoption=candidates[0];
@@ -470,12 +487,26 @@ export class DocumentWorkflow extends RequestWorkflow {
     }catch(error){return this.fail(id,saved.effect,error);}
   }
   async refreshBase(id:string,sequence:number,actor:Executor){
-    this.actor(actor,'chief');const row=this.row(id);this.current(row);check(row.execution==='working'&&(!row.pr||row.pr.state==='closed')&&!row.publication,'NOT_WORKING',409);
+    this.actor(actor,'chief');const row=this.row(id);
+    const targetPolicy=policyHash(this.binding.policy),refresh=row.policyHash!==targetPolicy;
+    if(refresh){
+      const approvals=this.adoptions().filter(p=>p.request===id&&p.previous===row.policyHash&&p.target===targetPolicy);
+      check(approvals.length===1&&'mode' in approvals[0]&&approvals[0].mode==='validator-refresh'&&
+        approvals[0].sequence===sequence&&sequence===row.sequence&&approvals[0].revision===row.revision&&
+        row.acceptedBy===actor.id&&row.changes&&!row.pr&&!row.delivery&&!row.chiefApproval&&!row.linkedIssue&&
+        !row.clarifications.length&&this.validator&&this.store.effects(id).every(e=>e.state==='done'),
+        'VALIDATOR_REFRESH_NOT_AUTHORIZED',409);
+    }
+    this.current(refresh?{...row,policyHash:targetPolicy}:row);
+    check(row.execution==='working'&&(!row.pr||row.pr.state==='closed')&&!row.publication,'NOT_WORKING',409);
     await this.prepare(row,actor);const base=await this.documents.head(this.binding),target=await this.publisher.inspect(this.binding,this.instance);check(base===target.head,'TARGET_NOT_CURRENT',409);this.actor(actor,'chief');
     const checked=await this.checkSources(row.sources??[],base,actor);
     check(!row.sources?.some((s,i)=>s.required&&checked.status[i]!=='available'),'REQUIRED_SOURCE_UNAVAILABLE',409);
     const result=this.store.db.transaction(()=>{this.store.event(id,'base-refreshed-document-proof',{...this.proof(row),newBase:base});
-      return this.store.update(id,sequence,'document-base-refreshed',r=>{delete r.rework;if(r.sources)r.sourceChecks=checked;r.documentBase=base;r.attempt++;r.approvals=[];delete r.changes;delete r.artifact;delete r.pr;delete r.chiefApproval;delete r.delivery;});}).immediate();
+      if(refresh)this.store.event(id,'validator-refresh',{previous:row.policyHash,target:targetPolicy,actor:actor.id,revision:row.revision,sequence});
+      return this.store.update(id,sequence,'document-base-refreshed',r=>{
+        if(refresh){r.policyHash=targetPolicy;delete r.delegates;delete r.blocked;}
+        delete r.rework;if(r.sources)r.sourceChecks=checked;r.documentBase=base;r.attempt++;r.approvals=[];delete r.changes;delete r.artifact;delete r.pr;delete r.chiefApproval;delete r.delivery;});}).immediate();
     this.releaseTransit(id);return result;
   }
   async recover(id:string,resolve:(id:string,row:RequestRow)=>Executor){

@@ -47,6 +47,25 @@ def calendar(value,nullable=False):
 def strings(value,name):
     if not isinstance(value,list) or not all(isinstance(x,str) and x.strip() and x==x.strip() for x in value):raise ValueError(name+': array di stringhe non valide')
     if len({norm(x) for x in value})!=len(value):raise ValueError(name+': duplicati normalizzati')
+def check_declaration(meta,body,contract):
+    """Verify the published representation. Office checks authority against the immutable intake before staging."""
+    match=re.search(r'^> Dichiarazione del richiedente \(senza verifica tecnica indipendente\)\n'
+                    r'((?:> [^\n]+\n){1,10})\nFonte Office · issue #([1-9]\d*) · (\d{4}-\d\d-\d\d)\n'
+                    r'<!-- AOP-REQUEST-V1 ([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12} [1-9]\d* ([1-9]\d*) [a-f0-9]{20} (\d{13}) ([1-9]\d?(?:,[1-9]\d?)*)) ([a-f0-9]{64}) -->$',body,re.M)
+    if not match:raise ValueError('provenienza Office non valida')
+    quotes=[line[2:] for line in match[1].splitlines()]
+    ids=match[7].split(',')
+    if (len(quotes)!=len(ids) or len(set(ids))!=len(ids) or match[2]!=match[5]
+        or datetime.fromtimestamp(int(match[6])/1000,timezone.utc).date().isoformat()!=match[3]
+        or hashlib.sha256((match[4]+'\n'+'\n'.join(quotes)).encode()).hexdigest()!=match[8]):
+        raise ValueError('impronta dichiarazione non valida')
+    headings=contract['schemas'][meta['schema']]['sections']
+    if (meta['fonti'] or meta['tipo'] in ('indice','fonte','estratto') or meta.get('entita') or meta.get('alias')
+        or meta.get('riguarda') or meta.get('sintesi')!='Dichiarazione del richiedente'
+        or any(line.strip() and not line.startswith('# ') and line not in ['## '+h for h in headings]
+               for line in (body[:match.start()]+body[match.end():]).splitlines())):
+        raise ValueError('contenuto estraneo alla dichiarazione')
+
 def check_meta(meta,body,contract,sources,as_of):
     unknown=set(meta)-set(contract['allowed']);missing=set(contract['required'])-set(meta)
     if unknown:raise ValueError('campi sconosciuti: '+','.join(sorted(unknown)))
@@ -60,7 +79,8 @@ def check_meta(meta,body,contract,sources,as_of):
         if d>as_of:raise ValueError('data futura: '+key)
     for key in ['fonti','alias','riguarda']:strings(meta[key],key)
     if set(meta['fonti'])-set(sources):raise ValueError('fonte non registrata')
-    if not meta['fonti'] and meta['tipo']!='indice':raise ValueError('pagina fattuale senza fonti')
+    if 'AOP-REQUEST-V1' in body:check_declaration(meta,body,contract)
+    elif not meta['fonti'] and meta['tipo']!='indice':raise ValueError('pagina fattuale senza fonti')
     if not isinstance(meta['sintesi'],str) or not meta['sintesi'].strip() or len(meta['sintesi'])>500:raise ValueError('sintesi assente o troppo lunga')
     if meta['schema'] not in contract['schemas']:raise ValueError('schema non registrato')
     schema=contract['schemas'][meta['schema']]
